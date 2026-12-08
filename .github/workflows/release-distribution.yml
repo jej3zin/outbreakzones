@@ -53,6 +53,7 @@ jobs:
         with:
           name: OzLauncher-DEV-windows-2025-${{ github.sha }}
           path: inputs/OzLauncher-windows
+      - run: python3 -m unittest discover -s scripts -p test_package_release.py -v
       - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA"
       - run: cd release-assets && sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -76,11 +77,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_APPROVED: ${{ vars.OZ_RELEASE_APPROVED_SHA }}
+          DISTRIBUTION_CLEARANCE: ${{ vars.OZ_DISTRIBUTION_CLEARED_SHA }}
         shell: bash
         run: |
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$RELEASE_APPROVED" = "$GITHUB_SHA"
+          # Separate explicit clearance for licensing, runtime acceptance and signing policy.
+          test "$DISTRIBUTION_CLEARANCE" = "$GITHUB_SHA"
           cd release-assets
           sha256sum -c SHA256SUMS.txt
           test "$(find . -maxdepth 1 -type f | wc -l)" = 5
