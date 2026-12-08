@@ -1,9 +1,9 @@
 name: OZ Game core tests
 on:
   pull_request:
-    branches: [main, "foundation/**"]
+    branches: [main, "foundation/**", "world/**"]
   push:
-    branches: [main, "foundation/**"]
+    branches: [main, "foundation/**", "world/**"]
 permissions:
   contents: read
 jobs:
@@ -55,3 +55,19 @@ jobs:
           Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-smoke.log"
           grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-smoke.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-smoke.log"; then exit 1; fi
+      - name: World terrain and streaming contracts
+        if: hashFiles('OzGame/tests/test_world_terrain.gd') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_terrain.gd 2>&1 | tee "$RUNNER_TEMP/oz-world.log"
+          grep -Fx 'OZ_WORLD_PASS' "$RUNNER_TEMP/oz-world.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-world.log"; then exit 1; fi
+      - name: World opt-in startup smoke
+        if: hashFiles('OzGame/world/world.tscn') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world 2>&1 | tee "$RUNNER_TEMP/oz-world-smoke.log"
+          grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/oz-world-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-world-smoke.log"; then exit 1; fi
