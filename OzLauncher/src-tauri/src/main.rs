@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod process;
+mod lifecycle;
 use process::{GameProcess, GameStatus};
 use std::sync::Mutex;
 use tauri::{Manager, State, WebviewWindow};
@@ -33,7 +34,10 @@ fn force_stop_game(window: WebviewWindow, state: State<'_, GameState>, confirmed
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
-            app.manage(Mutex::new(GameProcess::new(app.path().app_data_dir()?)));
+            let root = app.path().app_data_dir()?;
+            let guard = lifecycle::InstanceGuard::acquire(&root)?;
+            app.manage(guard);
+            app.manage(Mutex::new(GameProcess::new(root)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![game_status, start_game, force_stop_game])

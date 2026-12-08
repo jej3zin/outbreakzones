@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
-type Phase = "missing" | "available" | "running" | "stopping" | "exited";
-type GameStatus = { phase: Phase; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string };
+type Phase = "missing" | "available" | "running" | "stopping" | "exited" | "recovery_required";
+type GameStatus = { phase: Phase; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string; diagnostics_path: string; recovery_marker: string; diagnostics_warning: string | null };
 const labels: Record<Phase, string> = {
   missing: "Instalação local ausente ou inválida",
   available: "Executável local encontrado (não verificado)",
   running: "OzGame em execução",
   stopping: "Encerrando OzGame",
   exited: "OzGame encerrado",
+  recovery_required: "Recuperação manual necessária",
 };
 
 export default function App() {
@@ -79,6 +80,8 @@ export default function App() {
           {status?.pid != null && <p>Processo: {status.pid}</p>}
           {status?.exit_code != null && <p>Código de saída: {status.exit_code}</p>}
           {status?.installation_error && <p>{status.installation_error}</p>}
+          {status?.phase === "recovery_required" && <p>Uma sessão anterior não foi encerrada de forma confirmada. O início está bloqueado. Consulte o guia de recuperação; não encerre processos por PID.</p>}
+          {status?.diagnostics_warning && <p role="alert">{status.diagnostics_warning}</p>}
         </div>
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
@@ -90,7 +93,7 @@ export default function App() {
           <button disabled={busy || !active || status?.run_id !== confirmStop} onClick={() => { const runId = confirmStop; setConfirmStop(null); void request("force_stop_game", { confirmed: true, runId }, true); }}>Confirmar</button>
           <button className="secondary" onClick={() => setConfirmStop(null)}>Cancelar</button>
         </div>}
-        {status && <details><summary>Caminho local de desenvolvimento</summary><code>{status.install_path}</code></details>}
+        {status && <details><summary>Caminho local de desenvolvimento</summary><code>{status.install_path}</code><p>Log local</p><code>{status.diagnostics_path}</code>{status.phase === "recovery_required" && <><p>Marcador de recuperação</p><code>{status.recovery_marker}</code></>}</details>}
         <p className="note">Instalação manual de desenvolvimento. Sem downloads, reparo ou atualização automática. Feche OzGame antes de fechar o launcher.</p>
       </section>
     </main>
