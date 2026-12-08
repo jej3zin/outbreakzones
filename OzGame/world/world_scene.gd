@@ -10,6 +10,7 @@ const Calendar = preload("res://world/calendar.gd")
 const WeatherEffects = preload("res://world/weather_effects.gd")
 const SaveStore = preload("res://world/save_store.gd")
 const WorldProbe = preload("res://performance/world_stream_probe.gd")
+const SaveProbe = preload("res://world/native_save_probe.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
 var _stream: Node2D
@@ -87,6 +88,11 @@ func _ready() -> void:
 	print("OZ_WORLD_TIME_START ", _clock.time_text())
 	print("OZ_WORLD_WEATHER_START ", Climate.weather_name(_weather_effects.current_weather()))
 	print("OZ_WORLD_READY")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--oz-world-save-fixture="):
+			set_physics_process(false)
+			call_deferred("_run_native_save_fixture", arg.trim_prefix("--oz-world-save-fixture="))
+			return
 	if OS.get_cmdline_user_args().has("--oz-world-perf"):
 		add_child(WorldProbe.new())
 
@@ -185,3 +191,6 @@ func _handle_save_action(action: String) -> void:
 			_save_notice.text = ("Recuperado: geração " if result["recovered"] else "Carregado: geração ") + str(result["generation"])
 		else:
 			_save_notice.text = "Carga recusada: " + result["status"]
+
+func _run_native_save_fixture(mode: String) -> void:
+	SaveProbe.run(self, mode)
