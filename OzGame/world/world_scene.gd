@@ -9,6 +9,7 @@ const Climate = preload("res://world/climate.gd")
 const Calendar = preload("res://world/calendar.gd")
 const WeatherEffects = preload("res://world/weather_effects.gd")
 const SaveStore = preload("res://world/save_store.gd")
+const WorldProbe = preload("res://performance/world_stream_probe.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
 var _stream: Node2D
@@ -86,6 +87,8 @@ func _ready() -> void:
 	print("OZ_WORLD_TIME_START ", _clock.time_text())
 	print("OZ_WORLD_WEATHER_START ", Climate.weather_name(_weather_effects.current_weather()))
 	print("OZ_WORLD_READY")
+	if OS.get_cmdline_user_args().has("--oz-world-perf"):
+		add_child(WorldProbe.new())
 
 func _add_boundaries() -> void:
 	var low: float = Terrain.MIN_PIXEL

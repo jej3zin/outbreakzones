@@ -62,9 +62,9 @@ jobs:
         run: |
           set -euo pipefail
           engine=Godot_v4.7.2-stable_linux.x86_64
-          for suite in terrain buildings daylight climate save; do
+          for suite in terrain buildings daylight climate save stream; do
             timeout 90s "$engine" --headless --fixed-fps 60 --path OzGame --script "res://tests/test_world_$suite.gd" 2>&1 | tee "$RUNNER_TEMP/world-$suite.log"
-            case "$suite" in terrain) marker=OZ_WORLD_PASS ;; buildings) marker=OZ_BUILDINGS_PASS ;; daylight) marker=OZ_DAYLIGHT_PASS ;; climate) marker=OZ_CLIMATE_PASS ;; save) marker=OZ_SAVE_PASS ;; esac
+            case "$suite" in terrain) marker=OZ_WORLD_PASS ;; buildings) marker=OZ_BUILDINGS_PASS ;; daylight) marker=OZ_DAYLIGHT_PASS ;; climate) marker=OZ_CLIMATE_PASS ;; save) marker=OZ_SAVE_PASS ;; stream) marker=OZ_STREAM_PASS ;; esac
             grep -Fx "$marker" "$RUNNER_TEMP/world-$suite.log"
             if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-$suite.log"; then exit 1; fi
           done
@@ -134,6 +134,20 @@ jobs:
           grep -Fx 'OZ_WORLD_WEATHER_START Chuva' "$RUNNER_TEMP/world-rain-export.log"
           grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/world-rain-export.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-rain-export.log"; then exit 1; fi
+      - name: World FHD streaming benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_root="$(mktemp -d)"
+          trap 'rm -rf "$test_root"' EXIT
+          export XDG_DATA_HOME="$test_root/data"
+          export XDG_CONFIG_HOME="$test_root/config"
+          export XDG_CACHE_HOME="$test_root/cache"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd dev-build/linux
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' ./OzGame --audio-driver Dummy --resolution 1920x1080 --max-fps 60 -- --oz-world --oz-world-perf 2>&1 | tee "$RUNNER_TEMP/world-stream-graphics.log"
+          python3 "$GITHUB_WORKSPACE/scripts/verify_graphics_baseline.py" "$RUNNER_TEMP/world-stream-graphics.log" "$RUNNER_TEMP/world-stream-graphics.json" world_streaming
       - name: Stage World-only development instructions and checksums
         run: python3 scripts/stage_world_preview.py
       - name: Upload World Linux DEV preview
@@ -155,7 +169,9 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: OZ-world-preview-evidence-${{ github.sha }}
-          path: ${{ runner.temp }}/world-*.log
+          path: |
+            ${{ runner.temp }}/world-*.log
+            ${{ runner.temp }}/world-stream-graphics.json
           if-no-files-found: warn
           retention-days: 14
   windows-headless:
