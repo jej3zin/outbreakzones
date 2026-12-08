@@ -1,0 +1,115 @@
+name: OZ Game export validation
+on:
+  pull_request:
+    branches: [main, "foundation/ozgame-camera-depth"]
+    paths:
+      - "OzGame/**"
+      - ".github/workflows/ozgame-export.yml"
+  push:
+    branches: [main, "foundation/ozgame-export"]
+    paths:
+      - "OzGame/**"
+      - ".github/workflows/ozgame-export.yml"
+permissions:
+  contents: read
+jobs:
+  export-linux-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download pinned Godot and verify digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 180 --output godot.zip https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  godot.zip" | sha256sum -c -
+          unzip -q godot.zip -d oz-godot
+          chmod +x oz-godot/Godot_v4.7.2-stable_linux.x86_64
+          echo "$RUNNER_TEMP/oz-godot" >> "$GITHUB_PATH"
+      - name: Import project and test clock
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          "$engine" --version
+          "$engine" --headless --path OzGame --editor --import 2>&1 | tee "$RUNNER_TEMP/oz-import.log"
+          "$engine" --headless --path OzGame --script res://tests/test_world_clock.gd 2>&1 | tee "$RUNNER_TEMP/oz-clock.log"
+          grep -Fx 'OZ_CLOCK_PASS' "$RUNNER_TEMP/oz-clock.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-import.log" "$RUNNER_TEMP/oz-clock.log"; then exit 1; fi
+      - name: Validate movement and physics collision
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-movement.log"
+          grep -Fx 'OZ_MOVEMENT_PASS' "$RUNNER_TEMP/oz-movement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-movement.log"; then exit 1; fi
+      - name: Validate camera and depth contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_camera_depth.gd 2>&1 | tee "$RUNNER_TEMP/oz-depth.log"
+          grep -Fx 'OZ_DEPTH_PASS' "$RUNNER_TEMP/oz-depth.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-depth.log"; then exit 1; fi
+      - name: Smoke launch foundation scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-smoke.log"
+          grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-smoke.log"; then exit 1; fi
+      - name: Download and verify Godot export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 900 --output templates.tpz https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz
+          echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  templates.tpz" | sha256sum -c -
+          template_dir="${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/4.7.2.stable"
+          mkdir -p "$template_dir"
+          unzip -j templates.tpz 'templates/linux_release.x86_64' 'templates/windows_release_x86_64.exe' -d "$template_dir"
+          chmod +x "$template_dir/linux_release.x86_64"
+      - name: Export native development builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dev-build/linux" "$GITHUB_WORKSPACE/dev-build/windows"
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          "$engine" --headless --path OzGame --export-release Linux "$GITHUB_WORKSPACE/dev-build/linux/OzGame" 2>&1 | tee "$RUNNER_TEMP/oz-export-linux.log"
+          "$engine" --headless --path OzGame --export-release "Windows Desktop" "$GITHUB_WORKSPACE/dev-build/windows/OzGame.exe" 2>&1 | tee "$RUNNER_TEMP/oz-export-windows.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-export-linux.log" "$RUNNER_TEMP/oz-export-windows.log"; then exit 1; fi
+          test -s dev-build/linux/OzGame
+          test -s dev-build/linux/OzGame.pck
+          test -s dev-build/windows/OzGame.exe
+          test -s dev-build/windows/OzGame.pck
+          file dev-build/linux/OzGame | grep -E 'ELF.*x86-64'
+          file dev-build/windows/OzGame.exe | grep -E 'PE32\+.*x86-64'
+          chmod +x dev-build/linux/OzGame
+      - name: Smoke exported Linux game (no editor)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dev-build/linux
+          timeout 30s ./OzGame --headless --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-export-smoke.log"
+          grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-export-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-export-smoke.log"; then exit 1; fi
+      - name: Generate checksums and development instructions
+        shell: bash
+        run: python3 scripts/stage_ozgame_dev.py
+      - name: Upload Linux development build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzGame-DEV-linux-x86_64-${{ github.sha }}
+          path: dev-build/linux/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Windows development build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzGame-DEV-windows-x86_64-${{ github.sha }}
+          path: dev-build/windows/
+          if-no-files-found: error
+          retention-days: 14
