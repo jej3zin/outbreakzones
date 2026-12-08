@@ -1,0 +1,43 @@
+name: OZ Dependency license inventory
+on:
+  push:
+    branches: ["foundation/package-audit-r5"]
+    paths:
+      - "OzLauncher/**"
+      - ".github/workflows/dependency-license-r5.yml"
+  pull_request:
+    branches: ["foundation/launcher-lifecycle-r4"]
+    paths:
+      - "OzLauncher/**"
+      - ".github/workflows/dependency-license-r5.yml"
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolve locked metadata without compiling dependencies
+        working-directory: OzLauncher/src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/oz-cargo-metadata.json"
+      - name: Inventory license declarations and notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 OzLauncher/scripts/license_inventory.py --root OzLauncher --metadata "$RUNNER_TEMP/oz-cargo-metadata.json" --output "$RUNNER_TEMP/oz-license-inventory.json"
+          git diff --exit-code -- OzLauncher/src-tauri/Cargo.lock OzLauncher/package-lock.json
+      - name: Upload inventory for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-R5-license-inventory
+          path: ${{ runner.temp }}/oz-license-inventory.json
+          if-no-files-found: error
+          retention-days: 14

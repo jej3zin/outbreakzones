@@ -43,6 +43,8 @@ jobs:
         run: cargo +1.100.1 build --release --locked --features custom-protocol
       - name: Ensure committed lockfiles remain unchanged
         run: git diff --exit-code -- package-lock.json src-tauri/Cargo.lock
+      - name: Test developer manifest verification
+        run: python -m unittest discover -s scripts -p test_dev_manifest.py -v
       - name: Stage test executable and checksums
         run: python scripts/stage_dev_build.py
       - name: Upload developer-only test build
