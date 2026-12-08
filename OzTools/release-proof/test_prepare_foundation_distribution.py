@@ -77,6 +77,14 @@ class DistributionTests(unittest.TestCase):
             self.sign(unsigned, platform)
         self.verify(signed, platform)
 
+    def test_foundation_patch_version(self):
+        platform = "linux-x86_64"
+        signed = self.sign(self.stage(platform), platform, version="0.1.1", sequence=2)
+        result = v.verify(signed, self.public, self.kid, platform, "0.1.1", self.revision, 2, schema=2)
+        self.assertEqual(result["version"], "0.1.1")
+        with self.assertRaises(ValueError):
+            v.verify(signed, self.public, self.kid, platform, "0.1.0", self.revision, 2, schema=2)
+
     def test_unsigned_extra_file(self):
         platform = "linux-x86_64"
         unsigned = self.stage(platform)
