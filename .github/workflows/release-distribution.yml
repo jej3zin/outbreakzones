@@ -1,0 +1,98 @@
+name: OZ Release distribution
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - ".github/workflows/**"
+      - "scripts/package_release.py"
+      - "OzGame/**"
+      - "OzLauncher/**"
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: oz-release-${{ github.ref }}
+  cancel-in-progress: false
+jobs:
+  structure:
+    uses: ./.github/workflows/foundation-structure.yml
+  preflight:
+    uses: ./.github/workflows/toolchain-preflight.yml
+  core:
+    uses: ./.github/workflows/ozgame-core.yml
+  game:
+    uses: ./.github/workflows/ozgame-export.yml
+  launcher:
+    uses: ./.github/workflows/ozlauncher.yml
+  licenses:
+    uses: ./.github/workflows/dependency-license-r5.yml
+  signatures:
+    uses: ./.github/workflows/release-signature-proof.yml
+  package:
+    needs: [structure, preflight, core, game, launcher, licenses, signatures]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-DEV-linux-x86_64-${{ github.sha }}
+          path: inputs/OzGame-linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-DEV-windows-x86_64-${{ github.sha }}
+          path: inputs/OzGame-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzLauncher-DEV-ubuntu-24.04-${{ github.sha }}
+          path: inputs/OzLauncher-linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzLauncher-DEV-windows-2025-${{ github.sha }}
+          path: inputs/OzLauncher-windows
+      - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA"
+      - run: cd release-assets && sha256sum -c SHA256SUMS.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-release-assets-${{ github.sha }}
+          path: release-assets/
+          if-no-files-found: error
+  publish:
+    needs: package
+    if: github.ref_type == 'tag' && github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04
+    environment: production-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OZ-release-assets-${{ github.sha }}
+          path: release-assets
+      - name: Verify assets and publish draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_APPROVED: ${{ vars.OZ_RELEASE_APPROVED_SHA }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$RELEASE_APPROVED" = "$GITHUB_SHA"
+          cd release-assets
+          sha256sum -c SHA256SUMS.txt
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 5
+          tag="$GITHUB_REF_NAME"
+          # Fail closed if an existing release is already public or has assets.
+          if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"; then
+            jq -e '.isDraft and (.assets | length == 0)' "$RUNNER_TEMP/release.json"
+          else
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --notes "Portable Linux and Windows packages. Revision: $GITHUB_SHA"
+          fi
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" ./*
+          mkdir "$RUNNER_TEMP/verify-release"
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern '*' --dir "$RUNNER_TEMP/verify-release"
+          for f in *; do cmp "$f" "$RUNNER_TEMP/verify-release/$f"; done
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false
