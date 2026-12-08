@@ -62,9 +62,9 @@ jobs:
         run: |
           set -euo pipefail
           engine=Godot_v4.7.2-stable_linux.x86_64
-          for suite in terrain buildings daylight; do
-            "$engine" --headless --fixed-fps 60 --path OzGame --script "res://tests/test_world_$suite.gd" 2>&1 | tee "$RUNNER_TEMP/world-$suite.log"
-            case "$suite" in terrain) marker=OZ_WORLD_PASS ;; buildings) marker=OZ_BUILDINGS_PASS ;; daylight) marker=OZ_DAYLIGHT_PASS ;; esac
+          for suite in terrain buildings daylight climate; do
+            timeout 90s "$engine" --headless --fixed-fps 60 --path OzGame --script "res://tests/test_world_$suite.gd" 2>&1 | tee "$RUNNER_TEMP/world-$suite.log"
+            case "$suite" in terrain) marker=OZ_WORLD_PASS ;; buildings) marker=OZ_BUILDINGS_PASS ;; daylight) marker=OZ_DAYLIGHT_PASS ;; climate) marker=OZ_CLIMATE_PASS ;; esac
             grep -Fx "$marker" "$RUNNER_TEMP/world-$suite.log"
             if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-$suite.log"; then exit 1; fi
           done
@@ -118,6 +118,22 @@ jobs:
           grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/world-day-export.log"
           grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/world-night-export.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-day-export.log" "$RUNNER_TEMP/world-night-export.log"; then exit 1; fi
+      - name: Native Linux rain graphical smoke
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_root="$(mktemp -d)"
+          trap 'rm -rf "$test_root"' EXIT
+          export XDG_DATA_HOME="$test_root/data"
+          export XDG_CONFIG_HOME="$test_root/config"
+          export XDG_CACHE_HOME="$test_root/cache"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd dev-build/linux
+          timeout 60s xvfb-run -a -s '-screen 0 1280x720x24' ./OzGame --audio-driver Dummy --resolution 1280x720 --max-fps 60 --quit-after 120 -- --oz-world --oz-world-rain 2>&1 | tee "$RUNNER_TEMP/world-rain-export.log"
+          grep -Fx 'OZ_WORLD_WEATHER_START Chuva' "$RUNNER_TEMP/world-rain-export.log"
+          grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/world-rain-export.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-rain-export.log"; then exit 1; fi
       - name: Stage World-only development instructions and checksums
         run: python3 scripts/stage_world_preview.py
       - name: Upload World Linux DEV preview

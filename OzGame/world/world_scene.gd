@@ -5,11 +5,17 @@ const Player = preload("res://entities/player.tscn")
 const Stream = preload("res://world/chunk_stream.gd")
 const Structures = preload("res://world/building_stream.gd")
 const Daylight = preload("res://world/daylight.gd")
+const Climate = preload("res://world/climate.gd")
+const WeatherEffects = preload("res://world/weather_effects.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
 var _stream: Node2D
 var _structures: Node2D
 var _daylight: CanvasModulate
+var _weather_effects: Node2D
+var _climate: Dictionary = {}
+var _climate_slot: int = -1
+var _rain_preview: bool = false
 var _player: CharacterBody2D
 var _status: Label
 var _location: Label
@@ -47,8 +53,17 @@ func _ready() -> void:
 	camera.limit_right = Terrain.MAX_PIXEL
 	camera.limit_bottom = Terrain.MAX_PIXEL
 	_add_boundaries()
+	_rain_preview = OS.get_cmdline_user_args().has("--oz-world-rain")
+	var weather_layer := CanvasLayer.new()
+	weather_layer.name = "Weather"
+	weather_layer.layer = 1
+	add_child(weather_layer)
+	_weather_effects = WeatherEffects.new()
+	_weather_effects.name = "Effects"
+	weather_layer.add_child(_weather_effects)
 	var hud := CanvasLayer.new()
 	hud.name = "HUD"
+	hud.layer = 2
 	add_child(hud)
 	_status = Label.new()
 	_status.position = Vector2(12, 8)
@@ -60,6 +75,7 @@ func _ready() -> void:
 	_structures.sync_to(_player.global_position)
 	_refresh()
 	print("OZ_WORLD_TIME_START ", _clock.time_text())
+	print("OZ_WORLD_WEATHER_START ", Climate.weather_name(_weather_effects.current_weather()))
 	print("OZ_WORLD_READY")
 
 func _add_boundaries() -> void:
@@ -97,7 +113,15 @@ func _physics_process(_delta: float) -> void:
 func _refresh() -> void:
 	var second: int = _clock.second_of_day()
 	_daylight.apply_second(second)
-	var clock_text: String = "OzGame | World DEV\nDia %d — %s | %s" % [_clock.day_index() + 1, _clock.time_text(), Daylight.phase_at(second)]
+	var slot: int = Climate.slot_at(_clock.day_index(), second)
+	if slot != _climate_slot:
+		_climate = Climate.sample(_clock.day_index(), second, Terrain.SEED)
+		_climate_slot = slot
+	var weather: int = Climate.Weather.RAIN if _rain_preview else int(_climate["weather"])
+	var outside: bool = _structures.interior_id().is_empty()
+	_weather_effects.apply_weather(weather, _clock.tick_of_day(), outside)
+	var weather_label := Climate.weather_name(weather) + (" [DEV]" if _rain_preview else "")
+	var clock_text: String = "OzGame | World DEV\nDia %d — %s | %s\n%s | %s | %d C exterior" % [_clock.day_index() + 1, _clock.time_text(), Daylight.phase_at(second), Climate.season_name(_climate["season"]), weather_label, _climate["temperature_c"]]
 	if clock_text != _last_time:
 		_status.text = clock_text
 		_last_time = clock_text

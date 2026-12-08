@@ -38,21 +38,21 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-movement.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-movement.log"
           grep -Fx 'OZ_MOVEMENT_PASS' "$RUNNER_TEMP/oz-movement.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-movement.log"; then exit 1; fi
       - name: Validate camera and depth contracts
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_camera_depth.gd 2>&1 | tee "$RUNNER_TEMP/oz-depth.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_camera_depth.gd 2>&1 | tee "$RUNNER_TEMP/oz-depth.log"
           grep -Fx 'OZ_DEPTH_PASS' "$RUNNER_TEMP/oz-depth.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-depth.log"; then exit 1; fi
       - name: Smoke launch foundation scene
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-smoke.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-smoke.log"
           grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-smoke.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-smoke.log"; then exit 1; fi
       - name: World terrain and streaming contracts
@@ -60,7 +60,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_terrain.gd 2>&1 | tee "$RUNNER_TEMP/oz-world.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_terrain.gd 2>&1 | tee "$RUNNER_TEMP/oz-world.log"
           grep -Fx 'OZ_WORLD_PASS' "$RUNNER_TEMP/oz-world.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-world.log"; then exit 1; fi
       - name: World opt-in startup smoke
@@ -68,7 +68,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world 2>&1 | tee "$RUNNER_TEMP/oz-world-smoke.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world 2>&1 | tee "$RUNNER_TEMP/oz-world-smoke.log"
           grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/oz-world-smoke.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-world-smoke.log"; then exit 1; fi
       - name: World buildings and interior traversal
@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_buildings.gd 2>&1 | tee "$RUNNER_TEMP/oz-buildings.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_buildings.gd 2>&1 | tee "$RUNNER_TEMP/oz-buildings.log"
           grep -Fx 'OZ_BUILDINGS_PASS' "$RUNNER_TEMP/oz-buildings.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-buildings.log"; then exit 1; fi
       - name: World daylight clock and ambient lighting
@@ -84,7 +84,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_daylight.gd 2>&1 | tee "$RUNNER_TEMP/oz-daylight.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_daylight.gd 2>&1 | tee "$RUNNER_TEMP/oz-daylight.log"
           grep -Fx 'OZ_DAYLIGHT_PASS' "$RUNNER_TEMP/oz-daylight.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-daylight.log"; then exit 1; fi
       - name: World night opt-in startup
@@ -92,7 +92,24 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world --oz-world-night 2>&1 | tee "$RUNNER_TEMP/oz-night.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world --oz-world-night 2>&1 | tee "$RUNNER_TEMP/oz-night.log"
           grep -Fx 'OZ_WORLD_TIME_START 22:00' "$RUNNER_TEMP/oz-night.log"
           grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/oz-night.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-night.log"; then exit 1; fi
+      - name: World climate and seasons
+        if: hashFiles('OzGame/tests/test_world_climate.gd') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_climate.gd 2>&1 | tee "$RUNNER_TEMP/oz-climate.log"
+          grep -Fx 'OZ_CLIMATE_PASS' "$RUNNER_TEMP/oz-climate.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-climate.log"; then exit 1; fi
+      - name: World rain opt-in startup
+        if: hashFiles('OzGame/world/climate.gd') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world --oz-world-rain 2>&1 | tee "$RUNNER_TEMP/oz-rain.log"
+          grep -Fx 'OZ_WORLD_WEATHER_START Chuva' "$RUNNER_TEMP/oz-rain.log"
+          grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/oz-rain.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-rain.log"; then exit 1; fi

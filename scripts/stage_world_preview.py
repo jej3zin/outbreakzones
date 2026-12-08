@@ -19,13 +19,14 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
             raise RuntimeError(f"Invalid payload: {target}/{name}")
     (folder / "DEV-REVISION.txt").write_text(revision + "\n", encoding="utf-8", newline="\n")
     command = "./OzGame" if target == "linux" else ".\\OzGame.exe"
-    prep = "sha256sum -c SHA256SUMS.txt; chmod +x OzGame\n" if target == "linux" else "Verifique SHA256SUMS.txt com ferramenta SHA-256 confiavel.\n"
+    prep = "sha256sum -c SHA256SUMS.txt && chmod +x OzGame\n" if target == "linux" else "Verifique SHA256SUMS.txt com ferramenta SHA-256 confiavel.\n"
     (folder / "LEIA-ME.txt").write_text(
         "Outbreak Zones World - preview DEV sem assinatura de producao.\n"
         "Extraia em uma pasta separada; nao substitua a instalacao Foundation.\n"
         + prep
         + f"Dia: {command} -- --oz-world\n"
         + f"Noite: {command} -- --oz-world --oz-world-night\n"
+        + f"Chuva (preview visual DEV): {command} -- --oz-world --oz-world-rain\n"
         + "WASD mover, Shift correr, Ctrl agachar, roda zoom.\n"
         + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; sem saves.\n"
         + "Checksums detectam alteracoes, nao autenticam o publicador.\n",
