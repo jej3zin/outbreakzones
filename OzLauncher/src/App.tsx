@@ -18,20 +18,40 @@ export default function App() {
   const [confirmStop, setConfirmStop] = useState(false);
   const gate = useRef(false);
   const alive = useRef(false);
+  const pending = useRef<Promise<void> | null>(null);
+  const interactiveGate = useRef(false);
 
   async function request(command: string, args?: Record<string, unknown>, interactive = false) {
-    if (gate.current) return;
-    gate.current = true;
-    if (interactive) setBusy(true);
-    try {
-      const next = await invoke<GameStatus>(command, args);
-      if (alive.current) { setStatus(next); setError(""); }
-    } catch (err) {
-      if (alive.current) setError(String(err));
-    } finally {
-      gate.current = false;
-      if (alive.current && interactive) setBusy(false);
+    if (interactive) {
+      if (interactiveGate.current) return;
+      interactiveGate.current = true;
+      setBusy(true);
+      await pending.current;
+    } else if (gate.current || interactiveGate.current) {
+      return;
     }
+    if (!alive.current) { interactiveGate.current = false; return; }
+    gate.current = true;
+    const task = (async () => {
+      try {
+        const next = await invoke<GameStatus>(command, args);
+        if (alive.current) {
+          setStatus(next);
+          if (interactive) setError("");
+        }
+      } catch (err) {
+        if (alive.current) setError(String(err));
+      } finally {
+        gate.current = false;
+        if (interactive) {
+          interactiveGate.current = false;
+          if (alive.current) setBusy(false);
+        }
+      }
+    })();
+    pending.current = task;
+    await task;
+    if (pending.current === task) pending.current = null;
   }
 
   useEffect(() => {
@@ -56,9 +76,9 @@ export default function App() {
           {status?.pid != null && <p>Processo: {status.pid}</p>}
           {status?.exit_code != null && <p>Código de saída: {status.exit_code}</p>}
         </div>
-        {error && <p role="alert" className="error">{error}</p>}
+        {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
-          <button disabled={busy || !canStart || !!error} onClick={() => void request("start_game", undefined, true)}>Iniciar jogo</button>
+          <button disabled={busy || !canStart} onClick={() => void request("start_game", undefined, true)}>Iniciar jogo</button>
           <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(true)}>Forçar encerramento</button>
         </div>
         {confirmStop && <div className="confirmation" role="group" aria-label="Confirmar encerramento">
