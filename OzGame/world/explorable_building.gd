@@ -63,7 +63,11 @@ func contains_player(pixel: Vector2) -> bool:
 	return Layout.inside(to_local(pixel))
 
 func update_roof(pixel: Vector2) -> void:
-	_roof.visible = not contains_player(pixel)
+	set_roof_visible(not contains_player(pixel))
+
+func set_roof_visible(value: bool) -> void:
+	if _roof.visible != value:
+		_roof.visible = value
 
 func roof_visible() -> bool:
 	return _roof.visible

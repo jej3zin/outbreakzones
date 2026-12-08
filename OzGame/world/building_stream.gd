@@ -5,6 +5,7 @@ const Building = preload("res://world/explorable_building.gd")
 var _active: Dictionary = {}
 var _center := Vector2i(999999, 999999)
 var _inside_id: String = ""
+var _hidden: Node2D = null
 
 func sync_to(pixel: Vector2) -> void:
 	var center := Terrain.chunk_at(pixel)
@@ -13,6 +14,8 @@ func sync_to(pixel: Vector2) -> void:
 		for chunk in _active.keys():
 			if not wanted.has(chunk):
 				var building: Node2D = _active[chunk]
+				if building == _hidden:
+					_hidden = null
 				remove_child(building)
 				building.queue_free()
 				_active.erase(chunk)
@@ -28,12 +31,18 @@ func sync_to(pixel: Vector2) -> void:
 			add_child(building)
 			_active[chunk] = building
 		_center = center
-	_inside_id = ""
-	# At most 25 inexpensive geometric checks; no physics queries or per-building process.
-	for building in _active.values():
-		building.update_roof(pixel)
-		if building.contains_player(pixel):
-			_inside_id = building.building_id
+	# Each descriptor is entirely within its own chunk. Only that chunk can contain the player.
+	var candidate: Node2D = _active.get(center)
+	var inside: Node2D = null
+	if candidate != null and candidate.contains_player(pixel):
+		inside = candidate
+	if _hidden != inside:
+		if is_instance_valid(_hidden):
+			_hidden.set_roof_visible(true)
+		_hidden = inside
+		if _hidden != null:
+			_hidden.set_roof_visible(false)
+	_inside_id = "" if _hidden == null else _hidden.building_id
 
 func active_count() -> int:
 	return _active.size()
