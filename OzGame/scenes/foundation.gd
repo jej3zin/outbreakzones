@@ -1,5 +1,6 @@
 extends Node2D
 const WorldClock = preload("res://core/world_clock.gd")
+const FrameProbe = preload("res://performance/frame_probe.gd")
 var _clock = WorldClock.new()
 @onready var _status: Label = $HUD/Status
 
@@ -10,6 +11,8 @@ func _ready() -> void:
 		return
 	_refresh()
 	print("OZ_CORE_READY")
+	if "--oz-perf" in OS.get_cmdline_user_args():
+		add_child(FrameProbe.new())
 
 func _physics_process(_delta: float) -> void:
 	if not _clock.advance_ticks():

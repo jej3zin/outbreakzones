@@ -1,22 +1,26 @@
 name: OZ Game export validation
 on:
   pull_request:
-    branches: [main, "foundation/ozgame-camera-depth", "foundation/rc1"]
+    branches: [main, "foundation/ozgame-camera-depth", "foundation/rc1", "foundation/rc1-real-lifecycle"]
     paths:
       - "OzGame/**"
       - "OzLauncher/**"
       - "scripts/stage_ozgame_dev.py"
       - "scripts/verify_rc1_export.py"
       - "scripts/benchmark_export_linux.py"
+      - "scripts/verify_graphics_baseline.py"
+      - "scripts/graphics_soak_linux.py"
       - ".github/workflows/ozgame-export.yml"
   push:
-    branches: [main, "foundation/ozgame-export", "foundation/rc1", "foundation/rc1-real-lifecycle"]
+    branches: [main, "foundation/ozgame-export", "foundation/rc1", "foundation/rc1-real-lifecycle", "foundation/rc1-graphics"]
     paths:
       - "OzGame/**"
       - "OzLauncher/**"
       - "scripts/stage_ozgame_dev.py"
       - "scripts/verify_rc1_export.py"
       - "scripts/benchmark_export_linux.py"
+      - "scripts/verify_graphics_baseline.py"
+      - "scripts/graphics_soak_linux.py"
       - ".github/workflows/ozgame-export.yml"
 permissions:
   contents: read
@@ -104,6 +108,42 @@ jobs:
           timeout 30s ./OzGame --headless --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-export-smoke.log"
           grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-export-smoke.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-export-smoke.log"; then exit 1; fi
+      - name: Install virtual display and software GL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+      - name: Graphical Linux export baseline (virtual display, software GL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_root="$(mktemp -d)"
+          trap 'rm -rf "$test_root"' EXIT
+          export XDG_DATA_HOME="$test_root/data"
+          export XDG_CONFIG_HOME="$test_root/config"
+          export XDG_CACHE_HOME="$test_root/cache"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd dev-build/linux
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' ./OzGame --audio-driver Dummy --resolution 1920x1080 --max-fps 60 -- --oz-perf 2>&1 | tee "$RUNNER_TEMP/oz-graphics.log"
+          python3 "$GITHUB_WORKSPACE/scripts/verify_graphics_baseline.py" "$RUNNER_TEMP/oz-graphics.log" "$RUNNER_TEMP/oz-graphics-baseline.json"
+      - name: Five-minute graphical stability sample (software GL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 450s xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/graphics_soak_linux.py "$GITHUB_WORKSPACE/dev-build/linux/OzGame" "$RUNNER_TEMP/oz-graphics-soak.json" "$RUNNER_TEMP/oz-graphics-soak.log"
+      - name: Preserve graphical evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-graphics-baseline-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/oz-graphics.log
+            ${{ runner.temp }}/oz-graphics-baseline.json
+            ${{ runner.temp }}/oz-graphics-soak.json
+            ${{ runner.temp }}/oz-graphics-soak.log
+          if-no-files-found: warn
+          retention-days: 14
       - name: Generate checksums and development instructions
         shell: bash
         run: python3 scripts/stage_ozgame_dev.py
@@ -124,7 +164,7 @@ jobs:
 
   real-lifecycle:
     needs: export-linux-windows
-    if: github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1'
+    if: github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.ref_name == 'foundation/rc1-graphics' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1' || github.base_ref == 'foundation/rc1-real-lifecycle'
     strategy:
       fail-fast: false
       matrix:
