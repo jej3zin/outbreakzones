@@ -62,7 +62,7 @@ class ProvenanceTests(unittest.TestCase):
                     return payload
                 if url.endswith("/Cargo.toml"):
                     name = "example" if identity_ok else "other"
-                    return ('[package]\\nname="' + name + '"\\nversion="1.0.0"\\nlicense="MIT"\\n').encode()
+                    return f'[package]\nname="{name}"\nversion="1.0.0"\nlicense="MIT"\n'.encode()
                 if url.endswith("/" + "a"*40 + "/LICENSE"):
                     return b"fixture-license"
                 return None
