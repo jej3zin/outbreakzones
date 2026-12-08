@@ -1,0 +1,39 @@
+"""Stage separate, unsigned World DEV previews; never install or run payloads."""
+import hashlib
+import os
+from pathlib import Path
+import re
+
+root = Path(__file__).resolve().parents[1] / "dev-build"
+revision = os.environ.get("GITHUB_SHA", "")
+if not re.fullmatch(r"[0-9a-f]{40}", revision):
+    raise RuntimeError("Exact build revision required")
+for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
+    folder = root / target
+    expected = {executable, "OzGame.pck"}
+    if {p.name for p in folder.iterdir()} != expected:
+        raise RuntimeError(f"Unexpected export contents: {target}")
+    for name in expected:
+        path = folder / name
+        if path.is_symlink() or not path.is_file() or path.stat().st_size == 0:
+            raise RuntimeError(f"Invalid payload: {target}/{name}")
+    (folder / "DEV-REVISION.txt").write_text(revision + "\n", encoding="utf-8", newline="\n")
+    command = "./OzGame" if target == "linux" else ".\\OzGame.exe"
+    prep = "sha256sum -c SHA256SUMS.txt; chmod +x OzGame\n" if target == "linux" else "Verifique SHA256SUMS.txt com ferramenta SHA-256 confiavel.\n"
+    (folder / "LEIA-ME.txt").write_text(
+        "Outbreak Zones World - preview DEV sem assinatura de producao.\n"
+        "Extraia em uma pasta separada; nao substitua a instalacao Foundation.\n"
+        + prep
+        + f"Dia: {command} -- --oz-world\n"
+        + f"Noite: {command} -- --oz-world --oz-world-night\n"
+        + "WASD mover, Shift correr, Ctrl agachar, roda zoom.\n"
+        + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; sem saves.\n"
+        + "Checksums detectam alteracoes, nao autenticam o publicador.\n",
+        encoding="utf-8", newline="\n",
+    )
+    lines = []
+    for name in sorted(expected | {"DEV-REVISION.txt", "LEIA-ME.txt"}):
+        with (folder / name).open("rb") as stream:
+            digest = hashlib.file_digest(stream, "sha256").hexdigest()
+        lines.append(f"{digest}  {name}")
+    (folder / "SHA256SUMS.txt").write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
