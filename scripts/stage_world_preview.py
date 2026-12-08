@@ -28,7 +28,8 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
         + f"Noite: {command} -- --oz-world --oz-world-night\n"
         + f"Chuva (preview visual DEV): {command} -- --oz-world --oz-world-rain\n"
         + "WASD mover, Shift correr, Ctrl agachar, roda zoom.\n"
-        + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; sem saves.\n"
+        + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; saves DEV isolados. F5 salva, F9 recupera.\n"
+        + "Nao abra duas instancias World com o mesmo perfil de save.\n"
         + "Checksums detectam alteracoes, nao autenticam o publicador.\n",
         encoding="utf-8", newline="\n",
     )

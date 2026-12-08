@@ -8,6 +8,7 @@ const Daylight = preload("res://world/daylight.gd")
 const Climate = preload("res://world/climate.gd")
 const Calendar = preload("res://world/calendar.gd")
 const WeatherEffects = preload("res://world/weather_effects.gd")
+const SaveStore = preload("res://world/save_store.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
 var _stream: Node2D
@@ -20,6 +21,9 @@ var _rain_preview: bool = false
 var _player: CharacterBody2D
 var _status: Label
 var _location: Label
+var _save_store = SaveStore.new("user://world-dev/v1")
+var _save_notice: Label
+var _pending_save_action: String = ""
 
 func _ready() -> void:
 	if Engine.physics_ticks_per_second != WorldClock.TICKS_PER_SECOND:
@@ -70,8 +74,12 @@ func _ready() -> void:
 	_status.position = Vector2(12, 8)
 	hud.add_child(_status)
 	_location = Label.new()
-	_location.position = Vector2(12, 310)
+	_location.position = Vector2(12, 294)
 	hud.add_child(_location)
+	_save_notice = Label.new()
+	_save_notice.position = Vector2(12, 334)
+	_save_notice.text = "F5 salvar | F9 carregar"
+	hud.add_child(_save_notice)
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
 	_refresh()
@@ -107,6 +115,10 @@ func _physics_process(_delta: float) -> void:
 		push_error("World clock overflow")
 		get_tree().quit(1)
 		return
+	if not _pending_save_action.is_empty():
+		var action := _pending_save_action
+		_pending_save_action = ""
+		_handle_save_action(action)
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
 	_refresh()
@@ -131,3 +143,42 @@ func _refresh() -> void:
 	var text := "Região %d,%d | %d/25 chunks | %s\nWASD mover | Shift correr | Ctrl agachar | Roda zoom" % [chunk.x, chunk.y, _stream.active_count(), place]
 	if text != _location.text:
 		_location.text = text
+
+func _unhandled_key_input(event: InputEvent) -> void:
+	if event is InputEventKey and event.pressed and not event.echo and _pending_save_action.is_empty():
+		if event.physical_keycode == KEY_F5:
+			_pending_save_action = "save"
+			get_viewport().set_input_as_handled()
+		elif event.physical_keycode == KEY_F9:
+			_pending_save_action = "load"
+			get_viewport().set_input_as_handled()
+
+func snapshot_state() -> Dictionary:
+	var camera = _player.get_node("FollowCamera")
+	return {"seed": Terrain.SEED, "clock": _clock.snapshot(), "position": _player.position, "zoom": camera.zoom_level()}
+
+func restore_state(state: Dictionary) -> bool:
+	if not SaveStore.valid_state(state):
+		return false
+	if not _clock.restore(state["clock"]):
+		return false
+	_player.position = state["position"]
+	_player.velocity = Vector2.ZERO
+	var camera = _player.get_node("FollowCamera")
+	camera.set_zoom_level(state["zoom"])
+	_climate_slot = -1
+	_stream.sync_to(_player.global_position)
+	_structures.sync_to(_player.global_position)
+	_refresh()
+	return true
+
+func _handle_save_action(action: String) -> void:
+	if action == "save":
+		var result: Dictionary = _save_store.save(snapshot_state())
+		_save_notice.text = "Salvo: geração %d" % result["generation"] if result["status"] == "ok" else "Save recusado: " + result["status"]
+	elif action == "load":
+		var result: Dictionary = _save_store.load_latest()
+		if result["status"] == "ok" and restore_state(result["state"]):
+			_save_notice.text = ("Recuperado: geração " if result["recovered"] else "Carregado: geração ") + str(result["generation"])
+		else:
+			_save_notice.text = "Carga recusada: " + result["status"]
