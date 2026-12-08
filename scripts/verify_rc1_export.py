@@ -1,4 +1,4 @@
-"""Verify exact RC1 export from the pinned CI artifact, without running it."""
+"""Verify native export from the current workflow artifact, without running it."""
 import hashlib
 import os
 from pathlib import Path
