@@ -1,5 +1,6 @@
 extends SceneTree
 const Climate = preload("res://world/climate.gd")
+const Calendar = preload("res://world/calendar.gd")
 const Terrain = preload("res://world/terrain.gd")
 const World = preload("res://world/world.tscn")
 const WorldClock = preload("res://core/world_clock.gd")
@@ -16,6 +17,20 @@ func _initialize() -> void:
 	call_deferred("_run")
 
 func _run() -> void:
+	check(Calendar.MONTHS_PER_YEAR == 13 and Calendar.DAYS_PER_MONTH == 28 and Calendar.YEAR_DAYS == 365, "calendar contract")
+	var correct := true
+	for month in range(1,14):
+		for day in range(1,29):
+			var date := Calendar.date_at((month - 1) * 28 + day - 1)
+			if date["year"] != 1 or date["month"] != month or date["day"] != day or date["neutral"] or date["week"] != floori(float(day - 1) / 7.0) + 1 or date["weekday"] != posmod(day - 1,7) + 1:
+				correct = false
+	check(correct, "all 364 regular dates")
+	var neutral := Calendar.date_at(364)
+	check(neutral["neutral"] and neutral["month"] == 0 and neutral["day"] == 0 and neutral["week"] == 0 and neutral["weekday"] == 0, "neutral day outside months and weeks")
+	check(Calendar.date_at(365) == {"version":1,"year":2,"month":1,"day":1,"week":1,"weekday":1,"neutral":false}, "new year restarts week")
+	check(Calendar.label_at((Calendar.SOL_MONTH - 1) * 28).ends_with("01 de Sol"), "Sol month label")
+	check(Calendar.label_at(364) == "Ano 1 | Dia neutro", "neutral label")
+	check(Calendar.season_at(365) == Calendar.Season.SPRING, "new year begins in spring")
 	check(Climate.season_at(0) == Climate.Season.SPRING, "year start")
 	check(Climate.season_at(90) == Climate.Season.SPRING and Climate.season_at(91) == Climate.Season.SUMMER, "summer boundary")
 	check(Climate.season_at(181) == Climate.Season.SUMMER and Climate.season_at(182) == Climate.Season.AUTUMN, "autumn boundary")
@@ -55,6 +70,7 @@ func _run() -> void:
 	var player: CharacterBody2D = world.get_node("Actors/Player")
 	var hud: CanvasLayer = world.get_node("HUD")
 	check(hud.layer > world.get_node("Weather").layer, "HUD above weather")
+	check("Ano 1 | 01 de Mês 01" in world.get("_status").text, "calendar in HUD")
 	check(effects.current_weather() == Climate.sample(clock.day_index(),clock.second_of_day(),Terrain.SEED)["weather"], "clock climate integration")
 	check(clock.restore({"schema":1,"day_index":rain_day,"tick_of_day":rain_slot * 18000 + 100}), "rain clock fixture")
 	await physics_frame

@@ -32,6 +32,7 @@ func _ready() -> void:
 		var shape := RectangleShape2D.new()
 		shape.size = bounds.size
 		var collider := CollisionShape2D.new()
+		collider.name = "CollisionShape2D"
 		collider.shape = shape
 		body.add_child(collider)
 		_rectangle(body, Rect2(-bounds.size / 2.0, bounds.size), Color("#60584e"))

@@ -1,7 +1,8 @@
 extends RefCounted
 ## Pure, versioned climate model. No mutable RNG or wall clock.
 const MODEL_VERSION: int = 1
-const YEAR_DAYS: int = 365
+const Calendar = preload("res://world/calendar.gd")
+const YEAR_DAYS: int = Calendar.YEAR_DAYS
 const SLOT_SECONDS: int = 14400
 const SLOTS_PER_DAY: int = 6
 enum Season { SPRING, SUMMER, AUTUMN, WINTER }
@@ -15,14 +16,7 @@ const BASE_TEMP := [19, 27, 16, 8]
 const SLOT_TEMP := [-4, -5, 1, 5, 3, -1]
 
 static func season_at(day: int) -> int:
-	var year_day := posmod(day, YEAR_DAYS)
-	if year_day < 91:
-		return Season.SPRING
-	if year_day < 182:
-		return Season.SUMMER
-	if year_day < 273:
-		return Season.AUTUMN
-	return Season.WINTER
+	return Calendar.season_at(day)
 
 static func slot_at(day: int, second: int) -> int:
 	return day * SLOTS_PER_DAY + clampi(floori(float(second) / SLOT_SECONDS), 0, SLOTS_PER_DAY - 1)

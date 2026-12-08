@@ -6,6 +6,7 @@ const Stream = preload("res://world/chunk_stream.gd")
 const Structures = preload("res://world/building_stream.gd")
 const Daylight = preload("res://world/daylight.gd")
 const Climate = preload("res://world/climate.gd")
+const Calendar = preload("res://world/calendar.gd")
 const WeatherEffects = preload("res://world/weather_effects.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
@@ -121,7 +122,7 @@ func _refresh() -> void:
 	var outside: bool = _structures.interior_id().is_empty()
 	_weather_effects.apply_weather(weather, _clock.tick_of_day(), outside)
 	var weather_label := Climate.weather_name(weather) + (" [DEV]" if _rain_preview else "")
-	var clock_text: String = "OzGame | World DEV\nDia %d — %s | %s\n%s | %s | %d C exterior" % [_clock.day_index() + 1, _clock.time_text(), Daylight.phase_at(second), Climate.season_name(_climate["season"]), weather_label, _climate["temperature_c"]]
+	var clock_text: String = "OzGame | World DEV\n%s — %s | %s\n%s | %s | %d C exterior" % [Calendar.label_at(_clock.day_index()), _clock.time_text(), Daylight.phase_at(second), Climate.season_name(_climate["season"]), weather_label, _climate["temperature_c"]]
 	if clock_text != _last_time:
 		_status.text = clock_text
 		_last_time = clock_text

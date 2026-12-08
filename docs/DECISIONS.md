@@ -74,3 +74,7 @@ Impacto em gameplay, arquitetura, saves, performance e segurança:
 Migração e rollback:
 Aprovação e referência:
 ```
+
+
+## Calendário oficial — adendo de 08/12/2026
+Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e início do ano na primavera. Mantido ano de 365 dias: 13 × 28 + 1. A posição de Sol, do dia neutro, nomes dos demais meses e distribuição sazonal não foram especificadas; parâmetros DEV provisórios documentados em WORLD_W04.md. Substitui aproximação anterior de mês de 30 dias, sem alteração do relógio 48:1.
