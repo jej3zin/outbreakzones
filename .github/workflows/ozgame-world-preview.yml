@@ -62,9 +62,9 @@ jobs:
         run: |
           set -euo pipefail
           engine=Godot_v4.7.2-stable_linux.x86_64
-          for suite in terrain buildings daylight climate; do
+          for suite in terrain buildings daylight climate save; do
             timeout 90s "$engine" --headless --fixed-fps 60 --path OzGame --script "res://tests/test_world_$suite.gd" 2>&1 | tee "$RUNNER_TEMP/world-$suite.log"
-            case "$suite" in terrain) marker=OZ_WORLD_PASS ;; buildings) marker=OZ_BUILDINGS_PASS ;; daylight) marker=OZ_DAYLIGHT_PASS ;; climate) marker=OZ_CLIMATE_PASS ;; esac
+            case "$suite" in terrain) marker=OZ_WORLD_PASS ;; buildings) marker=OZ_BUILDINGS_PASS ;; daylight) marker=OZ_DAYLIGHT_PASS ;; climate) marker=OZ_CLIMATE_PASS ;; save) marker=OZ_SAVE_PASS ;; esac
             grep -Fx "$marker" "$RUNNER_TEMP/world-$suite.log"
             if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-$suite.log"; then exit 1; fi
           done
