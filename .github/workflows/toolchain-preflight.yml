@@ -1,0 +1,21 @@
+name: OZ Toolchain preflight tests
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, "foundation/**"]
+permissions:
+  contents: read
+jobs:
+  preflight-tests:
+    strategy:
+      matrix:
+        os: [ubuntu-24.04, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Test preflight logic (no tool installation)
+        run: python -m unittest discover -s OzTests -p test_toolchain.py -v
