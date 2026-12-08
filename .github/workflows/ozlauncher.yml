@@ -44,4 +44,14 @@ jobs:
         run: cargo +1.100.1 test --locked
       - name: Compile native launcher
         working-directory: OzLauncher/src-tauri
-        run: cargo +1.100.1 build --locked
+        run: cargo +1.100.1 build --release --locked --features custom-protocol
+      - name: Stage test executable and checksums
+        run: python scripts/stage_dev_build.py
+      - name: Upload developer-only test build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzLauncher-DEV-${{ matrix.os }}-${{ github.sha }}
+          path: OzLauncher/dev-build/
+          if-no-files-found: error
+          retention-days: 14
+

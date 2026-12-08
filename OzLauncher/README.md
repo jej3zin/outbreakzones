@@ -14,3 +14,7 @@ The UI shows the fixed executable path under the OS-specific Tauri app data dire
 - Tests use a controlled test-binary child, not a real OzGame export. CI builds React and Rust on Linux/Windows; no GUI smoke or packaging until validated. Placeholder visual/icon only; no final art.
 - Future tasks: signed manifest, staged install/repair, lockfiles, singleton/locking, graceful shutdown protocol, logs, SQLite settings, real Godot export integration and smoke.
 - Issue #8, dependent on F03 (#4/PR #10) and F04 (#5/PR #11). Branch independent from game code; no merged dependencies claimed.
+
+## Revisão R1 — compatibilidade Tauri e builds de teste
+
+Os builds iniciais falharam ao compilar tauri-runtime-wry 2.9.3 com componentes transitivos mais recentes (E0046/E0053/E0277/E0308). Alinhamos Tauri/API/CLI a 2.13.0 e tauri-build a 2.8.0, conforme a matriz do [manifesto upstream](https://github.com/tauri-apps/tauri/blob/tauri-v2.13.0/Cargo.toml). Resultado ainda precisa ser confirmado em CI. O workflow agora compila em release com custom-protocol para incorporar a interface, e só após testes/build bem-sucedidos disponibiliza artefato DEV com binário, lockfiles resolvidos e SHA-256. Os lockfiles precisam ser revisados e versionados antes da homologação. Acesse Actions da PR #14 e abra o run bem-sucedido; os artefatos expiram em 14 dias. Não é release oficial, assinatura nem confirmação de execução gráfica. OzGame é distribuído separadamente; não está incluído.
