@@ -53,6 +53,10 @@ jobs:
         run: python3 -m unittest discover -s OzLauncher/scripts -p test_license_provenance.py -v
       - name: Recover missing upstream license candidates
         run: python3 OzLauncher/scripts/license_provenance.py --lock OzLauncher/src-tauri/Cargo.lock --output "$RUNNER_TEMP/oz-upstream-license-evidence"
+      - name: Test notice consolidation
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_consolidate_rust_notices.py -v
+      - name: Consolidate target notice evidence
+        run: python3 OzLauncher/scripts/consolidate_rust_notices.py --evidence-root "$RUNNER_TEMP" --lock OzLauncher/src-tauri/Cargo.lock --mpl OzLauncher/third-party-reference/MPL-2.0.txt --output "$RUNNER_TEMP/oz-rust-notice-review"
       - name: Upload inventory for review
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -62,5 +66,6 @@ jobs:
             ${{ runner.temp }}/oz-license-inventory.json
             ${{ runner.temp }}/oz-license-target-*/
             ${{ runner.temp }}/oz-upstream-license-evidence/
+            ${{ runner.temp }}/oz-rust-notice-review/
           if-no-files-found: error
           retention-days: 14
