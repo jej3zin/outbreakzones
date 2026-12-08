@@ -1,4 +1,4 @@
-"""Offline, test-only Ed25519 release contract. Not integrated into OzLauncher."""
+"""Offline Ed25519 release verification. Not integrated into OzLauncher."""
 import argparse
 import hashlib
 import json
@@ -16,6 +16,10 @@ PLATFORMS = {
     "linux-x86_64": {"OzLauncher", "OzGame", "OzGame.pck"},
     "windows-x86_64": {"OzLauncher.exe", "OzGame.exe", "OzGame.pck"},
 }
+# Schema 2 authenticates the distribution documents and corresponding source
+# archives too. Schema 1 remains available for the historical proof only.
+DISTRIBUTION_FILES = {"THIRD-PARTY-NOTICES.zip", "CORRESPONDING-SOURCES.zip", "LEIA-ME.txt"}
+PLATFORMS_V2 = {platform: names | DISTRIBUTION_FILES for platform, names in PLATFORMS.items()}
 # DER SubjectPublicKeyInfo for an Ed25519 public key (OID 1.3.101.112).
 SPKI_PREFIX = bytes.fromhex("302a300506032b6570032100")
 
@@ -84,13 +88,15 @@ def hash_file(path):
             digest.update(chunk)
     return count, digest.hexdigest()
 
-def verify(directory, public_key, expected_key_id, platform, version, revision, min_sequence):
+def verify(directory, public_key, expected_key_id, platform, version, revision, min_sequence, schema=1):
     directory = Path(directory)
     public_key = Path(public_key)
     if directory.is_symlink() or not directory.is_dir():
         fail("Invalid package directory")
     if public_key.resolve().is_relative_to(directory.resolve()):
         fail("Trust key must be provisioned outside package")
+    if type(schema) is not int or schema not in (1, 2):
+        fail("Invalid independently supplied schema")
     if platform not in PLATFORMS or not re.fullmatch(r"[0-9a-f]{40}", revision):
         fail("Invalid expected platform/revision")
     if not re.fullmatch(r"(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)", version):
@@ -110,14 +116,14 @@ def verify(directory, public_key, expected_key_id, platform, version, revision, 
     expected_fields = {"schema", "kind", "key_id", "platform", "version", "revision", "sequence", "files"}
     if not isinstance(manifest, dict) or set(manifest) != expected_fields:
         fail("Unknown manifest fields")
-    if type(manifest["schema"]) is not int or manifest["schema"] != 1 or manifest["kind"] != "oz-foundation-release":
+    if type(manifest["schema"]) is not int or manifest["schema"] != schema or manifest["kind"] != "oz-foundation-release":
         fail("Unsupported manifest format")
     if (manifest["key_id"], manifest["platform"], manifest["version"], manifest["revision"]) != (kid, platform, version, revision):
         fail("Release identity mismatch")
     seq = manifest["sequence"]
     if type(seq) is not int or not min_sequence <= seq <= 2**63-1:
         fail("Release rollback or invalid sequence")
-    expected = PLATFORMS[platform]
+    expected = (PLATFORMS_V2 if schema == 2 else PLATFORMS)[platform]
     if {p.name for p in directory.iterdir()} != expected | {MANIFEST, SIGNATURE}:
         fail("Package inventory mismatch")
     files = manifest["files"]
@@ -149,8 +155,9 @@ def main():
     p.add_argument("--version", required=True)
     p.add_argument("--revision", required=True)
     p.add_argument("--min-sequence", type=int, required=True)
+    p.add_argument("--schema", type=int, choices=(1, 2), default=2, help="Use 1 only for historical test packages")
     a = p.parse_args()
-    verify(a.directory, a.public_key, a.key_id, a.platform, a.version, a.revision, a.min_sequence)
+    verify(a.directory, a.public_key, a.key_id, a.platform, a.version, a.revision, a.min_sequence, schema=a.schema)
     print("OZ_SIGNATURE_CONTRACT_PASS")
 
 if __name__ == "__main__":

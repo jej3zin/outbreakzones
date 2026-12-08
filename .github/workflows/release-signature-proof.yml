@@ -25,4 +25,4 @@ jobs:
       - name: Verify OpenSSL availability
         run: openssl version
       - name: Test offline release contract with disposable keys
-        run: python3 -m unittest discover -s OzTools/release-proof -p test_verify_release_signature.py -v
+        run: python3 -m unittest discover -s OzTools/release-proof -p 'test_*.py' -v
