@@ -61,6 +61,10 @@ jobs:
         run: python3 -m unittest discover -s OzLauncher/scripts -p test_collect_npm_godot_notices.py -v
       - name: Collect npm and Godot notice candidates
         run: python3 OzLauncher/scripts/collect_npm_godot_notices.py --lock OzLauncher/package-lock.json --output "$RUNNER_TEMP/oz-npm-godot-notice-review"
+      - name: Test distribution review archive preparation
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_prepare_distribution_review.py -v
+      - name: Prepare notice and corresponding source review archives
+        run: python3 OzLauncher/scripts/prepare_distribution_review.py --evidence-root "$RUNNER_TEMP" --lock OzLauncher/src-tauri/Cargo.lock --output "$RUNNER_TEMP/oz-distribution-review"
       - name: Upload inventory for review
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -72,5 +76,6 @@ jobs:
             ${{ runner.temp }}/oz-upstream-license-evidence/
             ${{ runner.temp }}/oz-rust-notice-review/
             ${{ runner.temp }}/oz-npm-godot-notice-review/
+            ${{ runner.temp }}/oz-distribution-review/
           if-no-files-found: error
           retention-days: 14
