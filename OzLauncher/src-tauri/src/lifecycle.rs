@@ -1,5 +1,5 @@
 //! Per-data-directory launcher exclusion and conservative crash recovery.
-use std::{fs::{self, File, OpenOptions}, io::{self, Write}, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
+use std::{fs::{self, File, OpenOptions}, io::{self, Seek, SeekFrom, Write}, path::{Path, PathBuf}, time::{SystemTime, UNIX_EPOCH}};
 
 pub struct InstanceGuard { _lock: File }
 impl InstanceGuard {
@@ -60,10 +60,11 @@ pub fn log(root: &Path, event: &str, pid: Option<u32>, code: Option<i32>) -> io:
     regular_or_absent(&path)?;
     let time = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
     let line = format!("{time} {event} pid={pid:?} exit={code:?}\n");
-    let mut file = OpenOptions::new().append(true).create(true).open(path)?;
+    let mut file = OpenOptions::new().write(true).create(true).truncate(false).open(path)?;
     if file.metadata()?.len().saturating_add(line.len() as u64) > LOG_LIMIT {
         file.set_len(0)?;
     }
+    file.seek(SeekFrom::End(0))?;
     file.write_all(line.as_bytes())?;
     file.flush()
 }

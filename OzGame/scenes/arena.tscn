@@ -1,0 +1,105 @@
+[gd_scene load_steps=10 format=3]
+
+[ext_resource type="PackedScene" path="res://entities/player.tscn" id="1"]
+
+[ext_resource type="Script" path="res://presentation/occluding_prop.gd" id="2"]
+[ext_resource type="Texture2D" path="res://assets/foundation/tree_64.svg" id="3"]
+
+[sub_resource type="RectangleShape2D" id="PropShape"]
+size = Vector2(16, 12)
+
+[sub_resource type="RectangleShape2D" id="NorthShape"]
+size = Vector2(640, 16)
+
+[sub_resource type="RectangleShape2D" id="SouthShape"]
+size = Vector2(640, 16)
+
+[sub_resource type="RectangleShape2D" id="WestShape"]
+size = Vector2(16, 360)
+
+[sub_resource type="RectangleShape2D" id="EastShape"]
+size = Vector2(16, 360)
+
+[sub_resource type="RectangleShape2D" id="ObstacleShape"]
+size = Vector2(16, 144)
+
+[node name="Arena" type="Node2D"]
+y_sort_enabled = true
+
+[node name="North" type="StaticBody2D" parent="."]
+position = Vector2(320, 8)
+collision_layer = 1
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="North"]
+shape = SubResource("NorthShape")
+
+[node name="Placeholder" type="Polygon2D" parent="North"]
+polygon = PackedVector2Array(-320, -8, 320, -8, 320, 8, -320, 8)
+color = Color(0.32, 0.35, 0.33, 1)
+
+[node name="South" type="StaticBody2D" parent="."]
+position = Vector2(320, 352)
+collision_layer = 1
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="South"]
+shape = SubResource("SouthShape")
+
+[node name="Placeholder" type="Polygon2D" parent="South"]
+polygon = PackedVector2Array(-320, -8, 320, -8, 320, 8, -320, 8)
+color = Color(0.32, 0.35, 0.33, 1)
+
+[node name="West" type="StaticBody2D" parent="."]
+position = Vector2(8, 180)
+collision_layer = 1
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="West"]
+shape = SubResource("WestShape")
+
+[node name="Placeholder" type="Polygon2D" parent="West"]
+polygon = PackedVector2Array(-8, -180, 8, -180, 8, 180, -8, 180)
+color = Color(0.32, 0.35, 0.33, 1)
+
+[node name="East" type="StaticBody2D" parent="."]
+position = Vector2(632, 180)
+collision_layer = 1
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="East"]
+shape = SubResource("EastShape")
+
+[node name="Placeholder" type="Polygon2D" parent="East"]
+polygon = PackedVector2Array(-8, -180, 8, -180, 8, 180, -8, 180)
+color = Color(0.32, 0.35, 0.33, 1)
+
+[node name="Obstacle" type="StaticBody2D" parent="."]
+position = Vector2(500, 180)
+collision_layer = 1
+collision_mask = 2
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Obstacle"]
+shape = SubResource("ObstacleShape")
+
+[node name="Placeholder" type="Polygon2D" parent="Obstacle"]
+polygon = PackedVector2Array(-8, -72, 8, -72, 8, 72, -8, 72)
+color = Color(0.32, 0.35, 0.33, 1)
+
+[node name="Tree" type="StaticBody2D" parent="."]
+position = Vector2(320, 120)
+collision_layer = 1
+collision_mask = 2
+script = ExtResource("2")
+target_path = NodePath("../Player")
+
+[node name="CollisionShape2D" type="CollisionShape2D" parent="Tree"]
+shape = SubResource("PropShape")
+
+[node name="Visual" type="Sprite2D" parent="Tree"]
+texture_filter = 1
+position = Vector2(0, -24)
+texture = ExtResource("3")
+
+[node name="Player" parent="." instance=ExtResource("1")]
+position = Vector2(120, 180)
