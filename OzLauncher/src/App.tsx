@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 type Phase = "missing" | "available" | "running" | "stopping" | "exited";
-type GameStatus = { phase: Phase; exit_code: number | null; pid: number | null; install_path: string };
+type GameStatus = { phase: Phase; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string };
 const labels: Record<Phase, string> = {
   missing: "Instalação local ausente ou inválida",
   available: "Executável local encontrado (não verificado)",
@@ -15,7 +15,7 @@ export default function App() {
   const [status, setStatus] = useState<GameStatus | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [confirmStop, setConfirmStop] = useState(false);
+  const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const gate = useRef(false);
   const alive = useRef(false);
   const pending = useRef<Promise<void> | null>(null);
@@ -63,6 +63,9 @@ export default function App() {
 
   const active = status?.phase === "running" || status?.phase === "stopping";
   const canStart = status?.phase === "available" || status?.phase === "exited";
+  useEffect(() => {
+    if (confirmStop !== null && status?.run_id !== confirmStop) setConfirmStop(null);
+  }, [status?.run_id, confirmStop]);
 
   return (
     <main>
@@ -75,16 +78,17 @@ export default function App() {
           <strong>{status ? labels[status.phase] : "Consultando ambiente..."}</strong>
           {status?.pid != null && <p>Processo: {status.pid}</p>}
           {status?.exit_code != null && <p>Código de saída: {status.exit_code}</p>}
+          {status?.installation_error && <p>{status.installation_error}</p>}
         </div>
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
           <button disabled={busy || !canStart} onClick={() => void request("start_game", undefined, true)}>Iniciar jogo</button>
-          <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(true)}>Forçar encerramento</button>
+          <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(status?.run_id ?? null)}>Forçar encerramento</button>
         </div>
         {confirmStop && <div className="confirmation" role="group" aria-label="Confirmar encerramento">
           <p>Forçar o encerramento pode perder progresso. Prefira fechar o jogo normalmente.</p>
-          <button disabled={busy || !active} onClick={() => { setConfirmStop(false); void request("force_stop_game", { confirmed: true }, true); }}>Confirmar</button>
-          <button className="secondary" onClick={() => setConfirmStop(false)}>Cancelar</button>
+          <button disabled={busy || !active || status?.run_id !== confirmStop} onClick={() => { const runId = confirmStop; setConfirmStop(null); void request("force_stop_game", { confirmed: true, runId }, true); }}>Confirmar</button>
+          <button className="secondary" onClick={() => setConfirmStop(null)}>Cancelar</button>
         </div>}
         {status && <details><summary>Caminho local de desenvolvimento</summary><code>{status.install_path}</code></details>}
         <p className="note">Instalação manual de desenvolvimento. Sem downloads, reparo ou atualização automática. Feche OzGame antes de fechar o launcher.</p>

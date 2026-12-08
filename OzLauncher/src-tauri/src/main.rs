@@ -24,10 +24,10 @@ fn start_game(window: WebviewWindow, state: State<'_, GameState>) -> Result<Game
 }
 
 #[tauri::command]
-fn force_stop_game(window: WebviewWindow, state: State<'_, GameState>, confirmed: bool) -> Result<GameStatus, String> {
+fn force_stop_game(window: WebviewWindow, state: State<'_, GameState>, confirmed: bool, run_id: String) -> Result<GameStatus, String> {
     require_main(&window)?;
     if !confirmed { return Err("Confirmação obrigatória.".into()); }
-    state.lock().map_err(|_| "Estado indisponível.".to_string())?.force_stop()
+    state.lock().map_err(|_| "Estado indisponível.".to_string())?.force_stop(&run_id)
 }
 
 fn main() {
