@@ -1,5 +1,6 @@
 name: OZ Toolchain preflight tests
 on:
+  workflow_call:
   pull_request:
     branches: [main]
   push:
