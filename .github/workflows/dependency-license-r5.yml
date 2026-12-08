@@ -1,17 +1,19 @@
 name: OZ Dependency license inventory
 on:
   push:
-    branches: [main, "foundation/package-audit-r5", "foundation/rc1", "foundation/rc1-license-scope", "foundation/rc1-license-provenance"]
+    branches: [main, "foundation/package-audit-r5", "foundation/rc1", "foundation/rc1-license-scope", "foundation/rc1-license-provenance", "foundation/rc2"]
     paths:
       - "OzLauncher/**"
       - ".github/workflows/dependency-license-r5.yml"
       - "docs/FOUNDATION_RC1.md"
+      - "docs/FOUNDATION_RC2.md"
   pull_request:
     branches: [main, "foundation/launcher-lifecycle-r4", "foundation/rc1-graphics", "foundation/rc1-license-scope"]
     paths:
       - "OzLauncher/**"
       - ".github/workflows/dependency-license-r5.yml"
       - "docs/FOUNDATION_RC1.md"
+      - "docs/FOUNDATION_RC2.md"
 permissions:
   contents: read
 jobs:

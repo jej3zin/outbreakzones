@@ -11,8 +11,9 @@ on:
       - "scripts/verify_graphics_baseline.py"
       - "scripts/graphics_soak_linux.py"
       - ".github/workflows/ozgame-export.yml"
+      - "docs/FOUNDATION_RC2.md"
   push:
-    branches: [main, "foundation/ozgame-export", "foundation/rc1", "foundation/rc1-real-lifecycle", "foundation/rc1-graphics"]
+    branches: [main, "foundation/ozgame-export", "foundation/rc1", "foundation/rc1-real-lifecycle", "foundation/rc1-graphics", "foundation/rc2"]
     paths:
       - "OzGame/**"
       - "OzLauncher/**"
@@ -22,6 +23,7 @@ on:
       - "scripts/verify_graphics_baseline.py"
       - "scripts/graphics_soak_linux.py"
       - ".github/workflows/ozgame-export.yml"
+      - "docs/FOUNDATION_RC2.md"
 permissions:
   contents: read
 jobs:
@@ -164,7 +166,7 @@ jobs:
 
   real-lifecycle:
     needs: export-linux-windows
-    if: github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.ref_name == 'foundation/rc1-graphics' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1' || github.base_ref == 'foundation/rc1-real-lifecycle'
+    if: github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.ref_name == 'foundation/rc1-graphics' || github.ref_name == 'foundation/rc2' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1' || github.base_ref == 'foundation/rc1-real-lifecycle'
     strategy:
       fail-fast: false
       matrix:

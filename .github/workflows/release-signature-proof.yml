@@ -5,11 +5,13 @@ on:
     paths:
       - "OzTools/release-proof/**"
       - ".github/workflows/release-signature-proof.yml"
+      - "docs/FOUNDATION_RC2.md"
   pull_request:
     branches: [main, "foundation/**"]
     paths:
       - "OzTools/release-proof/**"
       - ".github/workflows/release-signature-proof.yml"
+      - "docs/FOUNDATION_RC2.md"
 permissions:
   contents: read
 jobs:
