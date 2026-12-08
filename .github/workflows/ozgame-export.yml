@@ -1,0 +1,227 @@
+name: OZ Game export validation
+on:
+  pull_request:
+    branches: [main, "foundation/ozgame-camera-depth", "foundation/rc1", "foundation/rc1-real-lifecycle"]
+    paths:
+      - "OzGame/**"
+      - "OzLauncher/**"
+      - "scripts/stage_ozgame_dev.py"
+      - "scripts/verify_rc1_export.py"
+      - "scripts/benchmark_export_linux.py"
+      - "scripts/verify_graphics_baseline.py"
+      - "scripts/graphics_soak_linux.py"
+      - ".github/workflows/ozgame-export.yml"
+      - "docs/FOUNDATION_RC2.md"
+  push:
+    branches: [main, "foundation/ozgame-export", "foundation/rc1", "foundation/rc1-real-lifecycle", "foundation/rc1-graphics", "foundation/rc2"]
+    paths:
+      - "OzGame/**"
+      - "OzLauncher/**"
+      - "scripts/stage_ozgame_dev.py"
+      - "scripts/verify_rc1_export.py"
+      - "scripts/benchmark_export_linux.py"
+      - "scripts/verify_graphics_baseline.py"
+      - "scripts/graphics_soak_linux.py"
+      - ".github/workflows/ozgame-export.yml"
+      - "docs/FOUNDATION_RC2.md"
+permissions:
+  contents: read
+jobs:
+  export-linux-windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download pinned Godot and verify digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 180 --output godot.zip https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  godot.zip" | sha256sum -c -
+          unzip -q godot.zip -d oz-godot
+          chmod +x oz-godot/Godot_v4.7.2-stable_linux.x86_64
+          echo "$RUNNER_TEMP/oz-godot" >> "$GITHUB_PATH"
+      - name: Import project and test clock
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          "$engine" --version
+          "$engine" --headless --path OzGame --editor --import 2>&1 | tee "$RUNNER_TEMP/oz-import.log"
+          "$engine" --headless --path OzGame --script res://tests/test_world_clock.gd 2>&1 | tee "$RUNNER_TEMP/oz-clock.log"
+          grep -Fx 'OZ_CLOCK_PASS' "$RUNNER_TEMP/oz-clock.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-import.log" "$RUNNER_TEMP/oz-clock.log"; then exit 1; fi
+      - name: Validate movement and physics collision
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-movement.log"
+          grep -Fx 'OZ_MOVEMENT_PASS' "$RUNNER_TEMP/oz-movement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-movement.log"; then exit 1; fi
+      - name: Validate camera and depth contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_camera_depth.gd 2>&1 | tee "$RUNNER_TEMP/oz-depth.log"
+          grep -Fx 'OZ_DEPTH_PASS' "$RUNNER_TEMP/oz-depth.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-depth.log"; then exit 1; fi
+      - name: Smoke launch foundation scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-smoke.log"
+          grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-smoke.log"; then exit 1; fi
+      - name: Download and verify Godot export templates
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 900 --output templates.tpz https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_export_templates.tpz
+          echo "f298490b8d44d934be425a5a65a51bf15f422428b229a06a6e11d9ffea248011  templates.tpz" | sha256sum -c -
+          template_dir="${XDG_DATA_HOME:-$HOME/.local/share}/godot/export_templates/4.7.2.stable"
+          mkdir -p "$template_dir"
+          unzip -j templates.tpz 'templates/linux_release.x86_64' 'templates/windows_release_x86_64.exe' -d "$template_dir"
+          chmod +x "$template_dir/linux_release.x86_64"
+      - name: Export native development builds
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p "$GITHUB_WORKSPACE/dev-build/linux" "$GITHUB_WORKSPACE/dev-build/windows"
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          "$engine" --headless --path OzGame --export-release Linux "$GITHUB_WORKSPACE/dev-build/linux/OzGame" 2>&1 | tee "$RUNNER_TEMP/oz-export-linux.log"
+          "$engine" --headless --path OzGame --export-release "Windows Desktop" "$GITHUB_WORKSPACE/dev-build/windows/OzGame.exe" 2>&1 | tee "$RUNNER_TEMP/oz-export-windows.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-export-linux.log" "$RUNNER_TEMP/oz-export-windows.log"; then exit 1; fi
+          test -s dev-build/linux/OzGame
+          test -s dev-build/linux/OzGame.pck
+          test -s dev-build/windows/OzGame.exe
+          test -s dev-build/windows/OzGame.pck
+          file dev-build/linux/OzGame | grep -E 'ELF.*x86-64'
+          file dev-build/windows/OzGame.exe | grep -E 'PE32\+.*x86-64'
+          chmod +x dev-build/linux/OzGame
+      - name: Smoke exported Linux game (no editor)
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dev-build/linux
+          timeout 30s ./OzGame --headless --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-export-smoke.log"
+          grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-export-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-export-smoke.log"; then exit 1; fi
+      - name: Install virtual display and software GL
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+      - name: Graphical Linux export baseline (virtual display, software GL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test_root="$(mktemp -d)"
+          trap 'rm -rf "$test_root"' EXIT
+          export XDG_DATA_HOME="$test_root/data"
+          export XDG_CONFIG_HOME="$test_root/config"
+          export XDG_CACHE_HOME="$test_root/cache"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd dev-build/linux
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' ./OzGame --audio-driver Dummy --resolution 1920x1080 --max-fps 60 -- --oz-perf 2>&1 | tee "$RUNNER_TEMP/oz-graphics.log"
+          python3 "$GITHUB_WORKSPACE/scripts/verify_graphics_baseline.py" "$RUNNER_TEMP/oz-graphics.log" "$RUNNER_TEMP/oz-graphics-baseline.json"
+      - name: Five-minute graphical stability sample (software GL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 450s xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/graphics_soak_linux.py "$GITHUB_WORKSPACE/dev-build/linux/OzGame" "$RUNNER_TEMP/oz-graphics-soak.json" "$RUNNER_TEMP/oz-graphics-soak.log"
+      - name: Preserve graphical evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-graphics-baseline-${{ github.sha }}
+          path: |
+            ${{ runner.temp }}/oz-graphics.log
+            ${{ runner.temp }}/oz-graphics-baseline.json
+            ${{ runner.temp }}/oz-graphics-soak.json
+            ${{ runner.temp }}/oz-graphics-soak.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Generate checksums and development instructions
+        shell: bash
+        run: python3 scripts/stage_ozgame_dev.py
+      - name: Upload Linux development build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzGame-DEV-linux-x86_64-${{ github.sha }}
+          path: dev-build/linux/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Windows development build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzGame-DEV-windows-x86_64-${{ github.sha }}
+          path: dev-build/windows/
+          if-no-files-found: error
+          retention-days: 14
+
+  real-lifecycle:
+    needs: export-linux-windows
+    if: github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.ref_name == 'foundation/rc1-graphics' || github.ref_name == 'foundation/rc2' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1' || github.base_ref == 'foundation/rc1-real-lifecycle'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+          - os: windows-2025
+            target: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve export generated by this workflow
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-DEV-${{ matrix.target }}-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/oz-rc1-game
+      - name: Verify downloaded export checksums
+        run: python scripts/verify_rc1_export.py "${{ runner.temp }}/oz-rc1-game"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.23.0"
+      - name: Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+      - name: Prepare frontend and Rust tests
+        working-directory: OzLauncher
+        run: |
+          npm ci --no-audit
+          npm run build
+          rustup toolchain install 1.100.1 --profile minimal
+      - name: Real exported game lifecycle in isolated test directory
+        working-directory: OzLauncher/src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked process::tests::real_export_lifecycle -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/oz-real-lifecycle.log"
+          grep -E '^OZ_REAL_LIFECYCLE_PASS ' "$RUNNER_TEMP/oz-real-lifecycle.log"
+          test "$(grep -c '^OZ_REAL_CYCLE ' "$RUNNER_TEMP/oz-real-lifecycle.log")" = 20
+          git diff --exit-code -- Cargo.lock ../package-lock.json
+      - name: Measure native Linux headless baseline
+        if: runner.os == 'Linux'
+        shell: bash
+        run: python3 scripts/benchmark_export_linux.py "$OZ_TEST_GAME_DIR" "$RUNNER_TEMP/oz-headless-baseline.json"
+      - name: Preserve test output
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-RC1-real-lifecycle-${{ matrix.os }}
+          path: |
+            ${{ runner.temp }}/oz-real-lifecycle.log
+            ${{ runner.temp }}/oz-headless-baseline.json
+          if-no-files-found: warn
+          retention-days: 14

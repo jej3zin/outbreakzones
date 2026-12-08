@@ -1,0 +1,81 @@
+name: OZ Dependency license inventory
+on:
+  push:
+    branches: [main, "foundation/package-audit-r5", "foundation/rc1", "foundation/rc1-license-scope", "foundation/rc1-license-provenance", "foundation/rc2"]
+    paths:
+      - "OzLauncher/**"
+      - ".github/workflows/dependency-license-r5.yml"
+      - "docs/FOUNDATION_RC1.md"
+      - "docs/FOUNDATION_RC2.md"
+  pull_request:
+    branches: [main, "foundation/launcher-lifecycle-r4", "foundation/rc1-graphics", "foundation/rc1-license-scope"]
+    paths:
+      - "OzLauncher/**"
+      - ".github/workflows/dependency-license-r5.yml"
+      - "docs/FOUNDATION_RC1.md"
+      - "docs/FOUNDATION_RC2.md"
+permissions:
+  contents: read
+jobs:
+  inventory:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Resolve locked metadata without compiling dependencies
+        working-directory: OzLauncher/src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          rustup toolchain install 1.100.1 --profile minimal
+          cargo +1.100.1 metadata --locked --all-features --format-version 1 > "$RUNNER_TEMP/oz-cargo-metadata.json"
+      - name: Inventory license declarations and notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 OzLauncher/scripts/license_inventory.py --root OzLauncher --metadata "$RUNNER_TEMP/oz-cargo-metadata.json" --output "$RUNNER_TEMP/oz-license-inventory.json"
+          git diff --exit-code -- OzLauncher/src-tauri/Cargo.lock OzLauncher/package-lock.json
+      - name: Test target scope inventory
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_license_target_scope.py -v
+      - name: Resolve release dependency graph per native target
+        working-directory: OzLauncher/src-tauri
+        shell: bash
+        run: |
+          set -euo pipefail
+          for target in x86_64-unknown-linux-gnu x86_64-pc-windows-msvc; do
+            cargo +1.100.1 metadata --locked --features custom-protocol --filter-platform "$target" --format-version 1 > "$RUNNER_TEMP/oz-metadata-$target.json"
+            python3 ../scripts/license_target_scope.py --metadata "$RUNNER_TEMP/oz-metadata-$target.json" --lock Cargo.lock --target "$target" --output "$RUNNER_TEMP/oz-license-target-$target"
+          done
+          git diff --exit-code -- Cargo.lock ../package-lock.json
+      - name: Test exact crate provenance collection
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_license_provenance.py -v
+      - name: Recover missing upstream license candidates
+        run: python3 OzLauncher/scripts/license_provenance.py --lock OzLauncher/src-tauri/Cargo.lock --output "$RUNNER_TEMP/oz-upstream-license-evidence"
+      - name: Test notice consolidation
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_consolidate_rust_notices.py -v
+      - name: Consolidate target notice evidence
+        run: python3 OzLauncher/scripts/consolidate_rust_notices.py --evidence-root "$RUNNER_TEMP" --lock OzLauncher/src-tauri/Cargo.lock --mpl OzLauncher/third-party-reference/MPL-2.0.txt --output "$RUNNER_TEMP/oz-rust-notice-review"
+      - name: Test npm archive notice collection
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_collect_npm_godot_notices.py -v
+      - name: Collect npm and Godot notice candidates
+        run: python3 OzLauncher/scripts/collect_npm_godot_notices.py --lock OzLauncher/package-lock.json --output "$RUNNER_TEMP/oz-npm-godot-notice-review"
+      - name: Test distribution review archive preparation
+        run: python3 -m unittest discover -s OzLauncher/scripts -p test_prepare_distribution_review.py -v
+      - name: Prepare notice and corresponding source review archives
+        run: python3 OzLauncher/scripts/prepare_distribution_review.py --evidence-root "$RUNNER_TEMP" --lock OzLauncher/src-tauri/Cargo.lock --output "$RUNNER_TEMP/oz-distribution-review"
+      - name: Upload inventory for review
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-R5-license-inventory
+          path: |
+            ${{ runner.temp }}/oz-license-inventory.json
+            ${{ runner.temp }}/oz-license-target-*/
+            ${{ runner.temp }}/oz-upstream-license-evidence/
+            ${{ runner.temp }}/oz-rust-notice-review/
+            ${{ runner.temp }}/oz-npm-godot-notice-review/
+            ${{ runner.temp }}/oz-distribution-review/
+          if-no-files-found: error
+          retention-days: 14

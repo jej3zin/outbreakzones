@@ -1,0 +1,57 @@
+name: OZ Game core tests
+on:
+  pull_request:
+    branches: [main, "foundation/**"]
+  push:
+    branches: [main, "foundation/**"]
+permissions:
+  contents: read
+jobs:
+  core-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Download pinned Godot and verify digest
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl --fail --location --retry 3 --max-time 180 --output godot.zip https://github.com/godotengine/godot-builds/releases/download/4.7.2-stable/Godot_v4.7.2-stable_linux.x86_64.zip
+          echo "cadd3204e728a35d3f13adb7fd0d7902636b79f6b95c40c265eb73b6c35329e4  godot.zip" | sha256sum -c -
+          unzip -q godot.zip -d oz-godot
+          chmod +x oz-godot/Godot_v4.7.2-stable_linux.x86_64
+          echo "$RUNNER_TEMP/oz-godot" >> "$GITHUB_PATH"
+      - name: Import project and test clock
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          "$engine" --version
+          "$engine" --headless --path OzGame --editor --import 2>&1 | tee "$RUNNER_TEMP/oz-import.log"
+          "$engine" --headless --path OzGame --script res://tests/test_world_clock.gd 2>&1 | tee "$RUNNER_TEMP/oz-clock.log"
+          grep -Fx 'OZ_CLOCK_PASS' "$RUNNER_TEMP/oz-clock.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-import.log" "$RUNNER_TEMP/oz-clock.log"; then exit 1; fi
+      - name: Validate movement and physics collision
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-movement.log"
+          grep -Fx 'OZ_MOVEMENT_PASS' "$RUNNER_TEMP/oz-movement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-movement.log"; then exit 1; fi
+      - name: Validate camera and depth contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_camera_depth.gd 2>&1 | tee "$RUNNER_TEMP/oz-depth.log"
+          grep -Fx 'OZ_DEPTH_PASS' "$RUNNER_TEMP/oz-depth.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-depth.log"; then exit 1; fi
+      - name: Smoke launch foundation scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 10 2>&1 | tee "$RUNNER_TEMP/oz-smoke.log"
+          grep -Fx 'OZ_CORE_READY' "$RUNNER_TEMP/oz-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-smoke.log"; then exit 1; fi

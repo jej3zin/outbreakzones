@@ -1,0 +1,459 @@
+use serde::Serialize;
+use crate::lifecycle;
+use std::{
+    fs, io, path::{Path, PathBuf}, process::{Child, Command, Stdio},
+};
+
+#[derive(Clone, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Phase { Missing, Available, Running, Stopping, Exited, RecoveryRequired }
+
+#[derive(Clone, Debug, Serialize)]
+pub struct GameStatus {
+    pub phase: Phase,
+    pub exit_code: Option<i32>,
+    pub pid: Option<u32>,
+    pub run_id: Option<String>,
+    pub installation_error: Option<String>,
+    pub install_path: String,
+    pub diagnostics_path: String,
+    pub recovery_marker: String,
+    pub diagnostics_warning: Option<String>,
+}
+
+pub struct GameProcess {
+    data_root: PathBuf,
+    child: Option<Child>,
+    generation: u64,
+    stopping: bool,
+    exited: bool,
+    exit_code: Option<i32>,
+    diagnostics_warning: Option<String>,
+}
+
+impl GameProcess {
+    pub fn new(data_root: PathBuf) -> Self {
+        Self { data_root, child: None, generation: 0, stopping: false, exited: false, exit_code: None, diagnostics_warning: None }
+    }
+
+    fn install_dir(&self) -> PathBuf { self.data_root.join("versions").join("foundation") }
+
+    fn executable(&self) -> PathBuf {
+        self.install_dir().join(if cfg!(windows) { "OzGame.exe" } else { "OzGame" })
+    }
+
+    fn validated_file(&self, path: &Path, root: &Path) -> Result<PathBuf, String> {
+        for component in [self.data_root.join("versions"), self.install_dir(), path.to_path_buf()] {
+            let metadata = fs::symlink_metadata(&component).map_err(|_| format!("Arquivo ou diretório ausente: {}", path.file_name().unwrap_or_default().to_string_lossy()))?;
+            if metadata.file_type().is_symlink() {
+                return Err("Links simbólicos não são permitidos na instalação.".into());
+            }
+        }
+        let resolved = path.canonicalize().map_err(|_| "Arquivo indisponível.".to_string())?;
+        let expected = root.join("versions").join("foundation").join(path.file_name().ok_or("Nome inválido.")?);
+        if resolved != expected || !resolved.is_file() {
+            return Err("Instalação fora do caminho permitido.".into());
+        }
+        if fs::metadata(&resolved).map_err(|_| "Arquivo indisponível.")?.len() == 0 {
+            return Err("Arquivo de instalação vazio.".into());
+        }
+        Ok(resolved)
+    }
+
+    // Dev trust boundary: exported binary and companion pack must both exist.
+    // No signature verification; same-user file replacement is out of scope.
+    fn validated_executable(&self) -> Result<PathBuf, String> {
+        let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
+        let executable = self.validated_file(&self.executable(), &root)?;
+        self.validated_file(&self.install_dir().join("OzGame.pck"), &root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = fs::metadata(&executable).map_err(|_| "Executável indisponível.")?.permissions();
+            if permissions.mode() & 0o111 == 0 {
+                return Err("OzGame não possui permissão de execução.".into());
+            }
+        }
+        Ok(executable)
+    }
+
+    fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
+        if lifecycle::log(&self.data_root, event, pid, code).is_err() {
+            self.diagnostics_warning = Some("Não foi possível gravar o log local.".into());
+        }
+    }
+
+    fn recovery_needed(&self) -> bool {
+        lifecycle::pending(&self.data_root).unwrap_or(true)
+    }
+
+    fn reap(&mut self) -> Result<(), String> {
+        if let Some(child) = self.child.as_mut() {
+            if let Some(status) = child.try_wait().map_err(|e| format!("Falha ao consultar processo: {e}"))? {
+                let pid = child.id();
+                self.exit_code = status.code();
+                self.child = None;
+                self.stopping = false;
+                self.exited = true;
+                if lifecycle::release(&self.data_root).is_err() {
+                    self.diagnostics_warning = Some("Falha ao limpar marcador de sessão; verifique a recuperação.".into());
+                }
+                self.log_event("game_exit", Some(pid), self.exit_code);
+            }
+        }
+        Ok(())
+    }
+
+    pub fn is_active(&mut self) -> Result<bool, String> {
+        self.reap()?;
+        Ok(self.child.is_some())
+    }
+
+    pub fn status(&mut self) -> Result<GameStatus, String> {
+        self.reap()?;
+        let installation_error = if self.child.is_none() { self.validated_executable().err() } else { None };
+        let recovery = self.child.is_none() && self.recovery_needed();
+        let phase = if self.child.is_some() {
+            if self.stopping { Phase::Stopping } else { Phase::Running }
+        } else if recovery { Phase::RecoveryRequired
+        } else if installation_error.is_some() {
+            Phase::Missing
+        } else if self.exited { Phase::Exited } else { Phase::Available };
+        Ok(GameStatus {
+            phase, exit_code: self.exit_code, pid: self.child.as_ref().map(Child::id),
+            run_id: self.child.as_ref().map(|_| self.generation.to_string()),
+            installation_error,
+            install_path: self.executable().display().to_string(),
+            diagnostics_path: self.data_root.join("launcher-events.log").display().to_string(),
+            recovery_marker: lifecycle::marker(&self.data_root).display().to_string(),
+            diagnostics_warning: self.diagnostics_warning.clone(),
+        })
+    }
+
+    fn spawn_command(&mut self, mut command: Command) -> Result<(), String> {
+        if self.is_active()? { return Err("OzGame já está em execução.".into()); }
+        let generation = self.generation.checked_add(1).ok_or("Limite de execuções desta sessão atingido.")?;
+        lifecycle::reserve(&self.data_root).map_err(|_| "Sessão anterior pendente ou marcador indisponível. Início bloqueado.".to_string())?;
+        let child = match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                if lifecycle::release(&self.data_root).is_err() {
+                    self.diagnostics_warning = Some("Falha ao limpar marcador após erro de início.".into());
+                }
+                self.log_event("spawn_failed", None, None);
+                return Err(format!("Não foi possível iniciar OzGame: {e}"));
+            }
+        };
+        let pid = child.id();
+        self.child = Some(child);
+        self.generation = generation;
+        self.stopping = false;
+        self.exited = false;
+        self.exit_code = None;
+        self.log_event("game_start", Some(pid), None);
+        Ok(())
+    }
+
+    pub fn start(&mut self) -> Result<GameStatus, String> {
+        if self.is_active()? { return Err("OzGame já está em execução.".into()); }
+        let executable = self.validated_executable()?;
+        let directory = executable.parent().ok_or("Diretório inválido.")?;
+        let mut command = Command::new(&executable);
+        command.current_dir(directory);
+        self.spawn_command(command)?;
+        self.status()
+    }
+
+    pub fn force_stop(&mut self, expected_run_id: &str) -> Result<GameStatus, String> {
+        self.reap()?;
+        if self.child.is_none() || self.generation.to_string() != expected_run_id {
+            return Err("A execução mudou ou já terminou. Confirme novamente.".into());
+        }
+        if let Some(child) = self.child.as_mut() {
+            if !self.stopping {
+                match child.kill() {
+                    Ok(()) => {
+                        let pid = child.id();
+                        self.stopping = true;
+                        self.log_event("force_stop", Some(pid), None);
+                    },
+                    Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
+                        // Process may have exited between try_wait and kill.
+                        self.reap()?;
+                        if self.child.is_some() { return Err(error.to_string()); }
+                    }
+                    Err(error) => return Err(format!("Falha ao encerrar OzGame: {error}")),
+                }
+            }
+        }
+        self.status()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{env, sync::atomic::{AtomicU64, Ordering}, thread, time::{Duration, Instant}};
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+
+    struct Temp(PathBuf);
+    impl Temp {
+        fn new() -> Self {
+            let path = env::temp_dir().join(format!("oz-fixture-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed)));
+            fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Temp { fn drop(&mut self) { let _ = fs::remove_dir_all(&self.0); } }
+
+    // Spawn the test binary itself, never an external shell or installed game.
+    #[test]
+    #[ignore = "child process fixture"]
+    fn child_fixture() {
+        match env::var("OZ_TEST_CHILD").as_deref() {
+            Ok("long") => thread::sleep(Duration::from_secs(30)),
+            Ok("short") => (),
+            _ => panic!("fixture must be explicitly selected"),
+        }
+    }
+
+    fn fixture(mode: &str) -> Command {
+        let mut cmd = Command::new(env::current_exe().unwrap());
+        cmd.args(["--ignored", "child_fixture"]).env("OZ_TEST_CHILD", mode);
+        cmd
+    }
+
+    fn until_exited(game: &mut GameProcess) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while game.is_active().unwrap() {
+            assert!(Instant::now() < deadline, "child did not exit");
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn missing_installation_is_not_launchable() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        assert!(game.start().is_err());
+        assert!(!game.is_active().unwrap());
+    }
+
+    #[test]
+    fn fixed_regular_file_can_be_discovered() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        fs::create_dir_all(game.install_dir()).unwrap();
+        fs::write(game.executable(), b"fixture, not executable").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        fs::write(game.install_dir().join("OzGame.pck"), b"fixture pack").unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Available);
+        fs::write(game.install_dir().join("OzGame.pck"), b"").unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlink_is_rejected() {
+        let temp = Temp::new();
+        let game = GameProcess::new(temp.0.clone());
+        fs::create_dir_all(game.install_dir()).unwrap();
+        let target = temp.0.join("outside");
+        fs::write(&target, b"fixture").unwrap();
+        std::os::unix::fs::symlink(target, game.executable()).unwrap();
+        assert!(game.validated_executable().is_err());
+    }
+
+    #[test]
+    fn duplicate_launch_and_explicit_stop() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.spawn_command(fixture("long")).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Running);
+        let pid = game.status().unwrap().pid;
+        assert!(game.spawn_command(fixture("long")).is_err());
+        assert_eq!(game.status().unwrap().pid, pid);
+        let run_id = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&run_id).unwrap();
+        until_exited(&mut game);
+        assert!(game.status().unwrap().pid.is_none());
+        assert!(game.force_stop(&run_id).is_err());
+    }
+
+    #[test]
+    fn observes_normal_exit_and_allows_restart() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.spawn_command(fixture("short")).unwrap();
+        until_exited(&mut game);
+        assert_eq!(game.status().unwrap().exit_code, Some(0));
+        game.spawn_command(fixture("short")).unwrap();
+        until_exited(&mut game);
+        assert_eq!(game.status().unwrap().exit_code, Some(0));
+    }
+    #[cfg(unix)]
+    #[test]
+    fn missing_execute_permission_and_pack_symlink_are_rejected() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        fs::create_dir_all(game.install_dir()).unwrap();
+        fs::write(game.executable(), b"binary").unwrap();
+        fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o600)).unwrap();
+        let pack = game.install_dir().join("OzGame.pck");
+        fs::write(&pack, b"pack").unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Available);
+        fs::remove_file(&pack).unwrap();
+        let outside = temp.0.join("outside-pack");
+        fs::write(&outside, b"pack").unwrap();
+        symlink(outside, &pack).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+    }
+
+    #[test]
+    fn stale_stop_cannot_kill_next_execution() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.spawn_command(fixture("long")).unwrap();
+        let first = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&first).unwrap();
+        until_exited(&mut game);
+        game.spawn_command(fixture("long")).unwrap();
+        let second = game.status().unwrap().run_id.unwrap();
+        assert_ne!(first, second);
+        assert!(game.force_stop(&first).is_err());
+        assert_eq!(game.status().unwrap().run_id.as_deref(), Some(second.as_str()));
+        game.force_stop(&second).unwrap();
+        until_exited(&mut game);
+    }
+
+    #[test]
+    fn abandoned_session_blocks_start_and_preserves_marker() {
+        let temp = Temp::new();
+        lifecycle::reserve(&temp.0).unwrap();
+        let mut game = GameProcess::new(temp.0.clone());
+        assert_eq!(game.status().unwrap().phase, Phase::RecoveryRequired);
+        assert!(game.spawn_command(fixture("short")).is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        assert!(!game.is_active().unwrap());
+    }
+
+    #[test]
+    fn failed_spawn_releases_owned_marker() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        assert!(game.spawn_command(Command::new(temp.0.join("nonexistent-executable"))).is_err());
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        game.spawn_command(fixture("short")).unwrap();
+        until_exited(&mut game);
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+    }
+
+    #[test]
+    fn repeated_twenty_cycles_leave_no_marker() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        for i in 0..20 {
+            game.spawn_command(fixture("short")).unwrap();
+            until_exited(&mut game);
+            assert_eq!(game.status().unwrap().exit_code, Some(0), "cycle {i}");
+            assert!(!lifecycle::pending(&temp.0).unwrap(), "cycle {i}");
+        }
+    }
+
+    // Explicit opt-in: CI provides a verified native export, never a user's install.
+    #[test]
+    #[ignore = "requires verified OzGame export"]
+    fn real_export_lifecycle() {
+        struct Owned(GameProcess);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                // Only our own Child handle, including on assertion failure.
+                if let Some(mut child) = self.0.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        fn command(game: &GameProcess, finite: bool) -> Command {
+            let executable = game.validated_executable().unwrap();
+            let mut cmd = Command::new(&executable);
+            cmd.current_dir(executable.parent().unwrap())
+                .args(["--headless", "--max-fps", "60"])
+                .env("XDG_DATA_HOME", game.data_root.join("game-data"))
+                .env("XDG_CONFIG_HOME", game.data_root.join("game-config"))
+                .env("APPDATA", game.data_root.join("game-data"))
+                .env("LOCALAPPDATA", game.data_root.join("game-data"));
+            if finite { cmd.args(["--quit-after", "15"]); }
+            cmd
+        }
+        let source = PathBuf::from(env::var_os("OZ_TEST_GAME_DIR").expect("verified export directory required"));
+        assert!(source.is_absolute());
+        let temp = Temp::new();
+        let _guard = lifecycle::InstanceGuard::acquire(&temp.0).unwrap();
+        let mut owned = Owned(GameProcess::new(temp.0.clone()));
+        let game = &mut owned.0;
+        fs::create_dir_all(game.install_dir()).unwrap();
+        let filename = game.executable().file_name().unwrap().to_owned();
+        fs::copy(source.join(&filename), game.executable()).unwrap();
+        fs::copy(source.join("OzGame.pck"), game.install_dir().join("OzGame.pck")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(game.status().unwrap().phase, Phase::Available);
+        let overall = Instant::now();
+        for cycle in 1..=20 {
+            let before = Instant::now();
+            let cmd = command(game, true);
+            game.spawn_command(cmd).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while game.is_active().unwrap() {
+                assert!(Instant::now() < deadline, "real export timed out");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let status = game.status().unwrap();
+            assert_eq!(status.phase, Phase::Exited);
+            assert_eq!(status.exit_code, Some(0), "cycle {cycle}");
+            assert!(status.pid.is_none());
+            assert!(!lifecycle::pending(&temp.0).unwrap());
+            assert!(status.diagnostics_warning.is_none());
+            println!("OZ_REAL_CYCLE {cycle} {} ms", before.elapsed().as_millis());
+        }
+        let cmd = command(game, false);
+        game.spawn_command(cmd).unwrap();
+        thread::sleep(Duration::from_millis(750));
+        let status = game.status().unwrap();
+        assert_eq!(status.phase, Phase::Running);
+        let token = status.run_id.unwrap();
+        assert!(game.start().is_err());
+        assert!(game.force_stop("stale").is_err());
+        assert_eq!(game.status().unwrap().run_id.as_deref(), Some(token.as_str()));
+        assert!(lifecycle::InstanceGuard::acquire(&temp.0).is_err());
+        game.force_stop(&token).unwrap();
+        until_exited(game);
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        let log = fs::read_to_string(temp.0.join("launcher-events.log")).unwrap();
+        assert_eq!(log.lines().filter(|line| line.contains(" game_start ")).count(), 21);
+        assert_eq!(log.lines().filter(|line| line.contains(" game_exit ")).count(), 21);
+        assert_eq!(log.lines().filter(|line| line.contains(" force_stop ")).count(), 1);
+        // Simulate an abandoned marker, without leaving any live orphan process.
+        lifecycle::reserve(&temp.0).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::RecoveryRequired);
+        assert!(game.start().is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        lifecycle::release(&temp.0).unwrap(); // test-owned marker only
+        assert_eq!(game.status().unwrap().phase, Phase::Exited);
+        println!("OZ_REAL_LIFECYCLE_PASS {} ms", overall.elapsed().as_millis());
+    }
+
+}

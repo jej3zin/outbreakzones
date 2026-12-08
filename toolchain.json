@@ -1,0 +1,40 @@
+{
+  "schema": 1,
+  "status": "rc1_pending_full_validation",
+  "tools": {
+    "godot": {
+      "version": "4.7.2",
+      "channel": "stable",
+      "source": "https://godotengine.org/download/archive/4.7.2-stable/"
+    },
+    "godot_export_templates": {
+      "version": "4.7.2.stable",
+      "source": "https://godotengine.org/download/archive/4.7.2-stable/"
+    },
+    "node": {
+      "version": "24.23.0",
+      "channel": "LTS",
+      "source": "https://nodejs.org/en/blog/release/v24.23.0"
+    },
+    "rust": {
+      "version": "1.100.1",
+      "source": "https://blog.rust-lang.org/2026/11/27/Rust-1.100.1/"
+    },
+    "tauri": {
+      "major": 2,
+      "exact": "2.13.0",
+      "api": "2.13.0",
+      "cli": "2.13.0",
+      "build": "2.8.0"
+    },
+    "python": {
+      "minimum": "3.11"
+    }
+  },
+  "targets": [
+    "linux-x86_64",
+    "windows-x86_64"
+  ],
+  "package_lock_status": "committed_pending_rc1_validation",
+  "cargo_lock_status": "committed_pending_rc1_validation"
+}

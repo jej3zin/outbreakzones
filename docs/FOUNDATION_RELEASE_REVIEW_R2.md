@@ -1,0 +1,7 @@
+# Foundation — R2 notice consolidation
+
+Base 623f28781ad721c88debccd62618d8435bf6aab6. Both license workflows passed (48117986021 and 48117999758). Downloaded artifact 16193157606; ZIP CRC checked, 920 entries. Rust target graphs Linux 277, Windows 246. Upstream recovery: 8 exact archives verified, 7 candidates recovered, one missing (selectors), zero fetch errors. Previous RC2 base re-run passed, current full builds still pending.
+
+The new consolidation checks every candidate's bytes, size, SHA-256, locked crate identity and target. Candidate texts are deduplicated by SHA-256 but each dependency retains its mapping and source. An exact MPL-2.0 reference text from SPDX license-list-data v3.26.0 is included as a reference only, never falsely labeled an upstream selectors notice. The source location and archive checksum remain recorded. License reference Git blob ee6256cdb62a765749a71aae3abea32884301cd1, SPDX commit 8a04f0303d95c4f932210b118588c662665bd383. The final review artifact remains explicitly non-approved and does not ship in the game or launcher. New CI must validate the consolidation.
+
+Remaining distribution gates: review the individual notices and license obligations, provide MPL corresponding source and preserve original notices, assess npm/Godot/native libraries, sign the final complete release payload with owner-controlled key, local acceptance, explicit merge. No new game or launcher runtime code. No published release. World paused.

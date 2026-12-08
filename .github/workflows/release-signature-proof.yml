@@ -1,0 +1,28 @@
+name: OZ Release signature contract
+on:
+  push:
+    branches: [main, "foundation/**"]
+    paths:
+      - "OzTools/release-proof/**"
+      - ".github/workflows/release-signature-proof.yml"
+      - "docs/FOUNDATION_RC2.md"
+  pull_request:
+    branches: [main, "foundation/**"]
+    paths:
+      - "OzTools/release-proof/**"
+      - ".github/workflows/release-signature-proof.yml"
+      - "docs/FOUNDATION_RC2.md"
+permissions:
+  contents: read
+jobs:
+  signature-proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verify OpenSSL availability
+        run: openssl version
+      - name: Test offline release contract with disposable keys
+        run: python3 -m unittest discover -s OzTools/release-proof -p 'test_*.py' -v

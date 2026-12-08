@@ -1,0 +1,22 @@
+:root { font-family: system-ui, sans-serif; color: #e4e8e2; background: #111915; color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; }
+main { max-width: 900px; margin: auto; padding: 28px 36px; }
+header { display: flex; justify-content: space-between; font-size: 12px; letter-spacing: .14em; color: #9aa99d; padding-bottom: 18px; border-bottom: 1px solid #33443a; }
+section { max-width: 670px; margin: 36px auto; }
+h1 { font-size: 36px; margin: 6px 0 12px; }
+.eyebrow { color: #94b98a; font-size: 12px; letter-spacing: .18em; }
+p { line-height: 1.5; color: #b4c0b6; }
+.status { padding: 20px; border: 1px solid #405346; background: #1b2921; margin: 24px 0; }
+.status p { margin: 6px 0 0; }
+.actions { display: flex; flex-wrap: wrap; gap: 12px; }
+button { border: 1px solid #9ebf94; background: #9ebf94; color: #142018; padding: 12px 20px; border-radius: 5px; font: inherit; font-weight: 600; cursor: pointer; }
+button.secondary { background: transparent; color: #e4e8e2; border-color: #596b60; }
+button:disabled { opacity: .45; cursor: not-allowed; }
+button:focus-visible, summary:focus-visible { outline: 2px solid #e2c28a; outline-offset: 3px; }
+.error { color: #f6b5ae; }
+.confirmation { padding: 14px; margin-top: 12px; border: 1px solid #a28c64; }
+.confirmation button { margin-right: 8px; }
+details { margin: 22px 0; color: #a9b9ab; }
+code { overflow-wrap: anywhere; }
+.note { font-size: 13px; }
