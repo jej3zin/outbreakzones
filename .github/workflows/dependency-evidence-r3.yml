@@ -17,6 +17,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           artifact-ids: "16170666267"
+          merge-multiple: true
           run-id: "48065323844"
           github-token: ${{ github.token }}
           path: ${{ runner.temp }}/oz-r1
@@ -25,6 +26,11 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/oz-r1"
+          # Accept either flat or named artifact extraction; reject ambiguity.
+          mapfile -d '' locks < <(find . -type f -name Cargo.lock -print0)
+          test "${#locks[@]}" -eq 1
+          cd "$(dirname "${locks[0]}")"
+          test -f package-lock.json
           printf '%s\n' '1b4fa5bda259ee828a8441211e127625071b6ee4d103a22410de38d07b9ee70a  Cargo.lock' 'ceac07bd262314ced5eb4751147bcb189c74789d4cdb14cbf73baa79cdf9081c  package-lock.json' | sha256sum -c -
           cp Cargo.lock "$GITHUB_WORKSPACE/OzLauncher/src-tauri/Cargo.lock"
           cp package-lock.json "$GITHUB_WORKSPACE/OzLauncher/package-lock.json"

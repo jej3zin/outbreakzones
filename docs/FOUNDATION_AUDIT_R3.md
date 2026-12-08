@@ -12,3 +12,6 @@ Análise local dos arquivos: 62 entradas npm não-root, todas com integridade; f
 O workflow temporário OZ Dependency evidence R3 recupera o artefato com token somente leitura, verifica hashes conhecidos, transporta exclusivamente os dois lockfiles públicos por marcadores em logs, executa npm audit sem instalação e cargo-audit 0.23.0 com digest fixado, e preserva relatórios. O resultado é pendente; código do executável recuperado nunca é executado. Uma vez importados os blobs e conferidos seus SHA esperados, substituir geração de locks por npm ci e cargo --locked, remover o transporte temporário e verificar ambos os alvos. Nenhum resultado de scanner foi presumido. Auditoria de licenças ainda pendente. A branch original R2 não foi alterada. Sem merge/release.
 
 Limitação: checksum confere integridade relativa ao artefato indicado; não há assinatura independente de distribuição.
+
+### R3.1 — correção do transporte
+Run 48071839567 falhou antes dos scanners: download aprovado, mas os dois lockfiles não estavam diretamente na raiz de extração. Configurado merge-multiple e busca de um único Cargo.lock; o package-lock deve estar na mesma pasta. Mantidos hashes fixos; ausência/duplicidade/hash divergente bloqueiam. Nenhuma conclusão de segurança nesse run.
