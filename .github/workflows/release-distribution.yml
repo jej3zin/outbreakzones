@@ -5,6 +5,8 @@ on:
     paths:
       - ".github/workflows/**"
       - "scripts/package_release.py"
+      - "scripts/test_package_release.py"
+      - "OzTools/release-proof/**"
       - "OzGame/**"
       - "OzLauncher/**"
   push:
@@ -55,7 +57,23 @@ jobs:
           path: inputs/OzLauncher-windows
       - run: python3 -m unittest discover -s scripts -p test_package_release.py -v
       - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA"
-      - run: cd release-assets && sha256sum -c SHA256SUMS.txt
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OZ-R5-license-inventory
+          path: license-evidence
+      - name: Include exact-run notice and source review archives
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in NOTICE-REVIEW-x86_64-unknown-linux-gnu.zip NOTICE-REVIEW-x86_64-pc-windows-msvc.zip MPL-SOURCE-REVIEW.zip; do
+            mapfile -t matches < <(find license-evidence -type f -name "$file")
+            test "${#matches[@]}" = 1
+            unzip -tq "${matches[0]}"
+            cp "${matches[0]}" release-assets/"$file"
+          done
+          cd release-assets
+          sha256sum OzGame-* OzLauncher-* NOTICE-REVIEW-*.zip MPL-SOURCE-REVIEW.zip > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: OZ-release-assets-${{ github.sha }}
@@ -78,6 +96,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           RELEASE_APPROVED: ${{ vars.OZ_RELEASE_APPROVED_SHA }}
           DISTRIBUTION_CLEARANCE: ${{ vars.OZ_DISTRIBUTION_CLEARED_SHA }}
+          RELEASE_PUBLIC_KEY: ${{ vars.OZ_RELEASE_PUBLIC_KEY_PEM }}
+          RELEASE_SIGNATURE_B64: ${{ vars.OZ_RELEASE_SIGNATURE_B64 }}
         shell: bash
         run: |
           set -euo pipefail
@@ -87,7 +107,12 @@ jobs:
           test "$DISTRIBUTION_CLEARANCE" = "$GITHUB_SHA"
           cd release-assets
           sha256sum -c SHA256SUMS.txt
-          test "$(find . -maxdepth 1 -type f | wc -l)" = 5
+          test "$(find . -maxdepth 1 -type f | wc -l)" = 8
+          # Owner signs this exact run's checksum file offline. CI never receives a private key.
+          printf '%s\n' "$RELEASE_PUBLIC_KEY" > "$RUNNER_TEMP/release-public.pem"
+          printf '%s' "$RELEASE_SIGNATURE_B64" | base64 --decode > SHA256SUMS.sig
+          openssl pkeyutl -verify -pubin -inkey "$RUNNER_TEMP/release-public.pem" -rawin -in SHA256SUMS.txt -sigfile SHA256SUMS.sig
+          cp "$RUNNER_TEMP/release-public.pem" RELEASE-PUBLIC.pem
           tag="$GITHUB_REF_NAME"
           # Fail closed if an existing release is already public or has assets.
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"; then
