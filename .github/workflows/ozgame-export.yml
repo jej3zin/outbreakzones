@@ -1,5 +1,6 @@
 name: OZ Game export validation
 on:
+  workflow_call:
   pull_request:
     branches: [main, "foundation/ozgame-camera-depth", "foundation/rc1", "foundation/rc1-real-lifecycle"]
     paths:
@@ -166,7 +167,7 @@ jobs:
 
   real-lifecycle:
     needs: export-linux-windows
-    if: github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.ref_name == 'foundation/rc1-graphics' || github.ref_name == 'foundation/rc2' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1' || github.base_ref == 'foundation/rc1-real-lifecycle'
+    if: github.ref_type == 'tag' || github.ref_name == 'main' || github.ref_name == 'foundation/rc1' || github.ref_name == 'foundation/rc1-real-lifecycle' || github.ref_name == 'foundation/rc1-graphics' || github.ref_name == 'foundation/rc2' || github.base_ref == 'main' || github.base_ref == 'foundation/rc1' || github.base_ref == 'foundation/rc1-real-lifecycle'
     strategy:
       fail-fast: false
       matrix:
