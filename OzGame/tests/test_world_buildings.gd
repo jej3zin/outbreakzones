@@ -53,7 +53,8 @@ func _run() -> void:
 	check(player.position.y < 260 and player.position.y > 200, "enter via south doorway")
 	check(buildings.interior_id() == first["id"], "interior identity")
 	check(not house.roof_visible(), "roof hidden inside")
-	check(house.get_node("Walls/Wall_0/CollisionShape2D").disabled == false, "roof independent of collision")
+	var collider := house.get_node_or_null("Walls/Wall_0/CollisionShape2D") as CollisionShape2D
+	check(collider != null and not collider.disabled, "roof independent of collision")
 	# Cross the aligned internal doorway.
 	await move("move_up", 40)
 	check(player.position.y < 188 and player.position.y > 130, "internal passage")

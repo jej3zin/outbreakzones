@@ -74,3 +74,7 @@ Impacto em gameplay, arquitetura, saves, performance e segurança:
 Migração e rollback:
 Aprovação e referência:
 ```
+
+
+## Calendário oficial — adendo de 08/12/2026
+Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e início do ano na primavera. Mantido ano de 365 dias: 13 × 28 + 1. Ordem oficial posterior: Abril, Maio, Junho, Sol, Julho, Agosto, Setembro, Outubro, Novembro, Dezembro, Janeiro, Fevereiro, Março. Dia de Ano (Dia Branco) após 28 de Março, fora do mês e da semana. Referência do proprietário: ocorre após 31 de dezembro gregoriano correspondente. Sem época ou regra de conversão definida; não inferir equivalência exata a 1 de janeiro. Limites sazonais de 91 dias são provisórios; ano começa na primavera. Substitui aproximação anterior de mês de 30 dias, sem alteração do relógio 48:1.
