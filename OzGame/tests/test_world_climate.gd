@@ -28,8 +28,15 @@ func _run() -> void:
 	var neutral := Calendar.date_at(364)
 	check(neutral["neutral"] and neutral["month"] == 0 and neutral["day"] == 0 and neutral["week"] == 0 and neutral["weekday"] == 0, "neutral day outside months and weeks")
 	check(Calendar.date_at(365) == {"version":1,"year":2,"month":1,"day":1,"week":1,"weekday":1,"neutral":false}, "new year restarts week")
-	check(Calendar.label_at((Calendar.SOL_MONTH - 1) * 28).ends_with("01 de Sol"), "Sol month label")
-	check(Calendar.label_at(364) == "Ano 1 | Dia neutro", "neutral label")
+	var expected_names := ["Abril", "Maio", "Junho", "Sol", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro", "Janeiro", "Fevereiro", "Março"]
+	check(Calendar.MONTH_NAMES == expected_names and Calendar.SOL_MONTH == 4, "official month order")
+	for index in range(expected_names.size()):
+		check(Calendar.label_at(index * 28) == "Ano 1 | 01 de %s" % expected_names[index], "first day " + expected_names[index])
+		check(Calendar.label_at(index * 28 + 27) == "Ano 1 | 28 de %s" % expected_names[index], "last day " + expected_names[index])
+	check(Calendar.label_at(83) == "Ano 1 | 28 de Junho" and Calendar.label_at(84) == "Ano 1 | 01 de Sol", "June to Sol")
+	check(Calendar.label_at(111) == "Ano 1 | 28 de Sol" and Calendar.label_at(112) == "Ano 1 | 01 de Julho", "Sol to July")
+	check(Calendar.label_at(363) == "Ano 1 | 28 de Março" and Calendar.label_at(364) == "Ano 1 | Dia de Ano" and Calendar.label_at(365) == "Ano 2 | 01 de Abril", "year ending and rollover")
+	check(Calendar.label_at(364) == "Ano 1 | Dia de Ano" and Calendar.NEUTRAL_ALIAS == "Dia Branco", "neutral label and alias")
 	check(Calendar.season_at(365) == Calendar.Season.SPRING, "new year begins in spring")
 	check(Climate.season_at(0) == Climate.Season.SPRING, "year start")
 	check(Climate.season_at(90) == Climate.Season.SPRING and Climate.season_at(91) == Climate.Season.SUMMER, "summer boundary")
@@ -70,7 +77,7 @@ func _run() -> void:
 	var player: CharacterBody2D = world.get_node("Actors/Player")
 	var hud: CanvasLayer = world.get_node("HUD")
 	check(hud.layer > world.get_node("Weather").layer, "HUD above weather")
-	check("Ano 1 | 01 de Mês 01" in world.get("_status").text, "calendar in HUD")
+	check("Ano 1 | 01 de Abril" in world.get("_status").text, "calendar in HUD")
 	check(effects.current_weather() == Climate.sample(clock.day_index(),clock.second_of_day(),Terrain.SEED)["weather"], "clock climate integration")
 	check(clock.restore({"schema":1,"day_index":rain_day,"tick_of_day":rain_slot * 18000 + 100}), "rain clock fixture")
 	await physics_frame

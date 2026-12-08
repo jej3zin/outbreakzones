@@ -1,13 +1,16 @@
 extends RefCounted
 ## Calendar v1: 13 x 28 days + one intercalary neutral day.
-## Month names/order beyond Sol and the exact placement of Sol/neutral day are provisional.
+## Official fictional calendar. Gregorian epoch/conversion is not yet defined.
 const VERSION: int = 1
 const MONTHS_PER_YEAR: int = 13
 const DAYS_PER_MONTH: int = 28
 const DAYS_PER_WEEK: int = 7
 const REGULAR_DAYS: int = MONTHS_PER_YEAR * DAYS_PER_MONTH
 const YEAR_DAYS: int = REGULAR_DAYS + 1
-const SOL_MONTH: int = 7
+const SOL_MONTH: int = 4
+const MONTH_NAMES := ["Abril", "Maio", "Junho", "Sol", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro", "Janeiro", "Fevereiro", "Março"]
+const NEUTRAL_NAME: String = "Dia de Ano"
+const NEUTRAL_ALIAS: String = "Dia Branco"
 const NEUTRAL_INDEX: int = REGULAR_DAYS
 const SEASON_DAYS: int = 91
 enum Season { SPRING, SUMMER, AUTUMN, WINTER }
@@ -33,6 +36,6 @@ static func date_at(day_index: int) -> Dictionary:
 static func label_at(day_index: int) -> String:
 	var date := date_at(day_index)
 	if date["neutral"]:
-		return "Ano %d | Dia neutro" % date["year"]
-	var month_label: String = "Sol" if date["month"] == SOL_MONTH else "Mês %02d" % date["month"]
+		return "Ano %d | %s" % [date["year"], NEUTRAL_NAME]
+	var month_label: String = MONTH_NAMES[int(date["month"]) - 1]
 	return "Ano %d | %02d de %s" % [date["year"], date["day"], month_label]
