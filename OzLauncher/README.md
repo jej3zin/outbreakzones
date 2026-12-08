@@ -18,3 +18,6 @@ The UI shows the fixed executable path under the OS-specific Tauri app data dire
 ## Revisão R1 — compatibilidade Tauri e builds de teste
 
 Os builds iniciais falharam ao compilar tauri-runtime-wry 2.9.3 com componentes transitivos mais recentes (E0046/E0053/E0277/E0308). Alinhamos Tauri/API/CLI a 2.13.0 e tauri-build a 2.8.0, conforme a matriz do [manifesto upstream](https://github.com/tauri-apps/tauri/blob/tauri-v2.13.0/Cargo.toml). Resultado ainda precisa ser confirmado em CI. O workflow agora compila em release com custom-protocol para incorporar a interface, e só após testes/build bem-sucedidos disponibiliza artefato DEV com binário, lockfiles resolvidos e SHA-256. Os lockfiles precisam ser revisados e versionados antes da homologação. Acesse Actions da PR #14 e abra o run bem-sucedido; os artefatos expiram em 14 dias. Não é release oficial, assinatura nem confirmação de execução gráfica. OzGame é distribuído separadamente; não está incluído.
+
+## R2 — audit increment
+Required non-empty executable and OzGame.pck in the same fixed directory, Unix execute bits, and rejection of linked pack. Forced stop must include a run ID from the current session; stale confirmations are rejected. Not a signature check or global process lock. See docs/FOUNDATION_AUDIT_R2.md. Existing validated R1 artifacts are unchanged; new CI results pending.

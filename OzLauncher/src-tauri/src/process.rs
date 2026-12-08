@@ -12,12 +12,15 @@ pub struct GameStatus {
     pub phase: Phase,
     pub exit_code: Option<i32>,
     pub pid: Option<u32>,
+    pub run_id: Option<String>,
+    pub installation_error: Option<String>,
     pub install_path: String,
 }
 
 pub struct GameProcess {
     data_root: PathBuf,
     child: Option<Child>,
+    generation: u64,
     stopping: bool,
     exited: bool,
     exit_code: Option<i32>,
@@ -25,7 +28,7 @@ pub struct GameProcess {
 
 impl GameProcess {
     pub fn new(data_root: PathBuf) -> Self {
-        Self { data_root, child: None, stopping: false, exited: false, exit_code: None }
+        Self { data_root, child: None, generation: 0, stopping: false, exited: false, exit_code: None }
     }
 
     fn install_dir(&self) -> PathBuf { self.data_root.join("versions").join("foundation") }
@@ -34,23 +37,39 @@ impl GameProcess {
         self.install_dir().join(if cfg!(windows) { "OzGame.exe" } else { "OzGame" })
     }
 
-    // Local developer trust boundary: fixed path, regular file, no link in the
-    // version subtree. This is not signature verification or sandboxing.
-    fn validated_executable(&self) -> Result<PathBuf, String> {
-        let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
-        let path = self.executable();
-        for component in [self.data_root.join("versions"), self.install_dir(), path.clone()] {
-            let metadata = fs::symlink_metadata(&component).map_err(|_| "OzGame não está instalado no caminho de desenvolvimento.".to_string())?;
+    fn validated_file(&self, path: &Path, root: &Path) -> Result<PathBuf, String> {
+        for component in [self.data_root.join("versions"), self.install_dir(), path.to_path_buf()] {
+            let metadata = fs::symlink_metadata(&component).map_err(|_| format!("Arquivo ou diretório ausente: {}", path.file_name().unwrap_or_default().to_string_lossy()))?;
             if metadata.file_type().is_symlink() {
                 return Err("Links simbólicos não são permitidos na instalação.".into());
             }
         }
-        let resolved = path.canonicalize().map_err(|_| "Executável indisponível.".to_string())?;
+        let resolved = path.canonicalize().map_err(|_| "Arquivo indisponível.".to_string())?;
         let expected = root.join("versions").join("foundation").join(path.file_name().ok_or("Nome inválido.")?);
         if resolved != expected || !resolved.is_file() {
             return Err("Instalação fora do caminho permitido.".into());
         }
+        if fs::metadata(&resolved).map_err(|_| "Arquivo indisponível.")?.len() == 0 {
+            return Err("Arquivo de instalação vazio.".into());
+        }
         Ok(resolved)
+    }
+
+    // Dev trust boundary: exported binary and companion pack must both exist.
+    // No signature verification; same-user file replacement is out of scope.
+    fn validated_executable(&self) -> Result<PathBuf, String> {
+        let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
+        let executable = self.validated_file(&self.executable(), &root)?;
+        self.validated_file(&self.install_dir().join("OzGame.pck"), &root)?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = fs::metadata(&executable).map_err(|_| "Executável indisponível.")?.permissions();
+            if permissions.mode() & 0o111 == 0 {
+                return Err("OzGame não possui permissão de execução.".into());
+            }
+        }
+        Ok(executable)
     }
 
     fn reap(&mut self) -> Result<(), String> {
@@ -72,22 +91,27 @@ impl GameProcess {
 
     pub fn status(&mut self) -> Result<GameStatus, String> {
         self.reap()?;
+        let installation_error = if self.child.is_none() { self.validated_executable().err() } else { None };
         let phase = if self.child.is_some() {
             if self.stopping { Phase::Stopping } else { Phase::Running }
-        } else if self.validated_executable().is_err() {
+        } else if installation_error.is_some() {
             Phase::Missing
         } else if self.exited { Phase::Exited } else { Phase::Available };
         Ok(GameStatus {
             phase, exit_code: self.exit_code, pid: self.child.as_ref().map(Child::id),
+            run_id: self.child.as_ref().map(|_| self.generation.to_string()),
+            installation_error,
             install_path: self.executable().display().to_string(),
         })
     }
 
     fn spawn_command(&mut self, mut command: Command) -> Result<(), String> {
         if self.is_active()? { return Err("OzGame já está em execução.".into()); }
+        let generation = self.generation.checked_add(1).ok_or("Limite de execuções desta sessão atingido.")?;
         let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
             .spawn().map_err(|e| format!("Não foi possível iniciar OzGame: {e}"))?;
         self.child = Some(child);
+        self.generation = generation;
         self.stopping = false;
         self.exited = false;
         self.exit_code = None;
@@ -104,8 +128,11 @@ impl GameProcess {
         self.status()
     }
 
-    pub fn force_stop(&mut self) -> Result<GameStatus, String> {
+    pub fn force_stop(&mut self, expected_run_id: &str) -> Result<GameStatus, String> {
         self.reap()?;
+        if self.child.is_none() || self.generation.to_string() != expected_run_id {
+            return Err("A execução mudou ou já terminou. Confirme novamente.".into());
+        }
         if let Some(child) = self.child.as_mut() {
             if !self.stopping {
                 match child.kill() {
@@ -179,7 +206,16 @@ mod tests {
         let mut game = GameProcess::new(temp.0.clone());
         fs::create_dir_all(game.install_dir()).unwrap();
         fs::write(game.executable(), b"fixture, not executable").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        fs::write(game.install_dir().join("OzGame.pck"), b"fixture pack").unwrap();
         assert_eq!(game.status().unwrap().phase, Phase::Available);
+        fs::write(game.install_dir().join("OzGame.pck"), b"").unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
     }
 
     #[cfg(unix)]
@@ -203,10 +239,11 @@ mod tests {
         let pid = game.status().unwrap().pid;
         assert!(game.spawn_command(fixture("long")).is_err());
         assert_eq!(game.status().unwrap().pid, pid);
-        game.force_stop().unwrap();
+        let run_id = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&run_id).unwrap();
         until_exited(&mut game);
         assert!(game.status().unwrap().pid.is_none());
-        game.force_stop().unwrap();
+        assert!(game.force_stop(&run_id).is_err());
     }
 
     #[test]
@@ -220,4 +257,42 @@ mod tests {
         until_exited(&mut game);
         assert_eq!(game.status().unwrap().exit_code, Some(0));
     }
+    #[cfg(unix)]
+    #[test]
+    fn missing_execute_permission_and_pack_symlink_are_rejected() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        fs::create_dir_all(game.install_dir()).unwrap();
+        fs::write(game.executable(), b"binary").unwrap();
+        fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o600)).unwrap();
+        let pack = game.install_dir().join("OzGame.pck");
+        fs::write(&pack, b"pack").unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Available);
+        fs::remove_file(&pack).unwrap();
+        let outside = temp.0.join("outside-pack");
+        fs::write(&outside, b"pack").unwrap();
+        symlink(outside, &pack).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+    }
+
+    #[test]
+    fn stale_stop_cannot_kill_next_execution() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.spawn_command(fixture("long")).unwrap();
+        let first = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&first).unwrap();
+        until_exited(&mut game);
+        game.spawn_command(fixture("long")).unwrap();
+        let second = game.status().unwrap().run_id.unwrap();
+        assert_ne!(first, second);
+        assert!(game.force_stop(&first).is_err());
+        assert_eq!(game.status().unwrap().run_id.as_deref(), Some(second.as_str()));
+        game.force_stop(&second).unwrap();
+        until_exited(&mut game);
+    }
+
 }
