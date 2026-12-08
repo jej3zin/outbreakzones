@@ -4,10 +4,12 @@ const WorldClock = preload("res://core/world_clock.gd")
 const Player = preload("res://entities/player.tscn")
 const Stream = preload("res://world/chunk_stream.gd")
 const Structures = preload("res://world/building_stream.gd")
+const Daylight = preload("res://world/daylight.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
 var _stream: Node2D
 var _structures: Node2D
+var _daylight: CanvasModulate
 var _player: CharacterBody2D
 var _status: Label
 var _location: Label
@@ -17,6 +19,15 @@ func _ready() -> void:
 		push_error("Unexpected World physics tick rate")
 		get_tree().quit(1)
 		return
+	# Preview begins at 08:00; an explicit DEV argument previews the night.
+	var start_tick: int = 99000 if OS.get_cmdline_user_args().has("--oz-world-night") else 36000
+	if not _clock.restore({"schema": 1, "day_index": 0, "tick_of_day": start_tick}):
+		push_error("Invalid World starting time")
+		get_tree().quit(1)
+		return
+	_daylight = Daylight.new()
+	_daylight.name = "Daylight"
+	add_child(_daylight)
 	_stream = Stream.new()
 	_stream.name = "Terrain"
 	add_child(_stream)
@@ -48,6 +59,7 @@ func _ready() -> void:
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
 	_refresh()
+	print("OZ_WORLD_TIME_START ", _clock.time_text())
 	print("OZ_WORLD_READY")
 
 func _add_boundaries() -> void:
@@ -83,7 +95,9 @@ func _physics_process(_delta: float) -> void:
 	_refresh()
 
 func _refresh() -> void:
-	var clock_text: String = "OzGame | World DEV\nDia %d — %s" % [_clock.day_index() + 1, _clock.time_text()]
+	var second: int = _clock.second_of_day()
+	_daylight.apply_second(second)
+	var clock_text: String = "OzGame | World DEV\nDia %d — %s | %s" % [_clock.day_index() + 1, _clock.time_text(), Daylight.phase_at(second)]
 	if clock_text != _last_time:
 		_status.text = clock_text
 		_last_time = clock_text
