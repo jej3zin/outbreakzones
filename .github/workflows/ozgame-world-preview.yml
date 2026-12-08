@@ -5,6 +5,7 @@ on:
     paths:
       - "OzGame/**"
       - "scripts/stage_world_preview.py"
+      - "scripts/verify_world_native_save.py"
       - ".github/workflows/ozgame-world-preview.yml"
 permissions:
   contents: read
@@ -148,6 +149,8 @@ jobs:
           cd dev-build/linux
           timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' ./OzGame --audio-driver Dummy --resolution 1920x1080 --max-fps 60 -- --oz-world --oz-world-perf 2>&1 | tee "$RUNNER_TEMP/world-stream-graphics.log"
           python3 "$GITHUB_WORKSPACE/scripts/verify_graphics_baseline.py" "$RUNNER_TEMP/world-stream-graphics.log" "$RUNNER_TEMP/world-stream-graphics.json" world_streaming
+      - name: Native Linux save recovery across processes
+        run: python3 scripts/verify_world_native_save.py dev-build/linux/OzGame "$RUNNER_TEMP"
       - name: Stage World-only development instructions and checksums
         run: python3 scripts/stage_world_preview.py
       - name: Upload World Linux DEV preview
@@ -179,6 +182,9 @@ jobs:
     runs-on: windows-2025
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: OzGame-WORLD-DEV-windows-x86_64-${{ github.sha }}
@@ -197,11 +203,15 @@ jobs:
           grep -F 'OZ_WORLD_TIME_START 22:00' "$RUNNER_TEMP/world-windows.log"
           grep -F 'OZ_WORLD_READY' "$RUNNER_TEMP/world-windows.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/world-windows.log"; then exit 1; fi
+      - name: Native Windows save recovery across processes
+        run: python scripts/verify_world_native_save.py "${{ runner.temp }}/world-preview/OzGame.exe" "${{ runner.temp }}"
       - name: Preserve Windows smoke evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
           name: OZ-world-windows-evidence-${{ github.sha }}
-          path: ${{ runner.temp }}/world-windows.log
+          path: |
+            ${{ runner.temp }}/world-windows.log
+            ${{ runner.temp }}/world-native-save-*.log
           if-no-files-found: warn
           retention-days: 14
