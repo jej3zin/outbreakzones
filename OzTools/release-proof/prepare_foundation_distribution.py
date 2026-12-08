@@ -20,8 +20,8 @@ def folder(path):
     return path.resolve()
 
 def identity(platform, version, revision, sequence):
-    if platform not in v.PLATFORMS_V2 or version != "0.1.0":
-        raise ValueError("Expected Foundation v0.1.0 and supported platform")
+    if platform not in v.PLATFORMS_V2 or not re.fullmatch(r"0\.1\.(0|[1-9][0-9]*)", version):
+        raise ValueError("Expected Foundation 0.1.x and supported platform")
     if not re.fullmatch(r"[0-9a-f]{40}", revision):
         raise ValueError("Expected exact Git revision")
     if type(sequence) is not int or not 1 <= sequence <= 2**63-1:
@@ -33,8 +33,8 @@ def copy_exact(source, dest):
     if v.hash_file(dest) != before:
         raise ValueError("Staged copy mismatch")
 
-def stage(launcher, game, distribution, output, platform, revision):
-    identity(platform, "0.1.0", revision, 1)
+def stage(launcher, game, distribution, output, platform, revision, version="0.1.0"):
+    identity(platform, version, revision, 1)
     launcher, game, distribution = map(folder, (launcher, game, distribution))
     output = Path(output)
     for root in (launcher, game, distribution):
@@ -111,6 +111,7 @@ def main():
     for parser in (stage_parser, sign_parser):
         parser.add_argument("--platform", choices=sorted(v.PLATFORMS_V2), required=True)
         parser.add_argument("--revision", required=True)
+        parser.add_argument("--version", default="0.1.0")
         parser.add_argument("--output", type=Path, required=True)
     for name in ("launcher", "game", "distribution"):
         stage_parser.add_argument("--" + name, type=Path, required=True)
@@ -122,9 +123,9 @@ def main():
                              help="Owner confirms artifact provenance, local acceptance and distribution obligations")
     a = p.parse_args()
     if a.mode == "stage":
-        stage(a.launcher, a.game, a.distribution, a.output, a.platform, a.revision)
+        stage(a.launcher, a.game, a.distribution, a.output, a.platform, a.revision, a.version)
     else:
-        sign(a.unsigned, a.output, a.private_key, a.public_key, a.key_id, a.platform, "0.1.0", a.revision, a.sequence)
+        sign(a.unsigned, a.output, a.private_key, a.public_key, a.key_id, a.platform, a.version, a.revision, a.sequence)
 
 if __name__ == "__main__":
     main()
