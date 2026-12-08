@@ -1,0 +1,100 @@
+name: OZ Dependency evidence R3
+on:
+  push:
+    branches: ["foundation/dependency-audit-r3"]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  dependency-evidence:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Retrieve exact validated Linux R1 artifact
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          artifact-ids: "16170666267"
+          run-id: "48065323844"
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/oz-r1
+      - name: Verify original lockfiles and emit transport evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/oz-r1"
+          printf '%s\n' '1b4fa5bda259ee828a8441211e127625071b6ee4d103a22410de38d07b9ee70a  Cargo.lock' 'ceac07bd262314ced5eb4751147bcb189c74789d4cdb14cbf73baa79cdf9081c  package-lock.json' | sha256sum -c -
+          cp Cargo.lock "$GITHUB_WORKSPACE/OzLauncher/src-tauri/Cargo.lock"
+          cp package-lock.json "$GITHUB_WORKSPACE/OzLauncher/package-lock.json"
+          python3 - <<'PY'
+          import base64, pathlib
+          for name in ("Cargo.lock", "package-lock.json"):
+              encoded = base64.b64encode(pathlib.Path(name).read_bytes()).decode("ascii")
+              parts = [encoded[i:i+1024] for i in range(0, len(encoded), 1024)]
+              print(f"OZ_LOCK_BEGIN {name} {len(parts)}")
+              for i, part in enumerate(parts):
+                  print(f"OZ_LOCK_CHUNK {name} {i:04d} {part}")
+              print(f"OZ_LOCK_END {name}")
+          PY
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.23.0"
+      - name: Audit locked npm graph without installation
+        working-directory: OzLauncher
+        shell: bash
+        run: |
+          set +e
+          npm audit --package-lock-only --ignore-scripts --audit-level=high --json > "$RUNNER_TEMP/npm-audit.json"
+          rc=$?
+          set -e
+          echo "$rc" > "$RUNNER_TEMP/npm-audit.exit"
+          python3 - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"npm-audit.json"
+          d=json.loads(p.read_text())
+          print("OZ_NPM_AUDIT", json.dumps({"metadata":d.get("metadata"),"error":d.get("error"),"vulnerabilities":d.get("vulnerabilities")},ensure_ascii=True))
+          PY
+      - name: Audit exact Cargo lock with digest-pinned RustSec tool
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir "$RUNNER_TEMP/oz-audit"
+          cd "$RUNNER_TEMP/oz-audit"
+          curl --fail --location --retry 3 --max-time 180 -o audit.tgz https://github.com/rustsec/rustsec/releases/download/cargo-audit/v0.23.0/cargo-audit-x86_64-unknown-linux-gnu-v0.23.0.tgz
+          echo "b77993532b253fcbf550996d7716465ec3d734d4e74e7f87bfb65a19add0fb59  audit.tgz" | sha256sum -c -
+          tar -xzf audit.tgz
+          scanner=$(find . -type f -name cargo-audit -print -quit)
+          test -n "$scanner"
+          chmod +x "$scanner"
+          "$scanner" --version
+          set +e
+          "$scanner" audit --file "$GITHUB_WORKSPACE/OzLauncher/src-tauri/Cargo.lock" --json > "$RUNNER_TEMP/cargo-audit.json"
+          rc=$?
+          set -e
+          echo "$rc" > "$RUNNER_TEMP/cargo-audit.exit"
+          python3 - <<'PY'
+          import json, os, pathlib
+          p=pathlib.Path(os.environ["RUNNER_TEMP"])/"cargo-audit.json"
+          d=json.loads(p.read_text())
+          print("OZ_CARGO_AUDIT",json.dumps({"database":d.get("database"),"vulnerabilities":d.get("vulnerabilities"),"warnings":d.get("warnings")},ensure_ascii=True))
+          PY
+      - name: Preserve audit reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-R3-dependency-audit-reports
+          path: |
+            ${{ runner.temp }}/npm-audit.json
+            ${{ runner.temp }}/npm-audit.exit
+            ${{ runner.temp }}/cargo-audit.json
+            ${{ runner.temp }}/cargo-audit.exit
+          if-no-files-found: error
+          retention-days: 14
+      - name: Fail on unresolved scanner result
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/npm-audit.exit")" = 0
+          test "$(cat "$RUNNER_TEMP/cargo-audit.exit")" = 0
