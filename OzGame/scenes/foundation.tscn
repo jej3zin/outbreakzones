@@ -1,6 +1,8 @@
-[gd_scene load_steps=2 format=3]
+[gd_scene load_steps=3 format=3]
 
 [ext_resource type="Script" path="res://scenes/foundation.gd" id="1"]
+
+[ext_resource type="PackedScene" path="res://scenes/arena.tscn" id="2"]
 
 [node name="Foundation" type="Node2D"]
 script = ExtResource("1")
@@ -11,6 +13,8 @@ offset_bottom = 360.0
 mouse_filter = 2
 color = Color(0.08, 0.10, 0.09, 1)
 
+[node name="Arena" parent="." instance=ExtResource("2")]
+
 [node name="HUD" type="CanvasLayer" parent="."]
 
 [node name="Status" type="Label" parent="HUD"]
@@ -19,3 +23,8 @@ offset_top = 16.0
 offset_right = 624.0
 offset_bottom = 80.0
 text = "OzGame | Foundation"
+
+[node name="Controls" type="Label" parent="HUD"]
+offset_left = 16.0
+offset_top = 310.0
+text = "WASD: mover | Shift: correr | Ctrl: agachar"
