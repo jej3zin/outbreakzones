@@ -27,4 +27,4 @@ text = "OzGame | Foundation"
 [node name="Controls" type="Label" parent="HUD"]
 offset_left = 16.0
 offset_top = 310.0
-text = "WASD: mover | Shift: correr | Ctrl: agachar"
+text = "WASD: mover | Shift: correr | Ctrl: agachar | Roda: zoom"
