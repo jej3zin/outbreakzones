@@ -1,11 +1,12 @@
 use serde::Serialize;
+use crate::lifecycle;
 use std::{
     fs, io, path::{Path, PathBuf}, process::{Child, Command, Stdio},
 };
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Phase { Missing, Available, Running, Stopping, Exited }
+pub enum Phase { Missing, Available, Running, Stopping, Exited, RecoveryRequired }
 
 #[derive(Clone, Debug, Serialize)]
 pub struct GameStatus {
@@ -15,6 +16,9 @@ pub struct GameStatus {
     pub run_id: Option<String>,
     pub installation_error: Option<String>,
     pub install_path: String,
+    pub diagnostics_path: String,
+    pub recovery_marker: String,
+    pub diagnostics_warning: Option<String>,
 }
 
 pub struct GameProcess {
@@ -24,11 +28,12 @@ pub struct GameProcess {
     stopping: bool,
     exited: bool,
     exit_code: Option<i32>,
+    diagnostics_warning: Option<String>,
 }
 
 impl GameProcess {
     pub fn new(data_root: PathBuf) -> Self {
-        Self { data_root, child: None, generation: 0, stopping: false, exited: false, exit_code: None }
+        Self { data_root, child: None, generation: 0, stopping: false, exited: false, exit_code: None, diagnostics_warning: None }
     }
 
     fn install_dir(&self) -> PathBuf { self.data_root.join("versions").join("foundation") }
@@ -72,13 +77,28 @@ impl GameProcess {
         Ok(executable)
     }
 
+    fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
+        if lifecycle::log(&self.data_root, event, pid, code).is_err() {
+            self.diagnostics_warning = Some("Não foi possível gravar o log local.".into());
+        }
+    }
+
+    fn recovery_needed(&self) -> bool {
+        lifecycle::pending(&self.data_root).unwrap_or(true)
+    }
+
     fn reap(&mut self) -> Result<(), String> {
         if let Some(child) = self.child.as_mut() {
             if let Some(status) = child.try_wait().map_err(|e| format!("Falha ao consultar processo: {e}"))? {
+                let pid = child.id();
                 self.exit_code = status.code();
                 self.child = None;
                 self.stopping = false;
                 self.exited = true;
+                if lifecycle::release(&self.data_root).is_err() {
+                    self.diagnostics_warning = Some("Falha ao limpar marcador de sessão; verifique a recuperação.".into());
+                }
+                self.log_event("game_exit", Some(pid), self.exit_code);
             }
         }
         Ok(())
@@ -92,8 +112,10 @@ impl GameProcess {
     pub fn status(&mut self) -> Result<GameStatus, String> {
         self.reap()?;
         let installation_error = if self.child.is_none() { self.validated_executable().err() } else { None };
+        let recovery = self.child.is_none() && self.recovery_needed();
         let phase = if self.child.is_some() {
             if self.stopping { Phase::Stopping } else { Phase::Running }
+        } else if recovery { Phase::RecoveryRequired
         } else if installation_error.is_some() {
             Phase::Missing
         } else if self.exited { Phase::Exited } else { Phase::Available };
@@ -102,19 +124,33 @@ impl GameProcess {
             run_id: self.child.as_ref().map(|_| self.generation.to_string()),
             installation_error,
             install_path: self.executable().display().to_string(),
+            diagnostics_path: self.data_root.join("launcher-events.log").display().to_string(),
+            recovery_marker: lifecycle::marker(&self.data_root).display().to_string(),
+            diagnostics_warning: self.diagnostics_warning.clone(),
         })
     }
 
     fn spawn_command(&mut self, mut command: Command) -> Result<(), String> {
         if self.is_active()? { return Err("OzGame já está em execução.".into()); }
         let generation = self.generation.checked_add(1).ok_or("Limite de execuções desta sessão atingido.")?;
-        let child = command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())
-            .spawn().map_err(|e| format!("Não foi possível iniciar OzGame: {e}"))?;
+        lifecycle::reserve(&self.data_root).map_err(|_| "Sessão anterior pendente ou marcador indisponível. Início bloqueado.".to_string())?;
+        let child = match command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn() {
+            Ok(child) => child,
+            Err(e) => {
+                if lifecycle::release(&self.data_root).is_err() {
+                    self.diagnostics_warning = Some("Falha ao limpar marcador após erro de início.".into());
+                }
+                self.log_event("spawn_failed", None, None);
+                return Err(format!("Não foi possível iniciar OzGame: {e}"));
+            }
+        };
+        let pid = child.id();
         self.child = Some(child);
         self.generation = generation;
         self.stopping = false;
         self.exited = false;
         self.exit_code = None;
+        self.log_event("game_start", Some(pid), None);
         Ok(())
     }
 
@@ -136,7 +172,11 @@ impl GameProcess {
         if let Some(child) = self.child.as_mut() {
             if !self.stopping {
                 match child.kill() {
-                    Ok(()) => self.stopping = true,
+                    Ok(()) => {
+                        let pid = child.id();
+                        self.stopping = true;
+                        self.log_event("force_stop", Some(pid), None);
+                    },
                     Err(error) if error.kind() == io::ErrorKind::InvalidInput => {
                         // Process may have exited between try_wait and kill.
                         self.reap()?;
@@ -293,6 +333,40 @@ mod tests {
         assert_eq!(game.status().unwrap().run_id.as_deref(), Some(second.as_str()));
         game.force_stop(&second).unwrap();
         until_exited(&mut game);
+    }
+
+    #[test]
+    fn abandoned_session_blocks_start_and_preserves_marker() {
+        let temp = Temp::new();
+        lifecycle::reserve(&temp.0).unwrap();
+        let mut game = GameProcess::new(temp.0.clone());
+        assert_eq!(game.status().unwrap().phase, Phase::RecoveryRequired);
+        assert!(game.spawn_command(fixture("short")).is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        assert!(!game.is_active().unwrap());
+    }
+
+    #[test]
+    fn failed_spawn_releases_owned_marker() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        assert!(game.spawn_command(Command::new(temp.0.join("nonexistent-executable"))).is_err());
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        game.spawn_command(fixture("short")).unwrap();
+        until_exited(&mut game);
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+    }
+
+    #[test]
+    fn repeated_twenty_cycles_leave_no_marker() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        for i in 0..20 {
+            game.spawn_command(fixture("short")).unwrap();
+            until_exited(&mut game);
+            assert_eq!(game.status().unwrap().exit_code, Some(0), "cycle {i}");
+            assert!(!lifecycle::pending(&temp.0).unwrap(), "cycle {i}");
+        }
     }
 
 }

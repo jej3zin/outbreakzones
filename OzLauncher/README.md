@@ -21,3 +21,6 @@ Os builds iniciais falharam ao compilar tauri-runtime-wry 2.9.3 com componentes 
 
 ## R2 — audit increment
 Required non-empty executable and OzGame.pck in the same fixed directory, Unix execute bits, and rejection of linked pack. Forced stop must include a run ID from the current session; stale confirmations are rejected. Not a signature check or global process lock. See docs/FOUNDATION_AUDIT_R2.md. Existing validated R1 artifacts are unchanged; new CI results pending.
+
+## R4 — controle de sessão e diagnóstico
+Consulte [Foundation R4](../docs/FOUNDATION_AUDIT_R4.md) para limites de exclusão cooperativa, marcador persistente, logs limitados e recuperação manual. A recuperação não mata processos desconhecidos. CI e teste local pendentes.
