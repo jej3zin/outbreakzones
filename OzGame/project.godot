@@ -3,7 +3,7 @@ config_version=5
 
 [application]
 config/name="OzGame"
-config/version="0.1.0-dev"
+config/version="0.1.1"
 run/main_scene="res://scenes/foundation.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
