@@ -1,5 +1,6 @@
 name: OZ Release signature contract
 on:
+  workflow_call:
   push:
     branches: [main, "foundation/**"]
     paths:

@@ -1,5 +1,6 @@
 name: OZ Dependency license inventory
 on:
+  workflow_call:
   push:
     branches: [main, "foundation/package-audit-r5", "foundation/rc1", "foundation/rc1-license-scope", "foundation/rc1-license-provenance", "foundation/rc2"]
     paths:

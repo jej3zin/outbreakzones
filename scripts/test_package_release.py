@@ -1,0 +1,83 @@
+import hashlib
+import importlib.util
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+import tarfile
+import zipfile
+import sys
+
+import package_release as package
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location("dev_manifest", ROOT / "OzLauncher/scripts/dev_manifest.py")
+manifest = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(manifest)
+REV = "a" * 40
+
+class PackageTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.inputs = self.root / "inputs"
+        self.out = self.root / "out"
+        for platform in ("linux", "windows"):
+            suffix = ".exe" if platform == "windows" else ""
+            game = self.inputs / f"OzGame-{platform}"
+            game.mkdir(parents=True)
+            names = ("OzGame" + suffix, "OzGame.pck")
+            for name in names:
+                (game / name).write_bytes(b"fixture")
+            (game / "LEIA-ME.txt").write_text("fixture")
+            (game / "SHA256SUMS.txt").write_text("".join(f"{package.digest(game / name)}  {name}\n" for name in names))
+            launcher = self.inputs / f"OzLauncher-{platform}"
+            launcher.mkdir()
+            for name in ("OzLauncher" + suffix, "LEIA-ME.txt", "Cargo.lock", "package-lock.json"):
+                (launcher / name).write_bytes(b"fixture")
+            manifest.make_manifest(launcher, platform + "-x86_64", REV)
+
+    def run_pack(self, revision=REV):
+        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision]):
+            package.main()
+
+    def test_four_archives_and_checksums(self):
+        self.run_pack()
+        self.assertEqual(len(list(self.out.iterdir())), 5)
+        for line in (self.out / "SHA256SUMS.txt").read_text().splitlines():
+            digest, name = line.split("  ", 1)
+            self.assertEqual(package.digest(self.out / name), digest)
+        with tarfile.open(self.out / "OzGame-linux-x86_64.tar.gz") as archive:
+            self.assertEqual(archive.getmember("OzGame").mode, 0o755)
+            self.assertIn("OzGame.pck", archive.getnames())
+            self.assertEqual(archive.extractfile("REVISION.txt").read().decode().strip(), REV)
+        with zipfile.ZipFile(self.out / "OzLauncher-windows-x86_64.zip") as archive:
+            self.assertIsNone(archive.testzip())
+            self.assertIn("OzLauncher.exe", archive.namelist())
+
+    def test_tampered_game_rejected(self):
+        (self.inputs / "OzGame-linux/OzGame.pck").write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            self.run_pack()
+
+    def test_missing_game_rejected(self):
+        (self.inputs / "OzGame-linux/OzGame.pck").unlink()
+        with self.assertRaises(ValueError):
+            self.run_pack()
+
+    def test_tampered_launcher_rejected(self):
+        (self.inputs / "OzLauncher-linux/OzLauncher").write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            self.run_pack()
+
+    def test_wrong_revision_rejected(self):
+        with self.assertRaises(ValueError):
+            self.run_pack("b" * 40)
+
+    def test_invalid_revision_rejected(self):
+        with self.assertRaises(ValueError):
+            self.run_pack("invalid")
+
+if __name__ == "__main__":
+    unittest.main()
