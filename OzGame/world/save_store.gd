@@ -1,6 +1,7 @@
 extends RefCounted
 ## W05 DEV: one immutable, self-contained binary snapshot per generation.
-## Single local writer only. No object deserialization, no deletion or auto-load.
+## Cooperative DEV writers serialize publication with an exclusive directory.
+## No object deserialization, no automatic deletion of saves or stale locks.
 const Clock = preload("res://core/world_clock.gd")
 const Terrain = preload("res://world/terrain.gd")
 const Calendar = preload("res://world/calendar.gd")
@@ -11,6 +12,7 @@ const BODY_SIZE: int = 48
 const RECORD_SIZE: int = 80
 const MAX_GENERATIONS: int = 128
 const MAX_GENERATION: int = 99999999
+const WRITE_LOCK: String = "writer.pending"
 var _directory: String
 
 func _init(directory: String) -> void:
@@ -143,6 +145,20 @@ func save(state: Dictionary) -> Dictionary:
 		return {"status": "invalid"}
 	if DirAccess.make_dir_recursive_absolute(_directory) != OK:
 		return {"status": "io_error"}
+	# Atomic, non-recursive mkdir is the acquisition operation; never use a
+	# check-then-create or remove another writer's directory on failure.
+	var lock_path := _directory.path_join(WRITE_LOCK)
+	var acquired := DirAccess.make_dir_absolute(lock_path)
+	if acquired != OK:
+		return {"status": "writer_locked" if acquired == ERR_ALREADY_EXISTS or DirAccess.dir_exists_absolute(lock_path) else "io_error"}
+	var result := _save_locked(state)
+	# Release only after the complete save attempt. A failed release must not
+	# turn a successfully published generation into a reported failed write.
+	if DirAccess.remove_absolute(lock_path) != OK:
+		result["lock_retained"] = true
+	return result
+
+func _save_locked(state: Dictionary) -> Dictionary:
 	var generations := _generations()
 	if generations.size() >= MAX_GENERATIONS:
 		return {"status": "limit"}
