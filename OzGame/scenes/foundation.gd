@@ -1,0 +1,22 @@
+extends Node2D
+const WorldClock = preload("res://core/world_clock.gd")
+var _clock = WorldClock.new()
+@onready var _status: Label = $HUD/Status
+
+func _ready() -> void:
+	if Engine.physics_ticks_per_second != WorldClock.TICKS_PER_SECOND:
+		push_error("Unexpected physics tick rate")
+		get_tree().quit(1)
+		return
+	_refresh()
+	print("OZ_CORE_READY")
+
+func _physics_process(_delta: float) -> void:
+	if not _clock.advance_ticks():
+		push_error("World clock overflow")
+		get_tree().quit(1)
+		return
+	_refresh()
+
+func _refresh() -> void:
+	_status.text = "OzGame | Foundation\nDia %d — %s" % [_clock.day_index() + 1, _clock.time_text()]
