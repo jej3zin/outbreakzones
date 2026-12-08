@@ -49,6 +49,28 @@ class ProvenanceTests(unittest.TestCase):
             self.assertEqual(r["summary"]["with_upstream_candidates"], 1)
             self.assertEqual((output / r["packages"][0]["candidate_texts"][0]["evidence"]).read_bytes(), b"fixture-license")
 
+    def test_reviewed_repo_requires_exact_archive_and_upstream_identity(self):
+        payload = archive()
+        digest = hashlib.sha256(payload).hexdigest()
+        lock = {("example", "1.0.0", lp.REGISTRY): {"checksum": digest}}
+        manifest = {"name": "example", "version": "1.0.0", "license": "MIT"}
+        vcs = {"git": {"sha1": "a"*40}, "path_in_vcs": "crates/example"}
+        key = ("example", "1.0.0", digest, "a"*40, "crates/example")
+        for identity_ok, exact_tuple, expected_candidates in ((True, True, 1), (False, True, 0), (True, False, 0)):
+            def fetch(url, limit):
+                if url.startswith("https://static.crates.io/"):
+                    return payload
+                if url.endswith("/Cargo.toml"):
+                    name = "example" if identity_ok else "other"
+                    return ('[package]\\nname="' + name + '"\\nversion="1.0.0"\\nlicense="MIT"\\n').encode()
+                if url.endswith("/" + "a"*40 + "/LICENSE"):
+                    return b"fixture-license"
+                return None
+            with tempfile.TemporaryDirectory() as directory, patch.dict(lp.PENDING, {"example": "1.0.0"}, clear=True), patch.dict(lp.REVIEWED_REPOS, {key: "example/project"} if exact_tuple else {}, clear=True), patch.object(lp, "parse_archive", return_value=(manifest, vcs)):
+                r = lp.collect(lock, Path(directory)/"evidence", fetch)
+                self.assertEqual(r["summary"]["with_upstream_candidates"], expected_candidates)
+                self.assertEqual("repository_resolution" in r["packages"][0], bool(expected_candidates))
+
     def test_wrong_digest_fails_closed(self):
         lock = {("example", "1.0.0", lp.REGISTRY): {"checksum": "0"*64}}
         with tempfile.TemporaryDirectory() as directory, patch.dict(lp.PENDING, {"example": "1.0.0"}, clear=True):

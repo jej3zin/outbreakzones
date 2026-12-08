@@ -21,6 +21,12 @@ PENDING = {
     "webview2-com-sys": "0.39.1",
 }
 REGISTRY = "registry+https://github.com/rust-lang/crates.io-index"
+# Reviewed exception: exact locked archive, recorded clean revision and path.
+# This is not a general repository-name guess or a license clearance.
+REVIEWED_REPOS = {
+    ("libappindicator-sys", "0.10.0", "0b76d3d67eb285f611b14654cd097f52eb7e83acc2b59913147f8ac695b61149",
+     "d9cfa26a20f9f1f91869d0253acd7d5adeda9999", "sys"): "tauri-apps/libappindicator-rs",
+}
 NAMES = ("LICENSE", "LICENSE-MIT", "LICENSE-APACHE", "LICENSE.md", "LICENSE.txt",
          "COPYING", "LICENSE-BSD", "LICENSE-MPL", "NOTICE", "COPYRIGHT")
 ARCHIVE_LIMIT = 32 * 1024 * 1024
@@ -117,6 +123,24 @@ def collect(lock, output, fetch=download):
                 "crate_url": crate_url, "declared_license": manifest.get("license"),
                 "repository": manifest.get("repository"), "vcs": vcs,
                 "candidate_texts": [], "review_errors": []}
+        # A missing repository field can only use a reviewed exact tuple.
+        # Verify the upstream package identity before collecting any notices.
+        if not repo and not manifest.get("repository") and commit:
+            candidate = REVIEWED_REPOS.get((name, version, expected, commit, vcs.get("path_in_vcs", "")))
+            if candidate:
+                upstream_path = "/".join(filter(None, (vcs.get("path_in_vcs", ""), "Cargo.toml")))
+                url = f"https://raw.githubusercontent.com/{candidate}/{commit}/{quote(upstream_path, safe='/')}"
+                try:
+                    raw = fetch(url, TEXT_LIMIT)
+                    upstream = tomllib.loads(raw.decode("utf-8"))["package"] if raw else {}
+                    if (upstream.get("name"), upstream.get("version"), upstream.get("license")) == (name, version, manifest.get("license")):
+                        repo = candidate
+                        item["repository_resolution"] = {"method": "reviewed_exact_tuple", "repository": candidate,
+                                                         "manifest_url": url, "manifest_sha256": hashlib.sha256(raw).hexdigest()}
+                    else:
+                        item["review_errors"].append({"url": url, "error": "UpstreamIdentityMismatch"})
+                except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+                    item["review_errors"].append({"url": url, "error": type(e).__name__})
         if repo and commit:
             for path in paths:
                 url = f"https://raw.githubusercontent.com/{repo}/{commit}/{quote(path, safe='/')}"
