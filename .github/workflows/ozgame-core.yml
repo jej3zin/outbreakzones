@@ -1,7 +1,7 @@
 name: OZ Game core tests
 on:
   pull_request:
-    branches: [main, "foundation/ozgame-core"]
+    branches: [main, "foundation/**"]
   push:
     branches: [main, "foundation/**"]
 permissions:
@@ -41,6 +41,13 @@ jobs:
           Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-movement.log"
           grep -Fx 'OZ_MOVEMENT_PASS' "$RUNNER_TEMP/oz-movement.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-movement.log"; then exit 1; fi
+      - name: Validate camera and depth contracts
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_camera_depth.gd 2>&1 | tee "$RUNNER_TEMP/oz-depth.log"
+          grep -Fx 'OZ_DEPTH_PASS' "$RUNNER_TEMP/oz-depth.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-depth.log"; then exit 1; fi
       - name: Smoke launch foundation scene
         shell: bash
         run: |
