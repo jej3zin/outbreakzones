@@ -1,0 +1,49 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod process;
+use process::{GameProcess, GameStatus};
+use std::sync::Mutex;
+use tauri::{Manager, State, WebviewWindow};
+
+type GameState = Mutex<GameProcess>;
+
+fn require_main(window: &WebviewWindow) -> Result<(), String> {
+    if window.label() != "main" { return Err("Janela não autorizada.".into()); }
+    Ok(())
+}
+
+#[tauri::command]
+fn game_status(window: WebviewWindow, state: State<'_, GameState>) -> Result<GameStatus, String> {
+    require_main(&window)?;
+    state.lock().map_err(|_| "Estado indisponível.".to_string())?.status()
+}
+
+#[tauri::command]
+fn start_game(window: WebviewWindow, state: State<'_, GameState>) -> Result<GameStatus, String> {
+    require_main(&window)?;
+    state.lock().map_err(|_| "Estado indisponível.".to_string())?.start()
+}
+
+#[tauri::command]
+fn force_stop_game(window: WebviewWindow, state: State<'_, GameState>, confirmed: bool) -> Result<GameStatus, String> {
+    require_main(&window)?;
+    if !confirmed { return Err("Confirmação obrigatória.".into()); }
+    state.lock().map_err(|_| "Estado indisponível.".to_string())?.force_stop()
+}
+
+fn main() {
+    tauri::Builder::default()
+        .setup(|app| {
+            app.manage(Mutex::new(GameProcess::new(app.path().app_data_dir()?)));
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![game_status, start_game, force_stop_game])
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.state::<GameState>();
+                let allow = state.lock().ok().and_then(|mut game| game.is_active().ok()) == Some(false);
+                if !allow { api.prevent_close(); }
+            }
+        })
+        .run(tauri::generate_context!())
+        .expect("Falha ao iniciar OzLauncher");
+}
