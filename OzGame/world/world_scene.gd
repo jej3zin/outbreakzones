@@ -185,6 +185,10 @@ func _handle_save_action(action: String) -> void:
 	if action == "save":
 		var result: Dictionary = _save_store.save(snapshot_state())
 		_save_notice.text = "Salvo: geração %d" % result["generation"] if result["status"] == "ok" else "Save recusado: " + result["status"]
+		if result.get("lock_retained", false):
+			_save_notice.text += " | Bloqueio retido"
+		elif result["status"] == "writer_locked":
+			_save_notice.text = "Save bloqueado: outro gravador ou recuperação pendente"
 	elif action == "load":
 		var result: Dictionary = _save_store.load_latest()
 		if result["status"] == "ok" and restore_state(result["state"]):

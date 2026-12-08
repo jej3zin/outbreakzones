@@ -16,7 +16,11 @@ static func run(world: Node2D, mode: String) -> void:
 		finish(world, mode, false)
 		return
 	var dir := DirAccess.open(path)
-	if dir == null or not dir.get_directories().is_empty():
+	if dir == null:
+		finish(world, mode, false)
+		return
+	var directories := dir.get_directories()
+	if (mode == "blocked" and directories != PackedStringArray([Store.WRITE_LOCK])) or (mode != "blocked" and not directories.is_empty()):
 		finish(world, mode, false)
 		return
 	var names := dir.get_files()
@@ -37,7 +41,9 @@ static func run(world: Node2D, mode: String) -> void:
 		finish(world, mode, false)
 		return
 	var result := store.load_latest()
-	if mode == "read":
+	if mode == "blocked":
+		finish(world, mode, result.get("generation") == 2 and store.save(a)["status"] == "writer_locked" and DirAccess.dir_exists_absolute(path.path_join(Store.WRITE_LOCK)))
+	elif mode == "read":
 		var ok: bool = result.get("generation") == 2 and result.get("state") == b and not result.get("recovered",true)
 		finish(world, mode, ok and world.restore_state(b) and world.snapshot_state() == b and "Dia de Ano" in world.get("_status").text)
 	elif mode == "recover":

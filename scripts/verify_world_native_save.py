@@ -1,4 +1,4 @@
-"""Verify actual exported World save I/O across three independent processes.
+"""Verify actual exported World save I/O across four independent processes.
 
 Synthetic data in a fresh temporary directory only; never points at a user save.
 """
@@ -63,6 +63,16 @@ def run(executable, logs):
         newer = verify_record(second, 2, 364, 107999, -16.0, -16.0, 3)
         interrupted = fixture / "gen-00000003.ozsave.tmp-interrupted"
         interrupted.write_bytes(b"synthetic interrupted write")
+        # A separately held directory models a live writer or an interrupted writer.
+        # The native contender must not touch any generation or remove the guard.
+        guard = fixture / "writer.pending"
+        guard.mkdir()
+        launch("blocked")
+        require(guard.is_dir(), "Contender removed writer guard")
+        require(first.read_bytes() == original and second.read_bytes() == newer, "Contender modified generations")
+        require(not (fixture / "gen-00000003.ozsave").exists(), "Contender published a generation")
+        require(len(list(fixture.iterdir())) == 4, "Unexpected contender staging files")
+        guard.rmdir()
         launch("read")
         require(first.read_bytes() == original and second.read_bytes() == newer, "Read modified generations")
         damaged = bytearray(newer)
