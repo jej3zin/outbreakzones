@@ -369,4 +369,91 @@ mod tests {
         }
     }
 
+    // Explicit opt-in: CI provides a verified native export, never a user's install.
+    #[test]
+    #[ignore = "requires verified OzGame export"]
+    fn real_export_lifecycle() {
+        struct Owned(GameProcess);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                // Only our own Child handle, including on assertion failure.
+                if let Some(mut child) = self.0.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        fn command(game: &GameProcess, finite: bool) -> Command {
+            let executable = game.validated_executable().unwrap();
+            let mut cmd = Command::new(&executable);
+            cmd.current_dir(executable.parent().unwrap())
+                .args(["--headless", "--max-fps", "60"])
+                .env("XDG_DATA_HOME", game.data_root.join("game-data"))
+                .env("XDG_CONFIG_HOME", game.data_root.join("game-config"))
+                .env("APPDATA", game.data_root.join("game-data"))
+                .env("LOCALAPPDATA", game.data_root.join("game-data"));
+            if finite { cmd.args(["--quit-after", "15"]); }
+            cmd
+        }
+        let source = PathBuf::from(env::var_os("OZ_TEST_GAME_DIR").expect("verified export directory required"));
+        assert!(source.is_absolute());
+        let temp = Temp::new();
+        let _guard = lifecycle::InstanceGuard::acquire(&temp.0).unwrap();
+        let mut owned = Owned(GameProcess::new(temp.0.clone()));
+        let game = &mut owned.0;
+        fs::create_dir_all(game.install_dir()).unwrap();
+        let filename = game.executable().file_name().unwrap().to_owned();
+        fs::copy(source.join(&filename), game.executable()).unwrap();
+        fs::copy(source.join("OzGame.pck"), game.install_dir().join("OzGame.pck")).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        assert_eq!(game.status().unwrap().phase, Phase::Available);
+        let overall = Instant::now();
+        for cycle in 1..=20 {
+            let before = Instant::now();
+            let cmd = command(game, true);
+            game.spawn_command(cmd).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(15);
+            while game.is_active().unwrap() {
+                assert!(Instant::now() < deadline, "real export timed out");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let status = game.status().unwrap();
+            assert_eq!(status.phase, Phase::Exited);
+            assert_eq!(status.exit_code, Some(0), "cycle {cycle}");
+            assert!(status.pid.is_none());
+            assert!(!lifecycle::pending(&temp.0).unwrap());
+            assert!(status.diagnostics_warning.is_none());
+            println!("OZ_REAL_CYCLE {cycle} {} ms", before.elapsed().as_millis());
+        }
+        let cmd = command(game, false);
+        game.spawn_command(cmd).unwrap();
+        thread::sleep(Duration::from_millis(750));
+        let status = game.status().unwrap();
+        assert_eq!(status.phase, Phase::Running);
+        let token = status.run_id.unwrap();
+        assert!(game.start().is_err());
+        assert!(game.force_stop("stale").is_err());
+        assert_eq!(game.status().unwrap().run_id.as_deref(), Some(token.as_str()));
+        assert!(lifecycle::InstanceGuard::acquire(&temp.0).is_err());
+        game.force_stop(&token).unwrap();
+        until_exited(game);
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        let log = fs::read_to_string(temp.0.join("launcher-events.log")).unwrap();
+        assert_eq!(log.lines().filter(|line| line.contains(" game_start ")).count(), 21);
+        assert_eq!(log.lines().filter(|line| line.contains(" game_exit ")).count(), 21);
+        assert_eq!(log.lines().filter(|line| line.contains(" force_stop ")).count(), 1);
+        // Simulate an abandoned marker, without leaving any live orphan process.
+        lifecycle::reserve(&temp.0).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::RecoveryRequired);
+        assert!(game.start().is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        lifecycle::release(&temp.0).unwrap(); // test-owned marker only
+        assert_eq!(game.status().unwrap().phase, Phase::Exited);
+        println!("OZ_REAL_LIFECYCLE_PASS {} ms", overall.elapsed().as_millis());
+    }
+
 }
