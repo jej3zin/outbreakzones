@@ -9,6 +9,7 @@ on:
       - "scripts/verify_rc1_export.py"
       - "scripts/benchmark_export_linux.py"
       - "scripts/verify_graphics_baseline.py"
+      - "scripts/graphics_soak_linux.py"
       - ".github/workflows/ozgame-export.yml"
   push:
     branches: [main, "foundation/ozgame-export", "foundation/rc1", "foundation/rc1-real-lifecycle", "foundation/rc1-graphics"]
@@ -19,6 +20,7 @@ on:
       - "scripts/verify_rc1_export.py"
       - "scripts/benchmark_export_linux.py"
       - "scripts/verify_graphics_baseline.py"
+      - "scripts/graphics_soak_linux.py"
       - ".github/workflows/ozgame-export.yml"
 permissions:
   contents: read
@@ -122,8 +124,14 @@ jobs:
           export LIBGL_ALWAYS_SOFTWARE=1
           mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
           cd dev-build/linux
-          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' ./OzGame --resolution 1920x1080 --max-fps 60 -- --oz-perf 2>&1 | tee "$RUNNER_TEMP/oz-graphics.log"
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' ./OzGame --audio-driver Dummy --resolution 1920x1080 --max-fps 60 -- --oz-perf 2>&1 | tee "$RUNNER_TEMP/oz-graphics.log"
           python3 "$GITHUB_WORKSPACE/scripts/verify_graphics_baseline.py" "$RUNNER_TEMP/oz-graphics.log" "$RUNNER_TEMP/oz-graphics-baseline.json"
+      - name: Five-minute graphical stability sample (software GL)
+        shell: bash
+        run: |
+          set -euo pipefail
+          export LIBGL_ALWAYS_SOFTWARE=1
+          timeout 450s xvfb-run -a -s '-screen 0 1920x1080x24' python3 scripts/graphics_soak_linux.py "$GITHUB_WORKSPACE/dev-build/linux/OzGame" "$RUNNER_TEMP/oz-graphics-soak.json" "$RUNNER_TEMP/oz-graphics-soak.log"
       - name: Preserve graphical evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -132,6 +140,8 @@ jobs:
           path: |
             ${{ runner.temp }}/oz-graphics.log
             ${{ runner.temp }}/oz-graphics-baseline.json
+            ${{ runner.temp }}/oz-graphics-soak.json
+            ${{ runner.temp }}/oz-graphics-soak.log
           if-no-files-found: warn
           retention-days: 14
       - name: Generate checksums and development instructions
