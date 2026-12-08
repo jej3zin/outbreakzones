@@ -71,3 +71,11 @@ jobs:
           Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-world 2>&1 | tee "$RUNNER_TEMP/oz-world-smoke.log"
           grep -Fx 'OZ_WORLD_READY' "$RUNNER_TEMP/oz-world-smoke.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-world-smoke.log"; then exit 1; fi
+      - name: World buildings and interior traversal
+        if: hashFiles('OzGame/tests/test_world_buildings.gd') != ''
+        shell: bash
+        run: |
+          set -euo pipefail
+          Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_world_buildings.gd 2>&1 | tee "$RUNNER_TEMP/oz-buildings.log"
+          grep -Fx 'OZ_BUILDINGS_PASS' "$RUNNER_TEMP/oz-buildings.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-buildings.log"; then exit 1; fi

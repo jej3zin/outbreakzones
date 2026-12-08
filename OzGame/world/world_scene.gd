@@ -3,9 +3,11 @@ const Terrain = preload("res://world/terrain.gd")
 const WorldClock = preload("res://core/world_clock.gd")
 const Player = preload("res://entities/player.tscn")
 const Stream = preload("res://world/chunk_stream.gd")
+const Structures = preload("res://world/building_stream.gd")
 var _clock = WorldClock.new()
 var _last_time: String = ""
 var _stream: Node2D
+var _structures: Node2D
 var _player: CharacterBody2D
 var _status: Label
 var _location: Label
@@ -18,6 +20,9 @@ func _ready() -> void:
 	_stream = Stream.new()
 	_stream.name = "Terrain"
 	add_child(_stream)
+	_structures = Structures.new()
+	_structures.name = "Buildings"
+	add_child(_structures)
 	var actors := Node2D.new()
 	actors.name = "Actors"
 	actors.y_sort_enabled = true
@@ -41,6 +46,7 @@ func _ready() -> void:
 	_location.position = Vector2(12, 310)
 	hud.add_child(_location)
 	_stream.sync_to(_player.global_position)
+	_structures.sync_to(_player.global_position)
 	_refresh()
 	print("OZ_WORLD_READY")
 
@@ -73,6 +79,7 @@ func _physics_process(_delta: float) -> void:
 		get_tree().quit(1)
 		return
 	_stream.sync_to(_player.global_position)
+	_structures.sync_to(_player.global_position)
 	_refresh()
 
 func _refresh() -> void:
@@ -81,6 +88,7 @@ func _refresh() -> void:
 		_status.text = clock_text
 		_last_time = clock_text
 	var chunk := Terrain.chunk_at(_player.global_position)
-	var text := "Região %d,%d | %d/25 chunks\nWASD mover | Shift correr | Ctrl agachar | Roda zoom" % [chunk.x, chunk.y, _stream.active_count()]
+	var place: String = "Exterior" if _structures.interior_id().is_empty() else "Interior"
+	var text := "Região %d,%d | %d/25 chunks | %s\nWASD mover | Shift correr | Ctrl agachar | Roda zoom" % [chunk.x, chunk.y, _stream.active_count(), place]
 	if text != _location.text:
 		_location.text = text
