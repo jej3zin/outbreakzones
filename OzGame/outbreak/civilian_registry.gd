@@ -238,3 +238,9 @@ func attack(attacker_id: int, target_id: int) -> bool:
 	if target["health"] == 0:
 		mark_dead(target_id)
 	return true
+
+func all_ids() -> Array[int]:
+	var result: Array[int] = []
+	result.assign(_records.keys())
+	result.sort()
+	return result
