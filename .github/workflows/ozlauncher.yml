@@ -2,9 +2,9 @@ name: OZ Launcher validation
 on:
   workflow_call:
   pull_request:
-    branches: [main, "foundation/**"]
+    branches: [main, "foundation/**", "world/**"]
   push:
-    branches: [main, "foundation/**"]
+    branches: [main, "foundation/**", "world/**"]
 permissions:
   contents: read
 jobs:

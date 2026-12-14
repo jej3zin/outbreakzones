@@ -1,4 +1,4 @@
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use crate::lifecycle;
 use std::{
     fs, io, path::{Path, PathBuf}, process::{Child, Command, Stdio},
@@ -8,9 +8,19 @@ use std::{
 #[serde(rename_all = "snake_case")]
 pub enum Phase { Missing, Available, Running, Stopping, Exited, RecoveryRequired }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GameMode { Foundation, World }
+impl GameMode {
+    fn slot(self) -> &'static str {
+        match self { Self::Foundation => "foundation", Self::World => "world-dev" }
+    }
+}
+
 #[derive(Clone, Debug, Serialize)]
 pub struct GameStatus {
     pub phase: Phase,
+    pub mode: GameMode,
     pub exit_code: Option<i32>,
     pub pid: Option<u32>,
     pub run_id: Option<String>,
@@ -23,6 +33,7 @@ pub struct GameStatus {
 
 pub struct GameProcess {
     data_root: PathBuf,
+    mode: GameMode,
     child: Option<Child>,
     generation: u64,
     stopping: bool,
@@ -33,10 +44,10 @@ pub struct GameProcess {
 
 impl GameProcess {
     pub fn new(data_root: PathBuf) -> Self {
-        Self { data_root, child: None, generation: 0, stopping: false, exited: false, exit_code: None, diagnostics_warning: None }
+        Self { data_root, mode: GameMode::Foundation, child: None, generation: 0, stopping: false, exited: false, exit_code: None, diagnostics_warning: None }
     }
 
-    fn install_dir(&self) -> PathBuf { self.data_root.join("versions").join("foundation") }
+    fn install_dir(&self) -> PathBuf { self.data_root.join("versions").join(self.mode.slot()) }
 
     fn executable(&self) -> PathBuf {
         self.install_dir().join(if cfg!(windows) { "OzGame.exe" } else { "OzGame" })
@@ -50,7 +61,7 @@ impl GameProcess {
             }
         }
         let resolved = path.canonicalize().map_err(|_| "Arquivo indisponível.".to_string())?;
-        let expected = root.join("versions").join("foundation").join(path.file_name().ok_or("Nome inválido.")?);
+        let expected = root.join("versions").join(self.mode.slot()).join(path.file_name().ok_or("Nome inválido.")?);
         if resolved != expected || !resolved.is_file() {
             return Err("Instalação fora do caminho permitido.".into());
         }
@@ -120,7 +131,7 @@ impl GameProcess {
             Phase::Missing
         } else if self.exited { Phase::Exited } else { Phase::Available };
         Ok(GameStatus {
-            phase, exit_code: self.exit_code, pid: self.child.as_ref().map(Child::id),
+            phase, mode: self.mode, exit_code: self.exit_code, pid: self.child.as_ref().map(Child::id),
             run_id: self.child.as_ref().map(|_| self.generation.to_string()),
             installation_error,
             install_path: self.executable().display().to_string(),
@@ -154,12 +165,34 @@ impl GameProcess {
         Ok(())
     }
 
-    pub fn start(&mut self) -> Result<GameStatus, String> {
-        if self.is_active()? { return Err("OzGame já está em execução.".into()); }
+    pub fn select_mode(&mut self, mode: GameMode) -> Result<GameStatus, String> {
+        if self.is_active()? || self.recovery_needed() {
+            return Err("Feche OzGame e resolva qualquer recuperação antes de trocar de modo.".into());
+        }
+        if self.mode != mode {
+            self.mode = mode;
+            self.exited = false;
+            self.exit_code = None;
+        }
+        self.status()
+    }
+
+    // Only the backend chooses executable and user arguments.
+    // Engine arguments are an internal test seam, never accepted from IPC.
+    fn game_command(&self, engine_args: &[&str]) -> Result<Command, String> {
         let executable = self.validated_executable()?;
         let directory = executable.parent().ok_or("Diretório inválido.")?;
         let mut command = Command::new(&executable);
-        command.current_dir(directory);
+        command.current_dir(directory).args(engine_args);
+        if self.mode == GameMode::World {
+            command.args(["--", "--oz-world"]);
+        }
+        Ok(command)
+    }
+
+    pub fn start(&mut self) -> Result<GameStatus, String> {
+        if self.is_active()? { return Err("OzGame já está em execução.".into()); }
+        let command = self.game_command(&[])?;
         self.spawn_command(command)?;
         self.status()
     }
@@ -228,6 +261,109 @@ mod tests {
         while game.is_active().unwrap() {
             assert!(Instant::now() < deadline, "child did not exit");
             thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn install_fixture(game: &GameProcess) {
+        fs::create_dir_all(game.install_dir()).unwrap();
+        fs::write(game.executable(), b"fixture binary").unwrap();
+        fs::write(game.install_dir().join("OzGame.pck"), b"fixture pack").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+    }
+
+    #[test]
+    fn modes_have_fixed_independent_paths_and_arguments() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        install_fixture(&game);
+        let foundation = game.executable();
+        assert_eq!(game.status().unwrap().mode, GameMode::Foundation);
+        assert_eq!(game.game_command(&[]).unwrap().get_args().count(), 0);
+        assert_eq!(game.select_mode(GameMode::World).unwrap().phase, Phase::Missing);
+        assert!(game.start().is_err());
+        assert_eq!(game.install_dir(), temp.0.join("versions").join("world-dev"));
+        install_fixture(&game);
+        let command = game.game_command(&[]).unwrap();
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, vec!["--".to_string(), "--oz-world".to_string()]);
+        assert_ne!(game.executable(), foundation);
+        assert_eq!(game.select_mode(GameMode::Foundation).unwrap().phase, Phase::Available);
+        assert_eq!(game.executable(), foundation);
+    }
+
+    #[test]
+    fn active_or_abandoned_session_blocks_mode_change() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.spawn_command(fixture("long")).unwrap();
+        assert!(game.select_mode(GameMode::World).is_err());
+        assert_eq!(game.status().unwrap().mode, GameMode::Foundation);
+        let token = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.select_mode(GameMode::World).is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        lifecycle::release(&temp.0).unwrap();
+        assert_eq!(game.select_mode(GameMode::World).unwrap().mode, GameMode::World);
+    }
+
+    #[test]
+    #[ignore = "requires verified integrated World export"]
+    fn real_world_mode_lifecycle() {
+        struct Owned(GameProcess);
+        impl Drop for Owned {
+            fn drop(&mut self) {
+                if let Some(mut child) = self.0.child.take() {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                }
+            }
+        }
+        let source = PathBuf::from(env::var_os("OZ_TEST_GAME_DIR").expect("verified export directory required"));
+        assert!(source.is_absolute());
+        let temp = Temp::new();
+        let _guard = lifecycle::InstanceGuard::acquire(&temp.0).unwrap();
+        let mut owned = Owned(GameProcess::new(temp.0.clone()));
+        let game = &mut owned.0;
+        for (mode, marker, name) in [
+            (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
+            (GameMode::World, "OZ_WORLD_READY", "world"),
+        ] {
+            game.select_mode(mode).unwrap();
+            fs::create_dir_all(game.install_dir()).unwrap();
+            let filename = game.executable().file_name().unwrap().to_owned();
+            fs::copy(source.join(&filename), game.executable()).unwrap();
+            fs::copy(source.join("OzGame.pck"), game.install_dir().join("OzGame.pck")).unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
+            }
+            let log = temp.0.join(format!("{name}.log"));
+            let profile = temp.0.join(format!("{name}-profile"));
+            fs::create_dir_all(&profile).unwrap();
+            let mut cmd = game.game_command(&["--headless", "--max-fps", "60", "--quit-after", "120", "--log-file", log.to_str().unwrap()]).unwrap();
+            cmd.env("XDG_DATA_HOME", &profile).env("XDG_CONFIG_HOME", &profile)
+                .env("APPDATA", &profile).env("LOCALAPPDATA", &profile);
+            game.spawn_command(cmd).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(30);
+            while game.is_active().unwrap() {
+                assert!(Instant::now() < deadline, "real mode timed out");
+                thread::sleep(Duration::from_millis(10));
+            }
+            let status = game.status().unwrap();
+            assert_eq!(status.mode, mode);
+            assert_eq!(status.exit_code, Some(0));
+            assert!(!lifecycle::pending(&temp.0).unwrap());
+            let content = fs::read_to_string(log).unwrap();
+            assert!(content.lines().any(|line| line.trim() == marker), "{name}: {content}");
+            assert!(!content.contains("SCRIPT ERROR:") && !content.lines().any(|line| line.starts_with("ERROR:")));
+            println!("OZ_REAL_MODE_PASS {name}");
         }
     }
 

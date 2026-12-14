@@ -4,6 +4,7 @@ on:
     branches: ["world/**"]
     paths:
       - "OzGame/**"
+      - "OzLauncher/**"
       - "scripts/stage_world_preview.py"
       - "scripts/verify_world_native_save.py"
       - ".github/workflows/ozgame-world-preview.yml"
@@ -214,5 +215,66 @@ jobs:
           path: |
             ${{ runner.temp }}/world-windows.log
             ${{ runner.temp }}/world-native-save-*.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  world-launcher-lifecycle:
+    needs: export-world
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-24.04
+            target: linux
+          - os: windows-2025
+            target: windows
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-WORLD-DEV-${{ matrix.target }}-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/world-launcher-preview
+      - name: Verify exact preview checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/world-launcher-preview"
+          sha256sum -c SHA256SUMS.txt
+          grep -Fx "$GITHUB_SHA" DEV-REVISION.txt
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: "24.23.0"
+      - name: Linux native dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev
+      - name: Prepare frontend and Rust tests
+        working-directory: OzLauncher
+        run: |
+          npm ci --no-audit
+          npm run build
+          rustup toolchain install 1.100.1 --profile minimal
+      - name: Verify real Foundation and World launch modes
+        working-directory: OzLauncher/src-tauri
+        shell: bash
+        env:
+          OZ_TEST_GAME_DIR: ${{ runner.temp }}/world-launcher-preview
+        run: |
+          set -euo pipefail
+          cargo +1.100.1 test --locked process::tests::real_world_mode_lifecycle -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          grep -Fx 'OZ_REAL_MODE_PASS foundation' "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          grep -Fx 'OZ_REAL_MODE_PASS world' "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          git diff --exit-code -- Cargo.lock ../package-lock.json
+      - name: Preserve native mode evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OZ-world-launcher-evidence-${{ matrix.target }}-${{ github.sha }}
+          path: ${{ runner.temp }}/world-launcher-lifecycle.log
           if-no-files-found: warn
           retention-days: 14
