@@ -105,9 +105,11 @@ func resolve_attacks() -> Array[int]:
 	# Explicit second phase after decisions. One resolution per decision cycle.
 	# Registry checks the CURRENT target, floor, life state, range and cooldown.
 	var accepted: Array[int] = []
-	if _registry == null or _resolved or not _registry.combat_configured():
+	if _registry == null or _resolved:
 		return accepted
 	_resolved = true
+	if not _registry.combat_configured():
+		return accepted
 	var ids: Array = _decisions.keys()
 	ids.sort()
 	for id in ids:
@@ -116,3 +118,55 @@ func resolve_attacks() -> Array[int]:
 			if _registry.attack(int(id), int(d["target_id"])):
 				accepted.append(int(id))
 	return accepted
+
+func owns_registry(registry: RefCounted) -> bool:
+	return _registry != null and _registry == registry
+
+func snapshot() -> Dictionary:
+	# Checkpoints are permitted only at a completed decision boundary.
+	# Decisions are ephemeral; never replay an attack after restoring.
+	if _registry == null or not _resolved:
+		return {}
+	var rows: Array = []
+	var ids: Array = _brains.keys()
+	ids.sort()
+	for id in ids:
+		var actor: Dictionary = _registry.entity(id)
+		if actor.is_empty() or actor["state"] != Registry.State.TRANSFORMED:
+			continue
+		rows.append({"id": id, "intent": _brains[id].intent()})
+	return {"schema": 1, "policy": _policy.duplicate(), "brains": rows}
+
+func restore(data: Dictionary) -> bool:
+	if _registry == null or not _resolved or data.size() != 3 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1:
+		return false
+	var policy: Variant = data.get("policy")
+	if typeof(policy) != TYPE_ARRAY or policy.size() != 4:
+		return false
+	for i in range(4):
+		if typeof(policy[i]) != TYPE_INT or policy[i] != _policy[i]:
+			return false
+	var rows: Variant = data.get("brains")
+	if typeof(rows) != TYPE_ARRAY or rows.size() > Registry.MAX_ENTITIES:
+		return false
+	var staged: Dictionary = {}
+	var last_id: int = 0
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 2 or typeof(row.get("id")) != TYPE_INT or typeof(row.get("intent")) != TYPE_DICTIONARY:
+			return false
+		var id: int = row["id"]
+		if id <= last_id:
+			return false
+		var actor: Dictionary = _registry.entity(id)
+		if actor.is_empty() or actor["state"] != Registry.State.TRANSFORMED:
+			return false
+		var created = Brain.new()
+		if not created.configure(_policy[0], _policy[1], _policy[2], _policy[3]) or not created.restore_intent(row["intent"]):
+			return false
+		if row["intent"]["has_target"] and row["intent"]["floor"] != actor["floor"]:
+			return false
+		staged[id] = created
+		last_id = id
+	_brains = staged
+	_decisions.clear()
+	return true

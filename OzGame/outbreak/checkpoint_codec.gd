@@ -5,13 +5,16 @@ const Registry = preload("res://outbreak/civilian_registry.gd")
 const Terrain = preload("res://world/terrain.gd")
 const MAGIC: int = 0x4f5a4f31
 const SCHEMA: int = 1
+const AI_SCHEMA: int = 2
+const AI_HEADER_WORDS: int = 5
+const AI_WORDS: int = 7
 const HEADER_WORDS: int = 25
 const ENTITY_WORDS: int = 10
 const REGION_COUNT: int = (Terrain.MAX_CHUNK - Terrain.MIN_CHUNK + 1) * (Terrain.MAX_CHUNK - Terrain.MIN_CHUNK + 1)
 const REGION_WORDS: int = 3
 const DIGEST_SIZE: int = 32
 const MAX_GENERATION: int = 99999999
-const MAX_BYTES: int = (HEADER_WORDS + Registry.MAX_ENTITIES * ENTITY_WORDS + REGION_COUNT * REGION_WORDS) * 4 + DIGEST_SIZE
+const MAX_BYTES: int = (HEADER_WORDS + Registry.MAX_ENTITIES * ENTITY_WORDS + REGION_COUNT * REGION_WORDS + AI_HEADER_WORDS + Registry.MAX_ENTITIES * AI_WORDS) * 4 + DIGEST_SIZE
 
 static func digest(body: PackedByteArray) -> PackedByteArray:
 	var hash := HashingContext.new()
@@ -25,13 +28,13 @@ static func encode(state: Dictionary, generation: int) -> PackedByteArray:
 	var session := Checkpoint.restore(state)
 	if session.is_empty():
 		return PackedByteArray()
-	var clean := Checkpoint.capture(session["registry"], session["regions"], session["clock"])
+	var clean := Checkpoint.capture(session["registry"], session["regions"], session["clock"], session.get("controller"))
 	var r: Dictionary = clean["registry"]
 	var g: Dictionary = clean["regions"]
 	var clock: Dictionary = clean["clock"]
 	var center: Vector2i = r["center"]
 	var combat: Array = r["combat"]
-	var words: Array = [MAGIC, SCHEMA, generation, r["entities"].size(), clock["day_index"], clock["tick_of_day"],
+	var words: Array = [MAGIC, clean["schema"], generation, r["entities"].size(), clock["day_index"], clock["tick_of_day"],
 		int(clean["paused"]), center.x, center.y, int(r["has_center"]), r["seed"], r["chance"]]
 	words.append_array(r["durations"])
 	words.append(int(not combat.is_empty()))
@@ -44,6 +47,14 @@ static func encode(state: Dictionary, generation: int) -> PackedByteArray:
 			infection["stage"], infection["remaining"], infection["rng_state"]])
 	for region in g["regions"]:
 		words.append_array([region["era"], region["services"], region["order"]])
+	if clean["schema"] == AI_SCHEMA:
+		var ai: Dictionary = clean["ai"]
+		words.append_array(ai["policy"])
+		words.append(ai["brains"].size())
+		for row in ai["brains"]:
+			var intent: Dictionary = row["intent"]
+			var target: Vector2i = intent["target"]
+			words.append_array([row["id"], intent["state"], int(intent["has_target"]), target.x, target.y, intent["floor"], intent["memory_remaining"]])
 	var body := PackedByteArray()
 	body.resize(words.size() * 4)
 	for i in range(words.size()):
@@ -59,13 +70,23 @@ static func decode(record: PackedByteArray, generation: int) -> Dictionary:
 		return {"status": "corrupt"}
 	if body.decode_s32(0) != MAGIC or body.decode_s32(8) != generation:
 		return {"status": "corrupt"}
-	if body.decode_s32(4) != SCHEMA:
+	var schema := body.decode_s32(4)
+	if schema != SCHEMA and schema != AI_SCHEMA:
 		return {"status": "incompatible"}
 	if body.size() < HEADER_WORDS * 4:
 		return {"status": "corrupt"}
 	var count := body.decode_s32(12)
-	if count < 0 or count > Registry.MAX_ENTITIES or body.size() != (HEADER_WORDS + count * ENTITY_WORDS + REGION_COUNT * REGION_WORDS) * 4:
+	if count < 0 or count > Registry.MAX_ENTITIES:
 		return {"status": "corrupt"}
+	var base_words: int = HEADER_WORDS + count * ENTITY_WORDS + REGION_COUNT * REGION_WORDS
+	if schema == SCHEMA and body.size() != base_words * 4:
+		return {"status": "corrupt"}
+	if schema == AI_SCHEMA:
+		if body.size() < (base_words + AI_HEADER_WORDS) * 4:
+			return {"status": "corrupt"}
+		var brain_count := body.decode_s32((base_words + 4) * 4)
+		if brain_count < 0 or brain_count > count or body.size() != (base_words + AI_HEADER_WORDS + brain_count * AI_WORDS) * 4:
+			return {"status": "corrupt"}
 	var words: Array[int] = []
 	for i in range(0, body.size(), 4):
 		words.append(body.decode_s32(i))
@@ -92,12 +113,24 @@ static func decode(record: PackedByteArray, generation: int) -> Dictionary:
 		for x in range(Terrain.MIN_CHUNK, Terrain.MAX_CHUNK + 1):
 			regions.append({"chunk": Vector2i(x, y), "era": words[cursor], "services": words[cursor + 1], "order": words[cursor + 2]})
 			cursor += REGION_WORDS
-	var state := {"schema": 1, "paused": words[6] == 1,
+	var state := {"schema": schema, "paused": words[6] == 1,
 		"clock": {"schema": 1, "day_index": words[4], "tick_of_day": words[5]},
 		"registry": {"schema": 1, "durations": durations, "chance": words[11], "seed": words[10],
 			"combat": combat, "center": Vector2i(words[7], words[8]), "has_center": words[9] == 1,
 			"next_id": count + 1, "entities": rows},
 		"regions": {"schema": 1, "policy": words.slice(21, 25), "regions": regions}}
+	if schema == AI_SCHEMA:
+		var ai_policy: Array = words.slice(cursor, cursor + 4)
+		var brain_count: int = words[cursor + 4]
+		cursor += AI_HEADER_WORDS
+		var brains: Array = []
+		for i in range(brain_count):
+			if words[cursor + 2] != 0 and words[cursor + 2] != 1:
+				return {"status": "corrupt"}
+			brains.append({"id": words[cursor], "intent": {"state": words[cursor + 1], "has_target": words[cursor + 2] == 1,
+				"target": Vector2i(words[cursor + 3], words[cursor + 4]), "floor": words[cursor + 5], "memory_remaining": words[cursor + 6]}})
+			cursor += AI_WORDS
+		state["ai"] = {"schema": 1, "policy": ai_policy, "brains": brains}
 	if Checkpoint.restore(state).is_empty():
 		return {"status": "corrupt"}
 	return {"status": "ok", "generation": generation, "state": state}

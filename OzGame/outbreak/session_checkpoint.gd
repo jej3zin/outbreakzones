@@ -3,20 +3,33 @@ extends RefCounted
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Clock = preload("res://core/world_clock.gd")
+const Controller = preload("res://outbreak/infected_controller.gd")
 
-static func capture(registry: RefCounted, regions: RefCounted, clock: RefCounted) -> Dictionary:
+static func capture(registry: RefCounted, regions: RefCounted, clock: RefCounted, controller: RefCounted = null) -> Dictionary:
 	if not registry is Registry or not regions is Regions or not clock is Clock:
 		return {}
 	var entities: Dictionary = registry.snapshot()
 	var regional: Dictionary = regions.snapshot()
 	if entities.is_empty() or regional.is_empty():
 		return {}
-	return {"schema": 1, "registry": entities, "regions": regional, "clock": clock.snapshot(), "paused": clock.is_paused()}
+	var state := {"schema": 1, "registry": entities, "regions": regional, "clock": clock.snapshot(), "paused": clock.is_paused()}
+	if controller != null:
+		if not controller is Controller or not controller.owns_registry(registry):
+			return {}
+		var ai: Dictionary = controller.snapshot()
+		if ai.is_empty():
+			return {}
+		state["schema"] = 2
+		state["ai"] = ai
+	return state
 
 static func restore(data: Dictionary) -> Dictionary:
 	# Return a complete fresh session only when all sections validate.
 	# Existing caller-owned session is never changed on failure.
-	if data.size() != 5 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1 or typeof(data.get("paused")) != TYPE_BOOL:
+	if typeof(data.get("schema")) != TYPE_INT or typeof(data.get("paused")) != TYPE_BOOL:
+		return {}
+	var schema: int = data["schema"]
+	if (schema == 1 and data.size() != 5) or (schema == 2 and (data.size() != 6 or typeof(data.get("ai")) != TYPE_DICTIONARY)) or (schema != 1 and schema != 2):
 		return {}
 	for key in ["registry", "regions", "clock"]:
 		if typeof(data.get(key)) != TYPE_DICTIONARY:
@@ -45,4 +58,17 @@ static func restore(data: Dictionary) -> Dictionary:
 	if cs.size() != 3 or typeof(cs.get("schema")) != TYPE_INT or not clock.restore(cs):
 		return {}
 	clock.set_paused(data["paused"])
-	return {"registry": registry, "regions": regions, "clock": clock}
+	var result := {"registry": registry, "regions": regions, "clock": clock}
+	if schema == 2:
+		var ai: Dictionary = data["ai"]
+		var ai_policy: Variant = ai.get("policy")
+		if typeof(ai_policy) != TYPE_ARRAY or ai_policy.size() != 4:
+			return {}
+		for value in ai_policy:
+			if typeof(value) != TYPE_INT:
+				return {}
+		var controller = Controller.new()
+		if not controller.configure(registry, ai_policy[0], ai_policy[1], ai_policy[2], ai_policy[3]) or not controller.restore(ai):
+			return {}
+		result["controller"] = controller
+	return result

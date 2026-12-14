@@ -214,3 +214,11 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_outbreak_disk.gd 2>&1 | tee "$RUNNER_TEMP/oz-outbreak-disk.log"
           grep -Fx 'OZ_OUTBREAK_DISK_PASS' "$RUNNER_TEMP/oz-outbreak-disk.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-outbreak-disk.log"; then exit 1; fi
+      - name: Outbreak AI memory checkpoint and schema compatibility
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_outbreak_ai_checkpoint.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_outbreak_ai_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-ai-checkpoint.log"
+          grep -Fx 'OZ_AI_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-ai-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-ai-checkpoint.log"; then exit 1; fi
