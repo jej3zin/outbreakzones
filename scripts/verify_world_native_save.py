@@ -17,11 +17,11 @@ def require(condition, message):
     if not condition:
         raise RuntimeError(message)
 
-def verify_record(path, generation, day, tick, x, y, zoom):
+def verify_record(path, generation, day, tick, x, y, zoom, schema=1):
     raw = path.read_bytes()
     require(len(raw) == 80, f"Wrong record size: {path.name}")
     require(hashlib.sha256(raw[:48]).digest() == raw[48:], f"Wrong digest: {path.name}")
-    require(BODY.unpack(raw[:48]) == (MAGIC, 1, generation, 2701, day, tick, x, y, zoom, 1),
+    require(BODY.unpack(raw[:48]) == (MAGIC, schema, generation, 2701, day, tick, x, y, zoom, 1),
             f"Wrong record fields: {path.name}")
     return raw
 
@@ -83,6 +83,25 @@ def run(executable, logs):
         require(first.read_bytes() == original and second.read_bytes() == damaged, "Recovery overwrote original evidence")
         require(interrupted.read_bytes() == b"synthetic interrupted write", "Staged write changed")
         require(len(list(fixture.iterdir())) == 4, "Unexpected files after recovery")
+        # Independent mixed-schema fixture; never reuse the user's profile.
+        fixture = root / "oz-world-save-fixture-upper"
+        fixture.mkdir()
+        env["OZ_WORLD_SAVE_FIXTURE"] = fixture.as_posix()
+        launch("upper-write")
+        first = fixture / "gen-00000001.ozsave"
+        second = fixture / "gen-00000002.ozsave"
+        original = verify_record(first, 1, 83, 99000, 208.0, 224.0, 2)
+        upper = verify_record(second, 2, 83, 99000, 260.0, 228.0, 2, schema=2)
+        launch("upper-read")
+        require(first.read_bytes() == original and second.read_bytes() == upper, "Upper read modified saves")
+        damaged = bytearray(upper)
+        damaged[24] ^= 1
+        second.write_bytes(damaged)
+        launch("upper-recover")
+        verify_record(fixture / "gen-00000003.ozsave", 3, 83, 99000, 260.0, 228.0, 2, schema=2)
+        require(first.read_bytes() == original and second.read_bytes() == damaged, "Upper recovery overwrote saves")
+        require(len(list(fixture.iterdir())) == 3, "Unexpected upper fixture files")
+    print("OZ_NATIVE_UPPER_SAVE_CONTRACT_PASS")
     print("OZ_NATIVE_SAVE_CONTRACT_PASS")
 
 if __name__ == "__main__":

@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 use crate::lifecycle;
+use sha2::{Digest, Sha256};
+use std::io::Read;
 use std::{
     fs, io, path::{Path, PathBuf}, process::{Child, Command, Stdio},
 };
@@ -77,6 +79,11 @@ impl GameProcess {
         let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
         let executable = self.validated_file(&self.executable(), &root)?;
         self.validated_file(&self.install_dir().join("OzGame.pck"), &root)?;
+        if self.mode == GameMode::World {
+            for name in ["SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt"] {
+                self.validated_file(&self.install_dir().join(name), &root)?;
+            }
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -86,6 +93,57 @@ impl GameProcess {
             }
         }
         Ok(executable)
+    }
+
+    // Hashes are checked on launch, not on the 750 ms status poll. The
+    // manifest is local DEV evidence, not an authenticated signature.
+    fn digest_file(path: &Path) -> Result<String, String> {
+        let mut file = fs::File::open(path).map_err(|_| "Arquivo indisponível para verificar hash.".to_string())?;
+        let mut hash = Sha256::new();
+        let mut buffer = [0u8; 65536];
+        loop {
+            let n = file.read(&mut buffer).map_err(|_| "Falha ao ler arquivo para hash.".to_string())?;
+            if n == 0 { break; }
+            hash.update(&buffer[..n]);
+        }
+        Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect::<Vec<_>>().join(""))
+    }
+
+    fn read_small(path: &Path, limit: u64) -> Result<String, String> {
+        let mut text = String::new();
+        fs::File::open(path).map_err(|_| "Manifesto indisponível.".to_string())?
+            .take(limit + 1).read_to_string(&mut text)
+            .map_err(|_| "Manifesto ilegível.".to_string())?;
+        if text.len() as u64 > limit { return Err("Manifesto excede limite.".into()); }
+        Ok(text)
+    }
+
+    fn verify_world_integrity(&self) -> Result<(), String> {
+        let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
+        let exe = if cfg!(windows) { "OzGame.exe" } else { "OzGame" };
+        let expected = [exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
+        let manifest = self.validated_file(&self.install_dir().join("SHA256SUMS.txt"), &root)?;
+        let content = Self::read_small(&manifest, 4096)?;
+        let mut seen = std::collections::BTreeSet::new();
+        for line in content.lines() {
+            let (digest, name) = line.split_once("  ").ok_or("Formato SHA-256 inválido.")?;
+            if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                || !expected.contains(&name) || !seen.insert(name) {
+                return Err("Inventário SHA-256 inválido.".into());
+            }
+            let file = self.validated_file(&self.install_dir().join(name), &root)?;
+            if Self::digest_file(&file)? != digest {
+                return Err(format!("Integridade SHA-256 inválida: {name}"));
+            }
+        }
+        if seen.len() != expected.len() { return Err("Inventário SHA-256 incompleto.".into()); }
+        let revision = self.validated_file(&self.install_dir().join("DEV-REVISION.txt"), &root)?;
+        let revision = Self::read_small(&revision, 128)?;
+        let revision = revision.strip_suffix('\n').unwrap_or(&revision).strip_suffix('\r').unwrap_or(revision.strip_suffix('\n').unwrap_or(&revision));
+        if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
+            return Err("Revisão DEV inválida.".into());
+        }
+        Ok(())
     }
 
     fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
@@ -181,6 +239,7 @@ impl GameProcess {
     // Engine arguments are an internal test seam, never accepted from IPC.
     fn game_command(&self, engine_args: &[&str]) -> Result<Command, String> {
         let executable = self.validated_executable()?;
+        if self.mode == GameMode::World { self.verify_world_integrity()?; }
         let directory = executable.parent().ok_or("Diretório inválido.")?;
         let mut command = Command::new(&executable);
         command.current_dir(directory).args(engine_args);
@@ -268,6 +327,18 @@ mod tests {
         fs::create_dir_all(game.install_dir()).unwrap();
         fs::write(game.executable(), b"fixture binary").unwrap();
         fs::write(game.install_dir().join("OzGame.pck"), b"fixture pack").unwrap();
+        if game.mode == GameMode::World {
+            let folder = game.install_dir();
+            fs::write(folder.join("DEV-REVISION.txt"), format!("{}\n", "a".repeat(40))).unwrap();
+            fs::write(folder.join("LEIA-ME.txt"), b"fixture readme").unwrap();
+            let exe = game.executable();
+            let exe = exe.file_name().unwrap().to_str().unwrap();
+            let mut manifest = String::new();
+            for name in [exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"] {
+                manifest.push_str(&format!("{}  {name}\n", GameProcess::digest_file(&folder.join(name)).unwrap()));
+            }
+            fs::write(folder.join("SHA256SUMS.txt"), manifest).unwrap();
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -293,6 +364,30 @@ mod tests {
         assert_ne!(game.executable(), foundation);
         assert_eq!(game.select_mode(GameMode::Foundation).unwrap().phase, Phase::Available);
         assert_eq!(game.executable(), foundation);
+    }
+
+    #[test]
+    fn world_integrity_rejects_tampering_and_invalid_inventory() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.select_mode(GameMode::World).unwrap();
+        install_fixture(&game);
+        assert!(game.game_command(&[]).is_ok());
+        let folder = game.install_dir();
+        let sums = folder.join("SHA256SUMS.txt");
+        let original = fs::read_to_string(&sums).unwrap();
+        fs::write(folder.join("OzGame.pck"), b"tampered").unwrap();
+        assert!(game.start().is_err());
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        install_fixture(&game);
+        fs::write(&sums, format!("{original}{}", original.lines().next().unwrap())).unwrap();
+        assert!(game.game_command(&[]).is_err());
+        fs::write(&sums, format!("{}  ../outside\n", "a".repeat(64))).unwrap();
+        assert!(game.game_command(&[]).is_err());
+        fs::write(&sums, "a".repeat(4097)).unwrap();
+        assert!(game.game_command(&[]).is_err());
+        fs::remove_file(&sums).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
     }
 
     #[test]
@@ -339,6 +434,11 @@ mod tests {
             let filename = game.executable().file_name().unwrap().to_owned();
             fs::copy(source.join(&filename), game.executable()).unwrap();
             fs::copy(source.join("OzGame.pck"), game.install_dir().join("OzGame.pck")).unwrap();
+            if mode == GameMode::World {
+                for name in ["SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt"] {
+                    fs::copy(source.join(name), game.install_dir().join(name)).unwrap();
+                }
+            }
             #[cfg(unix)]
             {
                 use std::os::unix::fs::PermissionsExt;

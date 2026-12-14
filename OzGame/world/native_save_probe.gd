@@ -28,6 +28,28 @@ static func run(world: Node2D, mode: String) -> void:
 	var store := Store.new(path)
 	var a := {"seed": Terrain.SEED, "clock": {"schema":1,"day_index":83,"tick_of_day":99000}, "position": Vector2(208,224), "zoom":2}
 	var b := {"seed": Terrain.SEED, "clock": {"schema":1,"day_index":364,"tick_of_day":107999}, "position": Vector2(-16,-16), "zoom":3}
+	var upper := a.duplicate(true)
+	upper["position"] = Vector2(260,228)
+	upper["floor"] = 1
+	if mode == "upper-write":
+		if not names.is_empty() or store.load_latest()["status"] != "missing":
+			finish(world, mode, false)
+			return
+		if not world.restore_state(a) or store.save(world.snapshot_state()).get("generation") != 1:
+			finish(world, mode, false)
+			return
+		finish(world, mode, world.restore_state(upper) and world.floor_level() == 1 and store.save(world.snapshot_state()).get("generation") == 2)
+		return
+	if mode == "upper-read" or mode == "upper-recover":
+		if names != PackedStringArray(["gen-00000001.ozsave","gen-00000002.ozsave"]):
+			finish(world, mode, false)
+			return
+		var latest := store.load_latest()
+		if mode == "upper-read":
+			finish(world, mode, latest.get("generation") == 2 and latest.get("state") == upper and world.restore_state(upper) and world.snapshot_state() == upper and world.floor_level() == 1 and world.get_node("Actors/Player").collision_mask == 5)
+		else:
+			finish(world, mode, latest.get("generation") == 1 and latest.get("recovered",false) and world.restore_state(latest["state"]) and world.floor_level() == 0 and world.get_node("Actors/Player").collision_mask == 1 and world.snapshot_state() == a and world.restore_state(upper) and store.save(world.snapshot_state()).get("generation") == 3)
+		return
 	if mode == "write":
 		if not names.is_empty() or store.load_latest()["status"] != "missing":
 			finish(world, mode, false)

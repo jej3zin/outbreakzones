@@ -1,0 +1,7 @@
+# R9 — World integrity and native floor persistence
+
+Base R8 ccbc263b0f842f4e604553b710553d6d670d450c (#39). All five R8 workflows and R6/R7 workflows passed at inspection; new CI required. No main/tag changes or merge.
+
+World DEV requires the exact five-file preview. Closed four-entry SHA256SUMS inventory, bounded manifest/revision reads, fixed canonical files, duplicate/unknown name rejection, streaming SHA-256 before spawn, valid 40-hex revision. Foundation legacy slot unchanged; status polling does not hash. Reuses already locked sha2 0.11.3 as direct dependency; lock root edge updated, no new version selected. Tests cover missing, modified, oversized, duplicate and escaping manifest. The native mode test installs the original preview manifest. No signature/authentication, same-user TOCTOU protection, revision pin against independently trusted metadata, installer or auto-update. Manual verification and production signing still required.
+
+Native save verifier now launches three additional isolated processes for schema-1 ground + schema-2 upper, reads upper state, checks actual scene/collision mask, corrupts synthetic upper record, recovers original ground and appends a new upper generation. Python independently validates binary fields and digest and checks original bytes remain unchanged. Existing four-process regression preserved. No power-loss, simultaneous-race or real save modification claims. CI pending. GUI playtest, distribution licensing, signing and owner acceptance remain gates.

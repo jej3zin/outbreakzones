@@ -6,7 +6,7 @@ type GameMode = "foundation" | "world";
 type GameStatus = { phase: Phase; mode: GameMode; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string; diagnostics_path: string; recovery_marker: string; diagnostics_warning: string | null };
 const labels: Record<Phase, string> = {
   missing: "Instalação local ausente ou inválida",
-  available: "Executável local encontrado (não verificado)",
+  available: "Arquivos locais encontrados",
   running: "OzGame em execução",
   stopping: "Encerrando OzGame",
   exited: "OzGame encerrado",
@@ -86,7 +86,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        <p>{status?.mode === "world" ? "Preview do mundo: instalação separada e arte provisória." : "Cenário de referência Foundation."}</p>
+        <p>{status?.mode === "world" ? "Preview do mundo: SHA-256 conferido antes de iniciar. Sem assinatura de produção." : "Cenário Foundation: arquivos locais sem verificação de assinatura."}</p>
         <div className="status" role="status">
           <strong>{status ? labels[status.phase] : "Consultando ambiente..."}</strong>
           {status?.pid != null && <p>Processo: {status.pid}</p>}
