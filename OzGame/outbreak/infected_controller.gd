@@ -1,0 +1,100 @@
+extends RefCounted
+## Active-area DEV controller. Authoritative locations and life states remain in Registry.
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Brain = preload("res://outbreak/infected_brain.gd")
+const Sense = preload("res://outbreak/infected_perception.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
+const Clock = preload("res://core/world_clock.gd")
+
+var _registry: RefCounted
+var _brains: Dictionary = {}
+var _policy: Array[int] = []
+var _decisions: Dictionary = {}
+
+func configure(registry: RefCounted, vision: int, hearing: int, attack: int, memory: int) -> bool:
+	if _registry != null or not registry is Registry:
+		return false
+	var probe = Brain.new()
+	if not probe.configure(vision, hearing, attack, memory):
+		return false
+	_registry = registry
+	_policy.assign([vision, hearing, attack, memory])
+	return true
+
+func decision(id: int) -> Dictionary:
+	var result: Dictionary = _decisions.get(id, {})
+	return result.duplicate(true)
+
+func brain_count() -> int:
+	return _brains.size()
+
+func _approach(id: int, pixel: Vector2i, floor: int, target: Vector2i) -> void:
+	var best := Vector2i.ZERO
+	var score: int = (pixel - target).length_squared()
+	for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+		var delta: Vector2i = direction
+		if not Movement.can_step(pixel, delta, floor):
+			continue
+		var candidate: int = (pixel + delta - target).length_squared()
+		if candidate < score:
+			best = delta
+			score = candidate
+	if best != Vector2i.ZERO:
+		_registry.move_infected_step(id, best)
+
+func step(elapsed_ticks: Variant = 1) -> bool:
+	# Exactly one decision cycle per positive call, regardless of elapsed ticks.
+	# Caller owns scheduling; elapsed ticks age lost-contact memory, not movement distance.
+	if _registry == null or typeof(elapsed_ticks) != TYPE_INT or elapsed_ticks <= 0 or elapsed_ticks > Clock.MAX_BATCH:
+		return false
+	var active: Array = _registry.active_ids()
+	var views: Dictionary = {}
+	for id in active:
+		views[id] = _registry.entity(id)
+	# Remove terminal records; age inactive brains without simulating their movement.
+	for id in _brains.keys():
+		var record: Dictionary = _registry.entity(id)
+		if record.is_empty() or record["state"] != Registry.State.TRANSFORMED:
+			_brains.erase(id)
+		elif not views.has(id):
+			_brains[id].lose_contact()
+			_brains[id].advance_ticks(elapsed_ticks)
+	_decisions.clear()
+	for id in active:
+		var actor: Dictionary = views[id]
+		if actor["state"] != Registry.State.TRANSFORMED:
+			continue
+		if not _brains.has(id):
+			var created = Brain.new()
+			created.configure(_policy[0], _policy[1], _policy[2], _policy[3])
+			_brains[id] = created
+		var brain = _brains[id]
+		var origin: Vector2i = actor["pixel"]
+		var floor: int = actor["floor"]
+		var selected: int = 0
+		var best_distance: int = 0
+		# Stable ID order; nearest visible living civilian, no through-wall target.
+		# All decisions read the same pre-movement view. No sound events fabricated.
+		for candidate_id in active:
+			var candidate: Dictionary = views[candidate_id]
+			if candidate["state"] != Registry.State.ROUTINE and candidate["state"] != Registry.State.FLEE:
+				continue
+			var target: Vector2i = candidate["pixel"]
+			if not Sense.can_sense(origin, floor, target, int(candidate["floor"]), _policy[0]):
+				continue
+			var distance: int = (origin - target).length_squared()
+			if selected == 0 or distance < best_distance:
+				selected = candidate_id
+				best_distance = distance
+		if selected != 0:
+			var target: Dictionary = views[selected]
+			brain.observe(origin, floor, target["pixel"], target["floor"], true, false)
+		else:
+			brain.lose_contact()
+			brain.advance_ticks(elapsed_ticks)
+		var intent: Dictionary = brain.intent()
+		# ATTACK is still only intent. Lost contact uses last known position.
+		if intent["has_target"] and intent["floor"] == floor and intent["state"] != Brain.State.ATTACK:
+			_approach(id, origin, floor, intent["target"])
+		_decisions[id] = {"target_id": selected, "intent": intent}
+	return true
