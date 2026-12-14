@@ -1,4 +1,4 @@
-# Estado do projeto — R6 (14/12/2026)
+# Estado do projeto — R10 (14/12/2026)
 
 ## Baseline verificável
 - Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
@@ -51,3 +51,7 @@ A documentação de fundação v1.0 de 07/12/2026 foi publicada byte a byte, sem
 Pacote original OZ-Documentacao-Fundacao-v1.0.zip, SHA-256 ec1f1982047ee7306f60f60bb2ded8bfc82927bbe0b8c8dbba02b860378ab206.
 Todos os 12 blobs foram comparados com os hashes Git calculados sobre os respectivos arquivos do ZIP antes da publicação. A revisão original é mantida; mudanças futuras devem seguir PROTOCOLS e DECISIONS. Não autoriza distribuição de assets antigos nem merge.
 
+
+## R7–R10 — consolidação da candidata World
+
+R6 #37: nove workflows aprovados; R7 #38: quatro aprovados; R8 #39: cinco workflows originais aprovados (reexecução do launcher ainda em andamento na inspeção R10). R9 #40 `284c976c577d7f03e04554787cdda5e1140f887e`: core push/PR aprovados; launcher e preview ainda em execução no início de R10. Não transferir aprovação para novo head. R10 parte do head R9 preservando a ancestralidade e prepara empacotamento World correto e versões sincronizadas em 0.2.0. Uma PR candidata direta à main, sem merge; manter PRs de origem até homologação. Ver WORLD_R10_CANDIDATE.md. Foundation tag e publicação original continuam pendentes e intocadas.

@@ -33,8 +33,37 @@ def verify_game(folder, exe):
     if seen != expected:
         raise ValueError("Incomplete game manifest")
 
+def verify_world(folder, exe, revision):
+    expected = {exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"}
+    if {p.name for p in folder.iterdir()} != expected | {"SHA256SUMS.txt"}:
+        raise ValueError("Unexpected World inventory")
+    for name in expected | {"SHA256SUMS.txt"}:
+        regular(folder / name)
+    if (folder / "SHA256SUMS.txt").stat().st_size > 4096 or (folder / "DEV-REVISION.txt").stat().st_size > 128:
+        raise ValueError("Oversized World metadata")
+    if (folder / "DEV-REVISION.txt").read_text(encoding="ascii").strip() != revision:
+        raise ValueError("World revision mismatch")
+    seen = set()
+    for line in (folder / "SHA256SUMS.txt").read_text(encoding="ascii").splitlines():
+        sha, name = line.split("  ", 1)
+        if name not in expected or name in seen or not re.fullmatch("[0-9a-f]{64}", sha):
+            raise ValueError("Invalid World inventory entry")
+        if digest(folder / name) != sha:
+            raise ValueError("World checksum mismatch")
+        seen.add(name)
+    if seen != expected:
+        raise ValueError("Incomplete World inventory")
+    return sorted(expected | {"SHA256SUMS.txt"})
+
 def main():
-    root, out, revision = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
+    import argparse
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("root", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("revision")
+    parser.add_argument("--world", action="store_true")
+    args = parser.parse_args()
+    root, out, revision = args.root, args.out, args.revision
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Invalid revision")
     source = Path(__file__).resolve().parents[1]
@@ -47,25 +76,33 @@ def main():
         for app in ("OzGame", "OzLauncher"):
             folder = root / f"{app}-{platform}"
             exe = app + suffix
-            if app == "OzGame":
-                verify_game(folder, exe)
+            if app == "OzGame" and args.world:
+                files = [folder / name for name in verify_world(folder, exe, revision)]
             else:
-                module.verify(folder, platform + "-x86_64", revision)
-            files = [folder / exe]
-            if app == "OzGame":
-                files.append(folder / "OzGame.pck")
+                if app == "OzGame":
+                    verify_game(folder, exe)
+                else:
+                    module.verify(folder, platform + "-x86_64", revision)
+                files = [folder / exe]
+                if app == "OzGame":
+                    files.append(folder / "OzGame.pck")
             for p in files:
                 regular(p)
             with __import__("tempfile").TemporaryDirectory() as tmp:
                 tmp = Path(tmp)
-                readme = tmp / "LEIA-ME.txt"
+                readme = tmp / ("INSTALL.txt" if args.world else "LEIA-ME.txt")
                 readme.write_text(
                     f"{app} | {platform} x86_64\nRevision: {revision}\n"
                     "Portable package; no installer or automatic updater.\n"
                     "Linux: requires native libraries; launcher needs WebKitGTK 4.1.\n"
                     "Windows: launcher requires WebView2.\n"
                     "Keep OzGame and OzGame.pck together. Check SHA256SUMS.txt before execution.\n"
-                    "Checksums are not production signatures.\n", encoding="utf-8")
+                    "Checksums are not production signatures.\n"
+                    + ("World: verify outer signed archive inventory first, then the inner game SHA256SUMS.txt. "
+                       "Copy the five verified game files into the launcher world-dev slot, not Foundation. "
+                       "For direct launch use -- --oz-world. See LEIA-ME.txt in the game archive. "
+                       "Keep Foundation installed separately. Back up saves; manual installation only.\n"
+                       if args.world else ""), encoding="utf-8")
                 files += [readme, source / "LICENSE"]
                 provenance = tmp / "REVISION.txt"
                 provenance.write_text(revision + "\n", encoding="ascii")

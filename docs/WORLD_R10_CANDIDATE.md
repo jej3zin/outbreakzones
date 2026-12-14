@@ -1,0 +1,15 @@
+# R10 — World v0.2.0 release candidate (14/12/2026)
+
+Base R9 `284c976c577d7f03e04554787cdda5e1140f887e` (#40), que contém R6 #37, R7 #38, R8 #39 e W01–W06 #27–#34. Main continua 0fee8346c9eb4284b644464a2b0f4c5ff65c0888. Candidata em branch isolada, sem tag, merge ou publicação. R9 core passou; demais checks em andamento no início da revisão.
+
+## Achado e correção
+O pacote anterior de OzGame descartava o manifesto e a revisão exigidos pelo launcher R9 no slot World. Corrigido: release workflow chama o preview World como workflow reutilizável obrigatório, depende dos testes nativos de saves e seleção de modo nos dois sistemas e empacota seus artefatos da mesma execução. O empacotador preserva bytes dos cinco arquivos, valida inventário fechado, SHA-256 e revisão exata, mantém quatro arquivos portáteis e os controles de licenças/assinatura existentes. Acrescenta instruções sem substituir LEIA-ME.txt. Testes de arquivo nos dois formatos, adulteração, revisão e inventário. Versões dos dois produtos sincronizadas em 0.2.0, sem alterar dependências selecionadas, com gate de consistência e tag. Foundation histórica preservada. CI novo exigido; nenhuma aprovação antecipada.
+
+## Roteiro de homologação (não executado)
+1. Confirmar todos os jobs da candidata exata, inclusive native save upper, lifecycle e package. Em PR, publish deve estar skipped, nunca publicar. Verificar inventário e hashes do artefato gerado pela PR para DEV; distinguir SHA de merge-test de head.
+2. Foundation original: usar run 48159294414/artifact 16216636137, verificar hashes e testar Linux/Windows. Revisar licenças, autorizar clearance e assinar o inventário daquele run offline, sem substituir bytes. Não usar candidato World para assinar Foundation.
+3. World candidata: em perfil isolado, testar launcher com Foundation e World em slots separados, seleção, início, recusa de pacote alterado (somente cópia de teste), fechamento e troca de modo. No jogo testar WASD/corrida/agachamento, zoom, regiões, interior, escadas E, colisão superior, chuva, relógio, F5/F9, reinício e recuperação do andar. Registrar hardware, OS, revisão, FPS/memória e falhas; Windows gráfico exige Windows real ou VM. Não alterar saves de uso real.
+4. Revisar notices/source ZIPs e evidências, aceitar explicitamente escopo DEV/produto (arte provisória, dois andares, instalação manual, saves limitados, ausência de updater autenticado). Não afirmar durabilidade contra queda de energia. Só integrar após homologação e checks; smoke pós-merge; tag v0.2.0 somente após aprovação. Assinar artefatos do tag exato, nunca de PR. Manter PRs históricas até confirmar ancestralidade na main e não apagar branches.
+
+## Gates pendentes
+R9/R10 CI exato, revisão de dependências/licenças, teste GUI e hardware real, autorização do proprietário, publicação Foundation original, assinatura/distribuição da World. SHA-256 local não autentica publicador; proteção contra modificação simultânea local fora do escopo DEV. Não iniciar 0.3.0 como fase consolidada enquanto World não estiver homologada.

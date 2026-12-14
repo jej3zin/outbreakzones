@@ -1,5 +1,6 @@
 name: OZ World DEV preview
 on:
+  workflow_call:
   push:
     branches: ["world/**"]
     paths:
