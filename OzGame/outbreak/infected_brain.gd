@@ -77,3 +77,30 @@ func intent() -> Dictionary:
 		return {}
 	return {"state": _state, "has_target": _has_target, "target": _target,
 		"floor": _floor, "memory_remaining": _remaining}
+
+func restore_intent(data: Dictionary) -> bool:
+	if not _configured or data.size() != 5:
+		return false
+	for key in ["state", "floor", "memory_remaining"]:
+		if typeof(data.get(key)) != TYPE_INT:
+			return false
+	if typeof(data.get("has_target")) != TYPE_BOOL or typeof(data.get("target")) != TYPE_VECTOR2I:
+		return false
+	var state: int = data["state"]
+	var remaining: int = data["memory_remaining"]
+	if state < State.DORMANT or state > State.LOST:
+		return false
+	if state == State.DORMANT or state == State.PATROL:
+		if data["has_target"] or data["target"] != Vector2i.ZERO or data["floor"] != 0 or remaining != 0:
+			return false
+	else:
+		if not data["has_target"] or remaining <= 0 or remaining > _memory or not Perception.valid_position(data["target"], data["floor"]):
+			return false
+		if state != State.LOST and remaining != _memory:
+			return false
+	_state = state
+	_has_target = data["has_target"]
+	_target = data["target"]
+	_floor = data["floor"]
+	_remaining = remaining
+	return true
