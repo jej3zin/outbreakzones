@@ -45,4 +45,4 @@ OZ-F01 não bloqueia criação limpa caso os arquivos antigos não sejam recuper
 
 ## Estado atual
 
-A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation v0.1.1 integra a main; publicação bloqueada por aceite de distribuição e assinatura do inventário. World v0.2.0 tem W01–W06 em integração DEV; ainda não homologada. Para evidências, pendências e reconciliação de PRs, consulte [PROJECT_STATUS.md](docs/PROJECT_STATUS.md). Os critérios de saída acima não foram alterados.
+A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation v0.1.1 e World v0.2.0 homologadas funcionalmente no Linux. World integrada por PR #41; CI pós-merge 6/6 aprovado. Distribuição pública pendente de clearance, assinatura e autorização; Windows experimental conforme OZ-D22. Outbreak é a próxima etapa de desenvolvimento; nenhum código Outbreak entregue neste registro. Para evidências, pendências e reconciliação de PRs, consulte [PROJECT_STATUS.md](docs/PROJECT_STATUS.md). Os critérios de saída acima não foram alterados.

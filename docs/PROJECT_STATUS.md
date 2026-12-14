@@ -1,4 +1,15 @@
-# Estado do projeto — R10 (14/12/2026)
+# Estado do projeto — R21 (14/12/2026)
+
+## Estado vigente — precede os registros históricos abaixo
+
+- main validada: `ffa8bc32e4234458101ca64f3e4e36f030717b48`, PR #41 merged; árvore idêntica à candidata consolidada `5a7dcc241901c0ac019e684adb74bf1df84b8fab`.
+- CI pós-merge: 6/6 workflows PASS (core 49405633142; estrutura 49405632959; preflight 49405632877; licenças 49405632782; launcher 49405632991; export 49405632793).
+- R12 `bc9452ecad2c389267eff98047fabe7ff9fca6fc`: homologação World Linux R14/R15/R15.1; FHD saída 1920x1080, viewport 640x360, RTX 2050, média 60.002 FPS, 1% low 46.722 FPS, 1800 amostras, 0 stalls >=100ms, 64 regiões, 25 chunks ativos. Não é medição de GPU nativa 1080p ou endurance. R13.1: 7/7 saves nativos da R10 PASS; R12 também validada por CI.
+- R18: proprietário confirmou 8/8 testes manuais Linux Foundation original `0fee8346c9eb4284b644464a2b0f4c5ff65c0888`.
+- PR #42 incorporou OZ-D22 (Windows experimental, testes automatizados obrigatórios); PRs #27–34 e #38–40 encerradas por ancestralidade. Nenhuma branch antiga apagada.
+- Publicação: somente v0.1.0 pública, sem binários, na inspeção R21. Foundation v0.1.1 e World 0.2.0 não publicadas. Não declarar clearance jurídico, assinatura, aprovação de tag ou publicação a partir de CI/merge. Outbreak: próxima fase; implementação não iniciada neste registro.
+
+## Histórico R10–R12 (não representa o estado vigente)
 
 ## Baseline verificável
 - Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
