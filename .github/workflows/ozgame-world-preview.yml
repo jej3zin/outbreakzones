@@ -7,6 +7,7 @@ on:
       - "scripts/stage_world_preview.py"
       - "scripts/verify_world_native_save.py"
       - ".github/workflows/ozgame-world-preview.yml"
+      - ".github/workflows/ozgame-core.yml"
 permissions:
   contents: read
 jobs:

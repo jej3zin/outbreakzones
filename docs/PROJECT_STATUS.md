@@ -1,4 +1,4 @@
-# Estado do projeto — R5 (14/12/2026)
+# Estado do projeto — R6 (14/12/2026)
 
 ## Baseline verificável
 - Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
@@ -7,7 +7,7 @@
 - [Artefato exato 16216636137](https://github.com/jej3zin/outbreakzones/actions/runs/48159294414/artifacts/16216636137): disponível na inspeção, expira 08/03/2027. Revisar SHA256SUMS, avisos e fontes, aceitar runtime Linux/Windows, assinar offline com chave do proprietário e configurar ambiente conforme RELEASE_DISTRIBUTION.md. Reexecutar só publish após evidências e autorização. Não retag, não rebuild para substituir bytes assinados.
 
 ## Reconciliação Foundation
-PRs #12, #13, #15, #16, #17, #18, #19, #21, #22, #23, #24 e #25: comparação com main comprovou zero commits exclusivos em cada head. São registros históricos de alterações já ancestrais; encerrar como reconciliadas, sem novo merge e sem apagar branches. Ancestralidade não é homologação funcional. Issues #2–#9 devem refletir critérios pendentes; não fechar sem evidência de aceite.
+PRs #12, #13, #15, #16, #17, #18, #19, #21, #22, #23, #24 e #25: comparação com main comprovou zero commits exclusivos em cada head. São registros históricos de alterações já ancestrais; encerradas em R5 como reconciliadas, sem novo merge e sem apagar branches. Ancestralidade não é homologação funcional. Issues #2–#9 devem refletir critérios pendentes; não fechar sem evidência de aceite.
 
 ## World — integração DEV
 Head original `81c332b5909ffbee10f79c8bf53851d85bb7fc1b`, base comum `b3a31f98a2f582ff08ea424f48fee1a7ff610c64`: 10 commits exclusivos, 32 commits atrás da main, 38 arquivos alterados. PRs #27–#34 empilhadas. Integração em branch própria com dois pais, sem alteração de tags/main; 37 blobs World preservados e workflow ozgame-core reconciliado (workflow_call da Foundation + testes World). README/ROADMAP atualizam apenas estado factual, sem alterar diretrizes.
@@ -23,7 +23,11 @@ Head original `81c332b5909ffbee10f79c8bf53851d85bb7fc1b`, base comum `b3a31f98a2
 | W06 R2 recuperação nativa | #33 | Core/preview aprovados |
 | W06 R3 guarda de escrita | #34 | Core/preview aprovados |
 
-Gate integrado: CI novo, export Linux/Windows, preview, regressões de Foundation e World, análise de FPS/memória, playtest real e revisão de saves. Andares, integração de instalação/launcher, arte provisória, recuperação de guarda órfã e demais critérios World ainda pendentes. Não declarar V0.2.0 final nem iniciar Outbreak antes dos gates. Não alterar a versão v0.1.1 da main nesta etapa.
+Gate integrado: CI, export Linux/Windows, preview e regressões passaram no head R5; novo CI obrigatório após endurecimento R6. Análise de FPS/memória real, playtest e revisão de saves pendentes. Andares, integração de instalação/launcher, arte provisória, recuperação de guarda órfã e demais critérios World ainda pendentes. Não declarar V0.2.0 final nem iniciar Outbreak antes dos gates. Não alterar a versão v0.1.1 da main nesta etapa.
+
+## R6 — evidências e gates obrigatórios
+
+Ver [auditoria da integração R6](WORLD_INTEGRATION_R6.md). O head R5 passou os oito workflows; os resultados não são transferidos automaticamente para a revisão R6. As seis suítes World e os smokes são obrigatórios, sem skip por ausência de arquivos. Publicação, homologação local e merge continuam bloqueados.
 
 ## Histórico preservado (R4)
 # Estado do projeto — R4 (08/12/2026)
