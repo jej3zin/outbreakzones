@@ -179,3 +179,17 @@ func advance_ticks(ticks: Variant = 1) -> bool:
 		if r["infection"].stage() == Infection.Stage.TRANSFORMED:
 			r["state"] = State.TRANSFORMED
 	return true
+
+func move_infected_step(id: int, delta: Vector2i) -> bool:
+	if not _records.has(id):
+		return false
+	var r: Dictionary = _records[id]
+	if r["state"] != State.TRANSFORMED:
+		return false
+	var pixel: Vector2i = r["pixel"]
+	if not Movement.can_step(pixel, delta, int(r["floor"])):
+		return false
+	var destination := pixel + delta
+	r["pixel"] = destination
+	r["chunk"] = Terrain.chunk_at(Vector2(destination))
+	return true
