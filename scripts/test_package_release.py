@@ -38,8 +38,16 @@ class PackageTests(unittest.TestCase):
                 (launcher / name).write_bytes(b"fixture")
             manifest.make_manifest(launcher, platform + "-x86_64", REV)
 
-    def run_pack(self, revision=REV):
-        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision]):
+    def world_inputs(self):
+        for platform in ("linux", "windows"):
+            folder = self.inputs / f"OzGame-{platform}"
+            exe = "OzGame.exe" if platform == "windows" else "OzGame"
+            (folder / "DEV-REVISION.txt").write_text(REV + "\n", encoding="ascii")
+            names = sorted([exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"])
+            (folder / "SHA256SUMS.txt").write_text("".join(f"{package.digest(folder / name)}  {name}\n" for name in names), encoding="ascii")
+
+    def run_pack(self, revision=REV, world=False):
+        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else [])):
             package.main()
 
     def test_four_archives_and_checksums(self):
@@ -55,6 +63,42 @@ class PackageTests(unittest.TestCase):
         with zipfile.ZipFile(self.out / "OzLauncher-windows-x86_64.zip") as archive:
             self.assertIsNone(archive.testzip())
             self.assertIn("OzLauncher.exe", archive.namelist())
+
+    def test_world_archives_preserve_exact_inner_manifest(self):
+        self.world_inputs()
+        self.run_pack(world=True)
+        for platform, suffix in (("linux", ".tar.gz"), ("windows", ".zip")):
+            folder = self.inputs / f"OzGame-{platform}"
+            archive = self.out / f"OzGame-{platform}-x86_64{suffix}"
+            if platform == "linux":
+                with tarfile.open(archive) as opened:
+                    for name in ("SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt", "OzGame", "OzGame.pck"):
+                        self.assertEqual(opened.extractfile(name).read(), (folder / name).read_bytes())
+                    self.assertIn("INSTALL.txt", opened.getnames())
+            else:
+                with zipfile.ZipFile(archive) as opened:
+                    for name in ("SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt", "OzGame.exe", "OzGame.pck"):
+                        self.assertEqual(opened.read(name), (folder / name).read_bytes())
+                    self.assertIn("INSTALL.txt", opened.namelist())
+        self.assertEqual(len(list(self.out.iterdir())), 5)
+
+    def test_world_wrong_revision_rejected(self):
+        self.world_inputs()
+        with self.assertRaises(ValueError):
+            self.run_pack("b" * 40, world=True)
+
+    def test_world_tampered_readme_rejected(self):
+        self.world_inputs()
+        (self.inputs / "OzGame-linux/LEIA-ME.txt").write_text("tampered")
+        with self.assertRaises(ValueError):
+            self.run_pack(world=True)
+
+    def test_world_incomplete_manifest_rejected(self):
+        self.world_inputs()
+        path = self.inputs / "OzGame-linux/SHA256SUMS.txt"
+        path.write_text(path.read_text().splitlines()[0] + "\n")
+        with self.assertRaises(ValueError):
+            self.run_pack(world=True)
 
     def test_tampered_game_rejected(self):
         (self.inputs / "OzGame-linux/OzGame.pck").write_bytes(b"tampered")

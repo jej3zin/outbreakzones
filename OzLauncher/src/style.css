@@ -20,3 +20,5 @@ button:focus-visible, summary:focus-visible { outline: 2px solid #e2c28a; outlin
 details { margin: 22px 0; color: #a9b9ab; }
 code { overflow-wrap: anywhere; }
 .note { font-size: 13px; }
+
+.mode-picker { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }

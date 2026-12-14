@@ -24,3 +24,13 @@ Required non-empty executable and OzGame.pck in the same fixed directory, Unix e
 
 ## R4 — controle de sessão e diagnóstico
 Consulte [Foundation R4](../docs/FOUNDATION_AUDIT_R4.md) para limites de exclusão cooperativa, marcador persistente, logs limitados e recuperação manual. A recuperação não mata processos desconhecidos. CI e teste local pendentes.
+
+## R8 — Foundation + World DEV
+
+Dois modos explícitos, com diretórios fixos independentes: `versions/foundation` e `versions/world-dev` sob o diretório de dados do launcher. O backend aceita apenas o enum Foundation/World; World recebe exatamente `-- --oz-world`. Não aceita caminhos, comandos nem argumentos arbitrários. Seleção não persiste ao reiniciar. Um único processo e marcador de sessão compartilhados; não é possível trocar de modo em execução ou recuperação pendente.
+
+Instalação manual: baixe o preview World da revisão compatível, verifique SHA256SUMS.txt e DEV-REVISION.txt na pasta extraída, crie o slot world-dev sem substituir Foundation e copie apenas o executável e OzGame.pck; no Linux mantenha permissão de execução. O launcher exibe o caminho do slot. Presença de arquivos não comprova autenticidade/integridade; ainda não há instalador, verificação criptográfica no launcher, download ou reparo automático. World DEV usa perfil de save do jogo world-dev/v1, separado da Foundation. Não misturar builds nem sobrescrever saves sem backup. GUI local e CI R8 pendentes.
+
+## R9 — integridade World DEV
+
+Copie os cinco arquivos do preview World verificado para o slot world-dev: executável, OzGame.pck, SHA256SUMS.txt, DEV-REVISION.txt e LEIA-ME.txt. Não gere um novo manifesto para contornar falha. O launcher exige inventário fechado de quatro entradas, valida a revisão e recalcula SHA-256 antes do spawn. O polling verifica apenas presença/caminhos; Foundation permanece compatível com sua instalação anterior. SHA-256 local detecta corrupção, não autentica o publicador; não protege contra substituição simultânea do manifesto e arquivos ou corrida por processo do mesmo usuário. A assinatura de produção continua obrigatória. CI R9 pendente.

@@ -1,7 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 mod process;
 mod lifecycle;
-use process::{GameProcess, GameStatus};
+use process::{GameMode, GameProcess, GameStatus};
 use std::sync::Mutex;
 use tauri::{Manager, State, WebviewWindow};
 
@@ -16,6 +16,12 @@ fn require_main(window: &WebviewWindow) -> Result<(), String> {
 fn game_status(window: WebviewWindow, state: State<'_, GameState>) -> Result<GameStatus, String> {
     require_main(&window)?;
     state.lock().map_err(|_| "Estado indisponível.".to_string())?.status()
+}
+
+#[tauri::command]
+fn select_game_mode(window: WebviewWindow, state: State<'_, GameState>, mode: GameMode) -> Result<GameStatus, String> {
+    require_main(&window)?;
+    state.lock().map_err(|_| "Estado indisponível.".to_string())?.select_mode(mode)
 }
 
 #[tauri::command]
@@ -40,7 +46,7 @@ fn main() {
             app.manage(Mutex::new(GameProcess::new(root)));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![game_status, start_game, force_stop_game])
+        .invoke_handler(tauri::generate_handler![game_status, select_game_mode, start_game, force_stop_game])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.state::<GameState>();

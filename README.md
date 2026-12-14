@@ -1,7 +1,7 @@
 # Outbreak Zones (OZ)
 
 **Documentação de fundação — revisão 1.0 — 07/12/2026**  
-Estado: visão conceitual homologada pelo proprietário; implementação ainda não verificada.  
+Estado: Foundation v0.1.1 integrada; distribuição pública pendente. World v0.2.0 em integração DEV. Consulte [estado atualizado](docs/PROJECT_STATUS.md).  
 Idioma de referência: português do Brasil.
 
 Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mundo pré e pós-apocalíptico zumbi. O jogador pode acompanhar o surgimento da infecção, o colapso da sociedade e a reconstrução de comunidades independentes. A apresentação é 2D com profundidade, em top-down 3/4 e pixel art de 64 × 64 pixels. O mundo é persistente e evolui independentemente do jogador.
@@ -32,9 +32,7 @@ Plataformas iniciais: Linux e Windows. Singleplayer offline primeiro; cooperaç�
 
 ## Estado e início
 
-As 21 categorias conceituais foram aprovadas pelo proprietário em 07/12/2026. Esta entrega consolida o planejamento, não comprova implementação. Não foram fornecidos os arquivos da versão antiga; nenhum repositório foi criado ou alterado por esta entrega.
-
-Antes da primeira implementação: revisar este pacote, inventariar o projeto antigo se recuperado, fixar versões das ferramentas, criar repositório e CI, e validar o escopo da Foundation. Consultar [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
+As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. A integração World é um preview opt-in, não uma release. Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
 
 ## Convenções normativas
 
@@ -43,4 +41,4 @@ Antes da primeira implementação: revisar este pacote, inventariar o projeto an
 - **PENDENTE:** decisão ainda não tomada; não preencher silenciosamente com uma regra definitiva.
 - **META:** resultado esperado, ainda não medido.
 
-Em caso de conflito, prevalecem a decisão explícita mais recente do proprietário e o registro de decisões. Mudanças devem ser documentadas. A entrega contém documentação, não código, binários ou licenças concedidas pelo proprietário.
+Em caso de conflito, prevalecem a decisão explícita mais recente do proprietário e o registro de decisões. Mudanças devem ser documentadas. A documentação conceitual original não concede licenças nem equivale à homologação de código ou binários.

@@ -13,6 +13,18 @@ impl InstanceGuard {
     }
 }
 
+impl Drop for InstanceGuard {
+    fn drop(&mut self) {
+        // Explicitly release before closing. On Unix, a transient duplicated
+        // descriptor (including a concurrent fork before exec) can otherwise
+        // keep the flock alive after this File is dropped. Closing remains the
+        // fallback if unlock fails. Never remove the persistent session marker.
+        if let Err(error) = self._lock.unlock() {
+            eprintln!("Falha ao liberar bloqueio do launcher: {error}");
+        }
+    }
+}
+
 fn regular_or_absent(path: &Path) -> io::Result<()> {
     match fs::symlink_metadata(path) {
         Ok(m) if m.file_type().is_file() => Ok(()),
@@ -90,6 +102,25 @@ mod tests {
         let first = InstanceGuard::acquire(&dir.0).unwrap();
         assert!(InstanceGuard::acquire(&dir.0).is_err());
         drop(first);
+        assert!(InstanceGuard::acquire(&dir.0).is_ok());
+    }
+    #[cfg(unix)]
+    #[test]
+    fn explicit_unlock_releases_even_with_duplicated_descriptor() {
+        let dir = Temp::new();
+        let first = InstanceGuard::acquire(&dir.0).unwrap();
+        let inherited = first._lock.try_clone().unwrap();
+        reserve(&dir.0).unwrap();
+        assert!(InstanceGuard::acquire(&dir.0).is_err());
+        drop(first);
+        let second = InstanceGuard::acquire(&dir.0).unwrap();
+        assert!(pending(&dir.0).unwrap());
+        assert!(reserve(&dir.0).is_err());
+        drop(inherited);
+        // Closing the old clone must not unlock the new owner's lock.
+        assert!(InstanceGuard::acquire(&dir.0).is_err());
+        release(&dir.0).unwrap();
+        drop(second);
         assert!(InstanceGuard::acquire(&dir.0).is_ok());
     }
     #[test]

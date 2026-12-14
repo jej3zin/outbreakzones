@@ -5,6 +5,10 @@ var _clock = WorldClock.new()
 @onready var _status: Label = $HUD/Status
 
 func _ready() -> void:
+	if "--oz-world" in OS.get_cmdline_user_args():
+		set_physics_process(false)
+		get_tree().call_deferred("change_scene_to_file", "res://world/world.tscn")
+		return
 	if Engine.physics_ticks_per_second != WorldClock.TICKS_PER_SECOND:
 		push_error("Unexpected physics tick rate")
 		get_tree().quit(1)

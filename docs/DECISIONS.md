@@ -74,3 +74,11 @@ Impacto em gameplay, arquitetura, saves, performance e segurança:
 Migração e rollback:
 Aprovação e referência:
 ```
+
+
+## Calendário oficial — adendo de 08/12/2026
+Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e início do ano na primavera. Mantido ano de 365 dias: 13 × 28 + 1. Ordem oficial posterior: Abril, Maio, Junho, Sol, Julho, Agosto, Setembro, Outubro, Novembro, Dezembro, Janeiro, Fevereiro, Março. Dia de Ano (Dia Branco) após 28 de Março, fora do mês e da semana. Referência do proprietário: ocorre após 31 de dezembro gregoriano correspondente. Sem época ou regra de conversão definida; não inferir equivalência exata a 1 de janeiro. Limites sazonais de 91 dias são provisórios; ano começa na primavera. Substitui aproximação anterior de mês de 30 dias, sem alteração do relógio 48:1.
+
+## OZ-D22 — Homologação por plataforma (14/12/2026)
+
+Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com homologação gráfica e funcional em hardware real. Windows continua suportado por builds x86_64 e testes automatizados nativos obrigatórios; sua distribuição deve ser identificada explicitamente como experimental até homologação gráfica. A indisponibilidade de Windows para teste manual não bloqueia o desenvolvimento ou a distribuição experimental, desde que os demais gates sejam satisfeitos. Não dispensar licenças, integridade, assinatura de produção, aceite de release e autorização de merge. A decisão não implica aprovação automática de publicação. Referência: PR #41, R17, comentário 7714774525.

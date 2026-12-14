@@ -1,3 +1,35 @@
+# Estado do projeto — R10 (14/12/2026)
+
+## Baseline verificável
+- Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
+- main/tag v0.1.1: `0fee8346c9eb4284b644464a2b0f4c5ff65c0888` (PR #36). v0.1.0 publicada sem binários; v0.1.1 tem tag e artefatos, não release pública homologada.
+- [Distribuição 48159294414](https://github.com/jej3zin/outbreakzones/actions/runs/48159294414): 12/13 jobs aprovados, inclusive package; publish falhou. Log mostra aprovação do SHA presente, clearance e assinatura vazias. Não contornar gates.
+- [Artefato exato 16216636137](https://github.com/jej3zin/outbreakzones/actions/runs/48159294414/artifacts/16216636137): disponível na inspeção, expira 08/03/2027. Revisar SHA256SUMS, avisos e fontes, aceitar runtime Linux/Windows, assinar offline com chave do proprietário e configurar ambiente conforme RELEASE_DISTRIBUTION.md. Reexecutar só publish após evidências e autorização. Não retag, não rebuild para substituir bytes assinados.
+
+## Reconciliação Foundation
+PRs #12, #13, #15, #16, #17, #18, #19, #21, #22, #23, #24 e #25: comparação com main comprovou zero commits exclusivos em cada head. São registros históricos de alterações já ancestrais; encerradas em R5 como reconciliadas, sem novo merge e sem apagar branches. Ancestralidade não é homologação funcional. Issues #2–#9 devem refletir critérios pendentes; não fechar sem evidência de aceite.
+
+## World — integração DEV
+Head original `81c332b5909ffbee10f79c8bf53851d85bb7fc1b`, base comum `b3a31f98a2f582ff08ea424f48fee1a7ff610c64`: 10 commits exclusivos, 32 commits atrás da main, 38 arquivos alterados. PRs #27–#34 empilhadas. Integração em branch própria com dois pais, sem alteração de tags/main; 37 blobs World preservados e workflow ozgame-core reconciliado (workflow_call da Foundation + testes World). README/ROADMAP atualizam apenas estado factual, sem alterar diretrizes.
+
+| Etapa | PR | Evidência anterior (não substitui CI integrado) |
+|---|---|---|
+| W01 terreno/chunks | #27 | Core aprovado; launcher cancelado |
+| W02 interiores | #28 | CI cancelada |
+| W03 iluminação | #29 | CI cancelada |
+| W04 clima/estações | #30 | Core/preview aprovados |
+| W05 snapshots | #31 | Core/preview aprovados |
+| W06 streaming/perf | #32 | Core/preview aprovados |
+| W06 R2 recuperação nativa | #33 | Core/preview aprovados |
+| W06 R3 guarda de escrita | #34 | Core/preview aprovados |
+
+Gate integrado: CI, export Linux/Windows, preview e regressões passaram no head R5; novo CI obrigatório após endurecimento R6. Análise de FPS/memória real, playtest e revisão de saves pendentes. Andares, integração de instalação/launcher, arte provisória, recuperação de guarda órfã e demais critérios World ainda pendentes. Não declarar V0.2.0 final nem iniciar Outbreak antes dos gates. Não alterar a versão v0.1.1 da main nesta etapa.
+
+## R6 — evidências e gates obrigatórios
+
+Ver [auditoria da integração R6](WORLD_INTEGRATION_R6.md). O head R5 passou os oito workflows; os resultados não são transferidos automaticamente para a revisão R6. As seis suítes World e os smokes são obrigatórios, sem skip por ausência de arquivos. Publicação, homologação local e merge continuam bloqueados.
+
+## Histórico preservado (R4)
 # Estado do projeto — R4 (08/12/2026)
 
 A documentação de fundação v1.0 de 07/12/2026 foi publicada byte a byte, sem alterar o conteúdo original. As afirmações de estado do README e do ROADMAP da revisão v1.0 descrevem o momento de sua elaboração; este registro atualiza o estado factual, sem modificar decisões homologadas.
@@ -18,3 +50,12 @@ A documentação de fundação v1.0 de 07/12/2026 foi publicada byte a byte, sem
 ## Proveniência
 Pacote original OZ-Documentacao-Fundacao-v1.0.zip, SHA-256 ec1f1982047ee7306f60f60bb2ded8bfc82927bbe0b8c8dbba02b860378ab206.
 Todos os 12 blobs foram comparados com os hashes Git calculados sobre os respectivos arquivos do ZIP antes da publicação. A revisão original é mantida; mudanças futuras devem seguir PROTOCOLS e DECISIONS. Não autoriza distribuição de assets antigos nem merge.
+
+
+## R7–R10 — consolidação da candidata World
+
+R6 #37: nove workflows aprovados; R7 #38: quatro aprovados; R8 #39: cinco workflows originais aprovados (reexecução do launcher ainda em andamento na inspeção R10). R9 #40 `284c976c577d7f03e04554787cdda5e1140f887e`: core push/PR aprovados; launcher e preview ainda em execução no início de R10. Não transferir aprovação para novo head. R10 parte do head R9 preservando a ancestralidade e prepara empacotamento World correto e versões sincronizadas em 0.2.0. Uma PR candidata direta à main, sem merge; manter PRs de origem até homologação. Ver WORLD_R10_CANDIDATE.md. Foundation tag e publicação original continuam pendentes e intocadas.
+
+## R12 — bloqueio de instância
+
+O preview R10 push 49388172290 passou 4/4 jobs, incluindo saves e lifecycle dos dois sistemas. A matriz launcher PR passou, mas push 49388172335 falhou em Linux no teste de liberação do guard; correção e novo teste registrados em WORLD_R10_CANDIDATE.md. Nova revisão da PR #41 exige CI próprio; nenhum resultado anterior equivale a homologação do novo commit. Nenhum merge ou publicação.
