@@ -5,9 +5,12 @@ const Terrain = preload("res://world/terrain.gd")
 const Layout = preload("res://world/building_layout.gd")
 const Infection = preload("res://outbreak/infection_state.gd")
 const Movement = preload("res://outbreak/civilian_movement.gd")
+const Sense = preload("res://outbreak/infected_perception.gd")
 enum State { ROUTINE, FLEE, TRANSFORMED, DEAD }
 const MAX_ENTITIES: int = 256
 const MAX_ACTIVE: int = 32
+const MAX_HEALTH: int = 100
+var _combat_policy: Array[int] = []
 
 var _records: Dictionary = {}
 var _next_id: int = 1
@@ -50,7 +53,7 @@ func spawn_at(pixel: Vector2i, floor: int = 0) -> int:
 	var seed: int = (_seed - 1 + id - 1) % (Infection.RNG_MODULUS - 1) + 1
 	if not infection.configure(_durations, _chance, seed):
 		return 0
-	_records[id] = {"chunk": chunk, "pixel": pixel, "floor": floor, "state": State.ROUTINE, "infection": infection}
+	_records[id] = {"chunk": chunk, "pixel": pixel, "floor": floor, "state": State.ROUTINE, "infection": infection, "health": MAX_HEALTH, "cooldown": 0}
 	_next_id += 1
 	return id
 
@@ -62,7 +65,7 @@ func entity(id: int) -> Dictionary:
 		return {}
 	var r: Dictionary = _records[id]
 	return {"id": id, "chunk": r["chunk"], "pixel": r["pixel"], "floor": r["floor"], "state": r["state"],
-		"infection": r["infection"].snapshot()}
+		"infection": r["infection"].snapshot(), "health": r["health"], "cooldown": r["cooldown"]}
 
 func sync_active(center: Vector2i) -> bool:
 	if not Terrain.valid_chunk(center):
@@ -164,6 +167,8 @@ func mark_dead(id: int) -> bool:
 	if r["state"] == State.DEAD:
 		return false
 	r["state"] = State.DEAD
+	r["health"] = 0
+	r["cooldown"] = 0
 	return true
 
 func advance_ticks(ticks: Variant = 1) -> bool:
@@ -173,7 +178,10 @@ func advance_ticks(ticks: Variant = 1) -> bool:
 	# No per-tick loop: bounded by MAX_ENTITIES and O01's bounded transitions.
 	for id in _records:
 		var r: Dictionary = _records[id]
-		if r["state"] == State.DEAD or r["state"] == State.TRANSFORMED:
+		if r["state"] == State.DEAD:
+			continue
+		r["cooldown"] = maxi(0, int(r["cooldown"]) - int(ticks))
+		if r["state"] == State.TRANSFORMED:
 			continue
 		r["infection"].advance_ticks(ticks)
 		if r["infection"].stage() == Infection.Stage.TRANSFORMED:
@@ -192,4 +200,41 @@ func move_infected_step(id: int, delta: Vector2i) -> bool:
 	var destination := pixel + delta
 	r["pixel"] = destination
 	r["chunk"] = Terrain.chunk_at(Vector2(destination))
+	return true
+
+func configure_combat(reach: Variant, civilian_damage: Variant, infected_damage: Variant, cooldown_ticks: Variant) -> bool:
+	if not _configured or not _combat_policy.is_empty():
+		return false
+	for value in [reach, civilian_damage, infected_damage, cooldown_ticks]:
+		if typeof(value) != TYPE_INT or value <= 0:
+			return false
+	if reach > Sense.MAX_RANGE or civilian_damage > MAX_HEALTH or infected_damage > MAX_HEALTH or cooldown_ticks > Infection.MAX_BATCH:
+		return false
+	_combat_policy.assign([reach, civilian_damage, infected_damage, cooldown_ticks])
+	return true
+
+func combat_configured() -> bool:
+	return not _combat_policy.is_empty()
+
+func attack(attacker_id: int, target_id: int) -> bool:
+	# Abstract game action. Reject without mutation unless all current-state gates pass.
+	if not combat_configured() or attacker_id == target_id:
+		return false
+	var active := active_ids()
+	if not active.has(attacker_id) or not active.has(target_id):
+		return false
+	var attacker: Dictionary = _records[attacker_id]
+	var target: Dictionary = _records[target_id]
+	if attacker["state"] == State.DEAD or target["state"] == State.DEAD or attacker["cooldown"] != 0:
+		return false
+	var infected: bool = attacker["state"] == State.TRANSFORMED
+	if infected == (target["state"] == State.TRANSFORMED):
+		return false
+	if not Sense.can_sense(attacker["pixel"], attacker["floor"], target["pixel"], target["floor"], _combat_policy[0]):
+		return false
+	var damage: int = _combat_policy[2] if infected else _combat_policy[1]
+	attacker["cooldown"] = _combat_policy[3]
+	target["health"] = maxi(0, int(target["health"]) - damage)
+	if target["health"] == 0:
+		mark_dead(target_id)
 	return true

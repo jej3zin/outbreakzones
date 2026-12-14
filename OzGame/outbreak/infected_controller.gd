@@ -10,6 +10,7 @@ var _registry: RefCounted
 var _brains: Dictionary = {}
 var _policy: Array[int] = []
 var _decisions: Dictionary = {}
+var _resolved: bool = true
 
 func configure(registry: RefCounted, vision: int, hearing: int, attack: int, memory: int) -> bool:
 	if _registry != null or not registry is Registry:
@@ -60,6 +61,7 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 			_brains[id].lose_contact()
 			_brains[id].advance_ticks(elapsed_ticks)
 	_decisions.clear()
+	_resolved = false
 	for id in active:
 		var actor: Dictionary = views[id]
 		if actor["state"] != Registry.State.TRANSFORMED:
@@ -98,3 +100,19 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 			_approach(id, origin, floor, intent["target"])
 		_decisions[id] = {"target_id": selected, "intent": intent}
 	return true
+
+func resolve_attacks() -> Array[int]:
+	# Explicit second phase after decisions. One resolution per decision cycle.
+	# Registry checks the CURRENT target, floor, life state, range and cooldown.
+	var accepted: Array[int] = []
+	if _registry == null or _resolved or not _registry.combat_configured():
+		return accepted
+	_resolved = true
+	var ids: Array = _decisions.keys()
+	ids.sort()
+	for id in ids:
+		var d: Dictionary = _decisions[id]
+		if d["target_id"] != 0 and d["intent"]["state"] == Brain.State.ATTACK:
+			if _registry.attack(int(id), int(d["target_id"])):
+				accepted.append(int(id))
+	return accepted
