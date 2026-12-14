@@ -244,3 +244,81 @@ func all_ids() -> Array[int]:
 	result.assign(_records.keys())
 	result.sort()
 	return result
+
+func snapshot() -> Dictionary:
+	if not _configured:
+		return {}
+	var rows: Array = []
+	for id in all_ids():
+		rows.append(entity(id))
+	return {"schema": 1, "durations": _durations.duplicate(), "chance": _chance,
+		"seed": _seed, "combat": _combat_policy.duplicate(), "center": _center,
+		"has_center": _has_center, "next_id": _next_id, "entities": rows}
+
+static func _same_ints(value: Variant, expected: Array) -> bool:
+	if typeof(value) != TYPE_ARRAY or value.size() != expected.size():
+		return false
+	for i in range(expected.size()):
+		if typeof(value[i]) != TYPE_INT or value[i] != expected[i]:
+			return false
+	return true
+
+func restore(data: Dictionary) -> bool:
+	# Validate every record into fresh objects before replacing authority.
+	if not _configured or data.size() != 9:
+		return false
+	for key in ["schema", "chance", "seed", "next_id"]:
+		if typeof(data.get(key)) != TYPE_INT:
+			return false
+	if data["schema"] != 1 or data["chance"] != _chance or data["seed"] != _seed:
+		return false
+	if not _same_ints(data.get("durations"), _durations) or not _same_ints(data.get("combat"), _combat_policy):
+		return false
+	if typeof(data.get("center")) != TYPE_VECTOR2I or typeof(data.get("has_center")) != TYPE_BOOL:
+		return false
+	var center: Vector2i = data["center"]
+	if not Terrain.valid_chunk(center) or (not data["has_center"] and center != Vector2i.ZERO):
+		return false
+	var rows: Variant = data.get("entities")
+	if typeof(rows) != TYPE_ARRAY or rows.size() > MAX_ENTITIES or data["next_id"] != rows.size() + 1:
+		return false
+	var staged: Dictionary = {}
+	var expected_id: int = 1
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 8:
+			return false
+		for key in ["id", "floor", "state", "health", "cooldown"]:
+			if typeof(row.get(key)) != TYPE_INT:
+				return false
+		if row["id"] != expected_id or typeof(row.get("pixel")) != TYPE_VECTOR2I or typeof(row.get("chunk")) != TYPE_VECTOR2I:
+			return false
+		var pixel: Vector2i = row["pixel"]
+		var floor: int = row["floor"]
+		var state: int = row["state"]
+		var health: int = row["health"]
+		var cooldown: int = row["cooldown"]
+		if not Movement.in_world(pixel) or not Movement.walkable(pixel, floor) or row["chunk"] != Terrain.chunk_at(Vector2(pixel)):
+			return false
+		if state < State.ROUTINE or state > State.DEAD or health < 0 or health > MAX_HEALTH:
+			return false
+		if (state == State.DEAD) != (health == 0):
+			return false
+		var max_cooldown: int = 0 if _combat_policy.is_empty() else _combat_policy[3]
+		if cooldown < 0 or cooldown > max_cooldown or (state == State.DEAD and cooldown != 0):
+			return false
+		if typeof(row.get("infection")) != TYPE_DICTIONARY:
+			return false
+		var infection = Infection.new()
+		var seed: int = (_seed - 1 + expected_id - 1) % (Infection.RNG_MODULUS - 1) + 1
+		if not infection.configure(_durations, _chance, seed) or not infection.restore(row["infection"]):
+			return false
+		if state != State.DEAD and ((state == State.TRANSFORMED) != (infection.stage() == Infection.Stage.TRANSFORMED)):
+			return false
+		staged[expected_id] = {"pixel": pixel, "chunk": row["chunk"], "floor": floor, "state": state,
+			"health": health, "cooldown": cooldown, "infection": infection}
+		expected_id += 1
+	_records = staged
+	_next_id = expected_id
+	_center = center
+	_has_center = data["has_center"]
+	return true
