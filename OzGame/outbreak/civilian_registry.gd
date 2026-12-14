@@ -4,6 +4,7 @@ extends RefCounted
 const Terrain = preload("res://world/terrain.gd")
 const Layout = preload("res://world/building_layout.gd")
 const Infection = preload("res://outbreak/infection_state.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
 enum State { ROUTINE, FLEE, TRANSFORMED, DEAD }
 const MAX_ENTITIES: int = 256
 const MAX_ACTIVE: int = 32
@@ -33,14 +34,23 @@ func _valid_location(chunk: Vector2i, floor: int) -> bool:
 	return Terrain.valid_chunk(chunk) and (floor == 0 or (floor == 1 and not Layout.descriptor(chunk).is_empty()))
 
 func spawn(chunk: Vector2i, floor: int = 0) -> int:
-	if not _configured or _records.size() >= MAX_ENTITIES or not _valid_location(chunk, floor):
+	if not _valid_location(chunk, floor):
 		return 0
+	var pixel := chunk * Terrain.CHUNK_SIZE + Vector2i(32, 32)
+	if floor == 1:
+		pixel = Vector2i(Layout.descriptor(chunk)["origin"]) + Vector2i(96, 112)
+	return spawn_at(pixel, floor)
+
+func spawn_at(pixel: Vector2i, floor: int = 0) -> int:
+	if not _configured or _records.size() >= MAX_ENTITIES or not Movement.walkable(pixel, floor):
+		return 0
+	var chunk := Terrain.chunk_at(Vector2(pixel))
 	var id: int = _next_id
 	var infection = Infection.new()
 	var seed: int = (_seed - 1 + id - 1) % (Infection.RNG_MODULUS - 1) + 1
 	if not infection.configure(_durations, _chance, seed):
 		return 0
-	_records[id] = {"chunk": chunk, "floor": floor, "state": State.ROUTINE, "infection": infection}
+	_records[id] = {"chunk": chunk, "pixel": pixel, "floor": floor, "state": State.ROUTINE, "infection": infection}
 	_next_id += 1
 	return id
 
@@ -51,7 +61,7 @@ func entity(id: int) -> Dictionary:
 	if not _records.has(id):
 		return {}
 	var r: Dictionary = _records[id]
-	return {"id": id, "chunk": r["chunk"], "floor": r["floor"], "state": r["state"],
+	return {"id": id, "chunk": r["chunk"], "pixel": r["pixel"], "floor": r["floor"], "state": r["state"],
 		"infection": r["infection"].snapshot()}
 
 func sync_active(center: Vector2i) -> bool:
@@ -97,8 +107,47 @@ func relocate(id: int, chunk: Vector2i) -> bool:
 		return true
 	if r["floor"] != 0 or absi(chunk.x - origin.x) + absi(chunk.y - origin.y) != 1:
 		return false
+	# Coarse handoff remains explicit; this is not a walked path.
+	var pixel := chunk * Terrain.CHUNK_SIZE + Vector2i(32, 32)
+	if not Movement.walkable(pixel, 0):
+		return false
 	r["chunk"] = chunk
+	r["pixel"] = pixel
 	return true
+
+func move_step(id: int, delta: Vector2i) -> bool:
+	if not _records.has(id):
+		return false
+	var r: Dictionary = _records[id]
+	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
+		return false
+	var pixel: Vector2i = r["pixel"]
+	if not Movement.can_step(pixel, delta, int(r["floor"])):
+		return false
+	var destination := pixel + delta
+	r["pixel"] = destination
+	r["chunk"] = Terrain.chunk_at(Vector2(destination))
+	return true
+
+func steer(id: int, target: Vector2i) -> bool:
+	# One logical pixel per command; target is a waypoint or a threat, not a path.
+	if not _records.has(id) or not Movement.in_world(target):
+		return false
+	var r: Dictionary = _records[id]
+	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
+		return false
+	var pixel: Vector2i = r["pixel"]
+	var best := Vector2i.ZERO
+	var score: int = (pixel - target).length_squared()
+	for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+		var delta: Vector2i = direction
+		if not Movement.can_step(pixel, delta, int(r["floor"])):
+			continue
+		var candidate: int = (pixel + delta - target).length_squared()
+		if (r["state"] == State.ROUTINE and candidate < score) or (r["state"] == State.FLEE and candidate > score):
+			best = delta
+			score = candidate
+	return move_step(id, best)
 
 func expose(id: int) -> bool:
 	if not _records.has(id):
