@@ -37,9 +37,7 @@ func set_conditions(chunk: Vector2i, services: Variant, social_order: Variant) -
 	_regions[chunk]["order"] = social_order
 	return true
 
-func refresh() -> bool:
-	if _registry == null:
-		return false
+func _recount() -> void:
 	# Rebuild derived counts, never spawn or move a record. Include inactive entities.
 	for chunk in _regions:
 		var r: Dictionary = _regions[chunk]
@@ -56,6 +54,11 @@ func refresh() -> bool:
 			r["healthy"] += 1
 		else:
 			r["affected"] += 1
+
+func refresh() -> bool:
+	if _registry == null:
+		return false
+	_recount()
 	for chunk in _regions:
 		var r: Dictionary = _regions[chunk]
 		var total: int = r["healthy"] + r["affected"] + r["transformed"] + r["dead"]
@@ -74,4 +77,45 @@ func refresh() -> bool:
 			Era.SURVIVAL:
 				if r["healthy"] > 0 and r["affected"] == 0 and r["transformed"] == 0 and r["services"] >= _policy[3] and r["order"] >= _policy[3]:
 					r["era"] = Era.RECONSTRUCTION
+	return true
+
+func snapshot() -> Dictionary:
+	if _registry == null:
+		return {}
+	var rows: Array = []
+	for y in range(Terrain.MIN_CHUNK, Terrain.MAX_CHUNK + 1):
+		for x in range(Terrain.MIN_CHUNK, Terrain.MAX_CHUNK + 1):
+			var chunk := Vector2i(x, y)
+			var r: Dictionary = _regions[chunk]
+			rows.append({"chunk": chunk, "era": r["era"], "services": r["services"], "order": r["order"]})
+	return {"schema": 1, "policy": _policy.duplicate(), "regions": rows}
+
+func restore(data: Dictionary) -> bool:
+	if _registry == null or data.size() != 3 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1:
+		return false
+	var policy: Variant = data.get("policy")
+	if typeof(policy) != TYPE_ARRAY or policy.size() != _policy.size():
+		return false
+	for i in range(_policy.size()):
+		if typeof(policy[i]) != TYPE_INT or policy[i] != _policy[i]:
+			return false
+	var rows: Variant = data.get("regions")
+	if typeof(rows) != TYPE_ARRAY or rows.size() != _regions.size():
+		return false
+	var staged: Dictionary = {}
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 4 or typeof(row.get("chunk")) != TYPE_VECTOR2I:
+			return false
+		var chunk: Vector2i = row["chunk"]
+		if not _regions.has(chunk) or staged.has(chunk):
+			return false
+		for key in ["era", "services", "order"]:
+			if typeof(row.get(key)) != TYPE_INT:
+				return false
+		if row["era"] < Era.CIVILIZATION or row["era"] > Era.RECONSTRUCTION or row["services"] < 0 or row["services"] > 100 or row["order"] < 0 or row["order"] > 100:
+			return false
+		staged[chunk] = {"era": row["era"], "services": row["services"], "order": row["order"],
+			"healthy": 0, "affected": 0, "transformed": 0, "dead": 0}
+	_regions = staged
+	_recount()
 	return true
