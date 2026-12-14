@@ -149,3 +149,12 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_outbreak_civilians.gd 2>&1 | tee "$RUNNER_TEMP/oz-civilians.log"
           grep -Fx 'OZ_CIVILIANS_PASS' "$RUNNER_TEMP/oz-civilians.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-civilians.log"; then exit 1; fi
+      - name: Outbreak civilian static movement contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/outbreak/civilian_movement.gd
+          test -s OzGame/tests/test_outbreak_civilian_movement.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_outbreak_civilian_movement.gd 2>&1 | tee "$RUNNER_TEMP/oz-civilian-movement.log"
+          grep -Fx 'OZ_CIVILIAN_MOVEMENT_PASS' "$RUNNER_TEMP/oz-civilian-movement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-civilian-movement.log"; then exit 1; fi
