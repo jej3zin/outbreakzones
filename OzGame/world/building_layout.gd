@@ -36,3 +36,11 @@ static func wall_rects() -> Array[Rect2]:
 static func inside(local: Vector2) -> bool:
 	# Foot-center rule; the open entrance is included at the southern threshold.
 	return Rect2(WALL, WALL, SIZE.x - 2 * WALL, SIZE.y - WALL).has_point(local)
+
+# Shared geometry for the two-floor DEV prototype. Stairs are inside the south room.
+static func stair_rect() -> Rect2:
+	return Rect2(132, 100, 32, 32)
+
+static func upper_position_valid(local: Vector2) -> bool:
+	# The upper level is enclosed; the ground entrance is closed by a layer-4 wall.
+	return inside(local) and local.y <= SIZE.y - WALL - 8

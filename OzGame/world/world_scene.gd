@@ -26,6 +26,8 @@ var _location: Label
 var _save_store = SaveStore.new("user://world-dev/v1")
 var _save_notice: Label
 var _pending_save_action: String = ""
+var _floor: int = 0
+var _floor_building: Node2D = null
 
 func _ready() -> void:
 	if Engine.physics_ticks_per_second != WorldClock.TICKS_PER_SECOND:
@@ -80,7 +82,7 @@ func _ready() -> void:
 	hud.add_child(_location)
 	_save_notice = Label.new()
 	_save_notice.position = Vector2(12, 334)
-	_save_notice.text = "F5 salvar | F9 carregar"
+	_save_notice.text = "F5 salvar | F9 carregar | E escada"
 	hud.add_child(_save_notice)
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
@@ -127,7 +129,11 @@ func _physics_process(_delta: float) -> void:
 	if not _pending_save_action.is_empty():
 		var action := _pending_save_action
 		_pending_save_action = ""
-		_handle_save_action(action)
+		if action == "stairs":
+			if not change_floor():
+				_save_notice.text = "Aproxime-se da escada"
+		else:
+			_handle_save_action(action)
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
 	_refresh()
@@ -148,7 +154,7 @@ func _refresh() -> void:
 		_status.text = clock_text
 		_last_time = clock_text
 	var chunk := Terrain.chunk_at(_player.global_position)
-	var place: String = "Exterior" if _structures.interior_id().is_empty() else "Interior"
+	var place: String = "Exterior" if _structures.interior_id().is_empty() else ("1º andar" if _floor == 1 else "Térreo")
 	var text := "Região %d,%d | %d/25 chunks | %s\nWASD mover | Shift correr | Ctrl agachar | Roda zoom" % [chunk.x, chunk.y, _stream.active_count(), place]
 	if text != _location.text:
 		_location.text = text
@@ -158,19 +164,26 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if event.physical_keycode == KEY_F5:
 			_pending_save_action = "save"
 			get_viewport().set_input_as_handled()
+		elif event.physical_keycode == KEY_E:
+			_pending_save_action = "stairs"
+			get_viewport().set_input_as_handled()
 		elif event.physical_keycode == KEY_F9:
 			_pending_save_action = "load"
 			get_viewport().set_input_as_handled()
 
 func snapshot_state() -> Dictionary:
 	var camera = _player.get_node("FollowCamera")
-	return {"seed": Terrain.SEED, "clock": _clock.snapshot(), "position": _player.position, "zoom": camera.zoom_level()}
+	var state := {"seed": Terrain.SEED, "clock": _clock.snapshot(), "position": _player.position, "zoom": camera.zoom_level()}
+	if _floor == 1:
+		state["floor"] = 1
+	return state
 
 func restore_state(state: Dictionary) -> bool:
 	if not SaveStore.valid_state(state):
 		return false
 	if not _clock.restore(state["clock"]):
 		return false
+	_apply_floor(0, null)
 	_player.position = state["position"]
 	_player.velocity = Vector2.ZERO
 	var camera = _player.get_node("FollowCamera")
@@ -178,6 +191,40 @@ func restore_state(state: Dictionary) -> bool:
 	_climate_slot = -1
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
+	if state.get("floor", 0) == 1:
+		_apply_floor(1, _structures.building_at(Terrain.chunk_at(_player.position)))
+	_refresh()
+	return true
+
+func floor_level() -> int:
+	return _floor
+
+func _apply_floor(level: int, building: Node2D) -> void:
+	if is_instance_valid(_floor_building):
+		_floor_building.set_floor_level(0)
+	_floor_building = building if level == 1 else null
+	_floor = level
+	_player.collision_mask = 5 if level == 1 else 1
+	if is_instance_valid(_floor_building):
+		_floor_building.set_floor_level(1)
+
+func change_floor() -> bool:
+	var building: Node2D = _structures.building_at(Terrain.chunk_at(_player.position))
+	if building == null or not building.at_stairs(_player.position):
+		return false
+	if _floor == 1 and building != _floor_building:
+		return false
+	var next := 1 - _floor
+	var state := snapshot_state()
+	if next == 1:
+		state["floor"] = 1
+	else:
+		state.erase("floor")
+	if not SaveStore.valid_state(state):
+		return false
+	_apply_floor(next, building)
+	_player.velocity = Vector2.ZERO
+	_save_notice.text = "1º andar" if next == 1 else "Térreo"
 	_refresh()
 	return true
 

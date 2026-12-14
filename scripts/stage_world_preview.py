@@ -27,7 +27,7 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
         + f"Dia: {command} -- --oz-world\n"
         + f"Noite: {command} -- --oz-world --oz-world-night\n"
         + f"Chuva (preview visual DEV): {command} -- --oz-world --oz-world-rain\n"
-        + "WASD mover, Shift correr, Ctrl agachar, roda zoom.\n"
+        + "WASD mover, Shift correr, Ctrl agachar, roda zoom, E na escada.\n"
         + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; saves DEV isolados. F5 salva, F9 recupera.\n"
         + "Nao abra duas instancias World com o mesmo perfil de save.\n"
         + "Se writer.pending persistir apos falha, feche TODAS as instancias, faca backup do perfil e revise a pasta de bloqueio vazia antes de remove-la manualmente. Nunca remova durante execucao.\n"

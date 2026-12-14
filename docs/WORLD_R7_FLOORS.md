@@ -1,0 +1,9 @@
+# R7 — Two-floor DEV interior slice
+
+Base R6 `fff9c82be3d91f00d514cf3f07e063c51a0bbcc6`, PR #37. Separate branch; no merge. R6 core and World preview passed (49383940184, 49383923888, 49383923656); remaining R6 checks still running at implementation start.
+
+First playable prototype: all existing building descriptors share ground and one upper floor with identical wall footprint, stairs at local (132,100) size 32x32, E only while at stairs. Ground entrance remains open, upper entrance is closed by an additional layer-4 static wall; player upper mask 5, ground mask 1. Upper floor has distinct original placeholder colors, roof remains hidden inside, weather shelter retained. No elevators, arbitrary levels, final graphics, independent NPC floors, roof access or furniture. Same-position transition, not animated stair traversal. No change to Foundation scene or version.
+
+Save compatibility: ground remains exact schema 1 and four-key state; upper adds floor=1 and encodes explicit schema 2 in the existing 80-byte record, with same integrity hash and generation format. Older readers reject schema 2 as incompatible rather than silently loading it as ground. New readers accept both and restore ground collision when loading schema 1. Invalid upper positions outside building or inside upper closed entrance are rejected. No rewrite or migration of old records; backup before testing, DEV only. Existing native fixture remains schema 1; added upper roundtrip and physics tests are headless, no native upper process proof yet. No guarantee of power-loss durability.
+
+Validation pending: building regression includes actual upper-door collision, stairs access, return to ground; save regression includes schema and restore checks. Core and preview workflows must pass. Scope is first two-floor slice, not completed multi-floor architecture or final homologation. Review performance, upper native save across processes and visual playtest before approval.

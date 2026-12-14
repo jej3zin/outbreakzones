@@ -63,6 +63,22 @@ func _run() -> void:
 	await move("move_down", 100)
 	check(player.position.y > 272, "exit via doorway")
 	check(house.roof_visible() and buildings.interior_id().is_empty(), "roof restored")
+	check(not world.change_floor(), "stairs unavailable outside")
+	player.position = Vector2(260,228)
+	await physics_frame
+	check(world.change_floor() and world.floor_level() == 1, "ascend at stairs")
+	check(house.floor_level() == 1 and player.collision_mask == 5, "upper visual and isolated door collision")
+	check(world.snapshot_state().get("floor") == 1, "upper floor in snapshot")
+	player.position = Vector2(208,240)
+	await physics_frame
+	await move("move_down", 60)
+	check(player.position.y <= 252.1, "upper entrance physically closed")
+	check(not world.change_floor(), "no transition away from stairs")
+	player.position = Vector2(260,228)
+	await physics_frame
+	check(world.change_floor() and world.floor_level() == 0, "descend at stairs")
+	check(house.floor_level() == 0 and player.collision_mask == 1, "ground state restored")
+	check(not world.snapshot_state().has("floor"), "ground snapshot remains schema 1")
 	player.position = Vector2(-2040,-2040)
 	await physics_frame
 	await physics_frame

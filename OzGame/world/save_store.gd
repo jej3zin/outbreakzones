@@ -8,6 +8,7 @@ const Calendar = preload("res://world/calendar.gd")
 const Layout = preload("res://world/building_layout.gd")
 const MAGIC: int = 0x4f5a5331
 const SCHEMA: int = 1
+const UPPER_SCHEMA: int = 2
 const BODY_SIZE: int = 48
 const RECORD_SIZE: int = 80
 const MAX_GENERATIONS: int = 128
@@ -34,10 +35,18 @@ static func valid_position(pixel: Vector2) -> bool:
 	return true
 
 static func valid_state(state: Dictionary) -> bool:
-	if state.size() != 4 or state.get("seed") != Terrain.SEED:
+	if state.get("seed") != Terrain.SEED:
+		return false
+	if state.size() != (5 if state.has("floor") else 4):
+		return false
+	if state.has("floor") and (typeof(state["floor"]) != TYPE_INT or state["floor"] != 1):
 		return false
 	if typeof(state.get("position")) != TYPE_VECTOR2 or not valid_position(state["position"]):
 		return false
+	if state.has("floor"):
+		var descriptor := Layout.descriptor(Terrain.chunk_at(state["position"]))
+		if descriptor.is_empty() or not Layout.upper_position_valid(state["position"] - Vector2(descriptor["origin"])):
+			return false
 	var zoom: Variant = state.get("zoom")
 	if typeof(zoom) != TYPE_INT or zoom < 1 or zoom > 3:
 		return false
@@ -54,7 +63,7 @@ static func encode(state: Dictionary, generation: int) -> PackedByteArray:
 	var pixel: Vector2 = state["position"]
 	var clock: Dictionary = state["clock"]
 	body.encode_u32(0, MAGIC)
-	body.encode_u32(4, SCHEMA)
+	body.encode_u32(4, UPPER_SCHEMA if state.has("floor") else SCHEMA)
 	body.encode_u32(8, generation)
 	body.encode_u32(12, state["seed"])
 	body.encode_u32(16, clock["day_index"])
@@ -80,12 +89,15 @@ static func decode(record: PackedByteArray, generation: int) -> Dictionary:
 		return {"status": "corrupt"}
 	if body.decode_u32(0) != MAGIC or body.decode_u32(8) != generation:
 		return {"status": "corrupt"}
-	if body.decode_u32(4) != SCHEMA or body.decode_u32(44) != Calendar.VERSION:
+	var schema := body.decode_u32(4)
+	if (schema != SCHEMA and schema != UPPER_SCHEMA) or body.decode_u32(44) != Calendar.VERSION:
 		return {"status": "incompatible"}
 	var state := {"seed": body.decode_u32(12),
 		"clock": {"schema": 1, "day_index": body.decode_u32(16), "tick_of_day": body.decode_u32(20)},
 		"position": Vector2(body.decode_double(24), body.decode_double(32)),
 		"zoom": body.decode_u32(40)}
+	if schema == UPPER_SCHEMA:
+		state["floor"] = 1
 	if state["seed"] != Terrain.SEED:
 		return {"status": "incompatible"}
 	if not valid_state(state):
