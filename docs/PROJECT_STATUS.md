@@ -55,3 +55,7 @@ Todos os 12 blobs foram comparados com os hashes Git calculados sobre os respect
 ## R7–R10 — consolidação da candidata World
 
 R6 #37: nove workflows aprovados; R7 #38: quatro aprovados; R8 #39: cinco workflows originais aprovados (reexecução do launcher ainda em andamento na inspeção R10). R9 #40 `284c976c577d7f03e04554787cdda5e1140f887e`: core push/PR aprovados; launcher e preview ainda em execução no início de R10. Não transferir aprovação para novo head. R10 parte do head R9 preservando a ancestralidade e prepara empacotamento World correto e versões sincronizadas em 0.2.0. Uma PR candidata direta à main, sem merge; manter PRs de origem até homologação. Ver WORLD_R10_CANDIDATE.md. Foundation tag e publicação original continuam pendentes e intocadas.
+
+## R12 — bloqueio de instância
+
+O preview R10 push 49388172290 passou 4/4 jobs, incluindo saves e lifecycle dos dois sistemas. A matriz launcher PR passou, mas push 49388172335 falhou em Linux no teste de liberação do guard; correção e novo teste registrados em WORLD_R10_CANDIDATE.md. Nova revisão da PR #41 exige CI próprio; nenhum resultado anterior equivale a homologação do novo commit. Nenhum merge ou publicação.

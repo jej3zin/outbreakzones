@@ -13,3 +13,7 @@ O pacote anterior de OzGame descartava o manifesto e a revisão exigidos pelo la
 
 ## Gates pendentes
 R9/R10 CI exato, revisão de dependências/licenças, teste GUI e hardware real, autorização do proprietário, publicação Foundation original, assinatura/distribuição da World. SHA-256 local não autentica publicador; proteção contra modificação simultânea local fora do escopo DEV. Não iniciar 0.3.0 como fase consolidada enquanto World não estiver homologada.
+
+## R12 — correção de regressão intermitente
+
+R10 head 4804d0ef96db761d5af63c58c1c380dd8f612a04: [push launcher Linux](https://github.com/jej3zin/outbreakzones/actions/runs/49388172335/job/152004807598) falhou em marker_survives_lock_release_and_blocks_reservation (15 PASS, 1 FAIL, 3 ignorados): nova aquisição após drop recebeu would-block. Launcher PR e preview nativo push passaram nos dois sistemas; isso não invalida a falha observada. Hipótese técnica: descritor duplicado temporariamente (fork/exec concorrente ou clone) mantém flock Unix após fechar um descritor. Causa exata da execução não comprovada. Corrigir com unlock explícito no Drop do guard, mantendo fechamento como fallback e marcador persistente intocado. Regressão Unix reproduz retenção por descritor duplicado, confirma reacquisition e exclusão do novo dono mesmo após fechar o clone antigo. Novo CI obrigatório, sem retries para esconder falha. Sem alterar release, saves ou tags.
