@@ -1,3 +1,31 @@
+# Estado do projeto — R5 (14/12/2026)
+
+## Baseline verificável
+- Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
+- main/tag v0.1.1: `0fee8346c9eb4284b644464a2b0f4c5ff65c0888` (PR #36). v0.1.0 publicada sem binários; v0.1.1 tem tag e artefatos, não release pública homologada.
+- [Distribuição 48159294414](https://github.com/jej3zin/outbreakzones/actions/runs/48159294414): 12/13 jobs aprovados, inclusive package; publish falhou. Log mostra aprovação do SHA presente, clearance e assinatura vazias. Não contornar gates.
+- [Artefato exato 16216636137](https://github.com/jej3zin/outbreakzones/actions/runs/48159294414/artifacts/16216636137): disponível na inspeção, expira 08/03/2027. Revisar SHA256SUMS, avisos e fontes, aceitar runtime Linux/Windows, assinar offline com chave do proprietário e configurar ambiente conforme RELEASE_DISTRIBUTION.md. Reexecutar só publish após evidências e autorização. Não retag, não rebuild para substituir bytes assinados.
+
+## Reconciliação Foundation
+PRs #12, #13, #15, #16, #17, #18, #19, #21, #22, #23, #24 e #25: comparação com main comprovou zero commits exclusivos em cada head. São registros históricos de alterações já ancestrais; encerrar como reconciliadas, sem novo merge e sem apagar branches. Ancestralidade não é homologação funcional. Issues #2–#9 devem refletir critérios pendentes; não fechar sem evidência de aceite.
+
+## World — integração DEV
+Head original `81c332b5909ffbee10f79c8bf53851d85bb7fc1b`, base comum `b3a31f98a2f582ff08ea424f48fee1a7ff610c64`: 10 commits exclusivos, 32 commits atrás da main, 38 arquivos alterados. PRs #27–#34 empilhadas. Integração em branch própria com dois pais, sem alteração de tags/main; 37 blobs World preservados e workflow ozgame-core reconciliado (workflow_call da Foundation + testes World). README/ROADMAP atualizam apenas estado factual, sem alterar diretrizes.
+
+| Etapa | PR | Evidência anterior (não substitui CI integrado) |
+|---|---|---|
+| W01 terreno/chunks | #27 | Core aprovado; launcher cancelado |
+| W02 interiores | #28 | CI cancelada |
+| W03 iluminação | #29 | CI cancelada |
+| W04 clima/estações | #30 | Core/preview aprovados |
+| W05 snapshots | #31 | Core/preview aprovados |
+| W06 streaming/perf | #32 | Core/preview aprovados |
+| W06 R2 recuperação nativa | #33 | Core/preview aprovados |
+| W06 R3 guarda de escrita | #34 | Core/preview aprovados |
+
+Gate integrado: CI novo, export Linux/Windows, preview, regressões de Foundation e World, análise de FPS/memória, playtest real e revisão de saves. Andares, integração de instalação/launcher, arte provisória, recuperação de guarda órfã e demais critérios World ainda pendentes. Não declarar V0.2.0 final nem iniciar Outbreak antes dos gates. Não alterar a versão v0.1.1 da main nesta etapa.
+
+## Histórico preservado (R4)
 # Estado do projeto — R4 (08/12/2026)
 
 A documentação de fundação v1.0 de 07/12/2026 foi publicada byte a byte, sem alterar o conteúdo original. As afirmações de estado do README e do ROADMAP da revisão v1.0 descrevem o momento de sua elaboração; este registro atualiza o estado factual, sem modificar decisões homologadas.
@@ -18,3 +46,4 @@ A documentação de fundação v1.0 de 07/12/2026 foi publicada byte a byte, sem
 ## Proveniência
 Pacote original OZ-Documentacao-Fundacao-v1.0.zip, SHA-256 ec1f1982047ee7306f60f60bb2ded8bfc82927bbe0b8c8dbba02b860378ab206.
 Todos os 12 blobs foram comparados com os hashes Git calculados sobre os respectivos arquivos do ZIP antes da publicação. A revisão original é mantida; mudanças futuras devem seguir PROTOCOLS e DECISIONS. Não autoriza distribuição de assets antigos nem merge.
+

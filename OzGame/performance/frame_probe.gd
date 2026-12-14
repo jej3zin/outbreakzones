@@ -3,6 +3,7 @@ extends Node
 const WARMUP: int = 120
 const SAMPLE_COUNT: int = 1800
 const LIMIT_USEC: int = 120000000
+var scenario: String = "foundation_idle"
 var _started: int = 0
 var _previous: int = 0
 var _warmup_left: int = WARMUP
@@ -61,7 +62,7 @@ func _report() -> void:
 	var report := {
 		"schema": 1,
 		"scope": "graphical main-loop frame intervals; not GPU execution time",
-		"scenario": "foundation_idle",
+		"scenario": scenario,
 		"engine": Engine.get_version_info()["string"],
 		"display": DisplayServer.get_name(),
 		"renderer": RenderingServer.get_current_rendering_method(),

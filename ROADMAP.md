@@ -45,4 +45,4 @@ OZ-F01 não bloqueia criação limpa caso os arquivos antigos não sejam recuper
 
 ## Estado atual
 
-21/21 tópicos conceituais aprovados. Documentação inicial entregue. Código, repositório, arte final, toolchain instalada, execução, testes e releases não comprovados. Não calcular avanço de implementação com base na quantidade de documentos. Próxima ação proposta: confirmar localização do projeto antigo ou iniciar repositório novo após revisão documental.
+A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation v0.1.1 integra a main; publicação bloqueada por aceite de distribuição e assinatura do inventário. World v0.2.0 tem W01–W06 em integração DEV; ainda não homologada. Para evidências, pendências e reconciliação de PRs, consulte [PROJECT_STATUS.md](docs/PROJECT_STATUS.md). Os critérios de saída acima não foram alterados.
