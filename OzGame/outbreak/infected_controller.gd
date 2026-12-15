@@ -82,12 +82,15 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 			if candidate["state"] != Registry.State.ROUTINE and candidate["state"] != Registry.State.FLEE:
 				continue
 			var target: Vector2i = candidate["pixel"]
+			var distance: int = (origin - target).length_squared()
+			# A farther or tied candidate cannot beat an already visible target.
+			# Stable ascending IDs preserve tie resolution; no geometry change.
+			if selected != 0 and distance >= best_distance:
+				continue
 			if not Sense.can_sense(origin, floor, target, int(candidate["floor"]), _policy[0]):
 				continue
-			var distance: int = (origin - target).length_squared()
-			if selected == 0 or distance < best_distance:
-				selected = candidate_id
-				best_distance = distance
+			selected = candidate_id
+			best_distance = distance
 		if selected != 0:
 			var target: Dictionary = views[selected]
 			brain.observe(origin, floor, target["pixel"], target["floor"], true, false)
