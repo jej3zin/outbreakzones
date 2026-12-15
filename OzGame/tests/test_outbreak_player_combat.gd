@@ -128,6 +128,59 @@ func _run() -> void:
 	check(not preview.queue_player_attack_at(point), "game over rejects input")
 	preview.queue_free()
 	await process_frame
+	# Isolated one-on-one scene fixture: the owner faced two infected and
+	# died before confirming a kill. Preserve normal damage, reach and cooldown.
+	# Only the fixture removes the other NPCs; ordinary gameplay is unchanged.
+	var duel = Preview.instantiate()
+	root.add_child(duel)
+	duel.set_physics_process(false)
+	duel.get_node("Actors/Player").set_physics_process(false)
+	var dr = duel.simulation().registry
+	var dp: int = dr.player_id()
+	for id in dr.all_ids():
+		if id != dp:
+			dr.mark_dead(id)
+	var dpixel: Vector2i = dr.entity(dp)["pixel"]
+	var dz: int = dr.spawn_at(dpixel+Vector2i(3,0))
+	dr.expose(dz)
+	dr.advance_ticks(480)
+	dr.sync_active(Vector2i.ZERO)
+	duel._refresh_preview()
+	check(duel.marker_count() == 1 and dr.entity(dz)["health"] == 100, "isolated duel starts healthy")
+	var count_before: int = dr.count()
+	for strike in range(1,6):
+		var enemy_pixel: Vector2i = dr.entity(dz)["pixel"]
+		var mouse := InputEventMouseButton.new()
+		mouse.button_index = MOUSE_BUTTON_LEFT
+		mouse.pressed = true
+		mouse.position = duel.get_canvas_transform() * Vector2(enemy_pixel-Vector2i(0,32))
+		duel._unhandled_input(mouse)
+		duel._physics_process(1.0/60.0)
+		var result: Dictionary = duel.last_attack_result()
+		check(result.get("status") == "hit" and result.get("id") == dz and result.get("damage") == 20 and result.get("health") == 100-strike*20 and dr.entity(dz)["health"] == 100-strike*20, "duel hit %d exact damage" % strike)
+		if strike < 5:
+			check(duel.queue_player_attack_at(enemy_pixel), "queue during cooldown %d" % strike)
+			duel._physics_process(1.0/60.0)
+			check(duel.last_attack_result().get("status") == "cooldown" and dr.entity(dz)["health"] == 100-strike*20, "duel cooldown prevents damage %d" % strike)
+			# Finish the normal cooldown via the real scene/simulation tick.
+			for tick in range(58):
+				duel._physics_process(1.0/60.0)
+	for tick in range(6):
+		duel._physics_process(1.0/60.0)
+	check(dr.entity(dz)["state"] == Registry.State.DEAD and dr.entity(dz)["health"] == 0 and dr.count() == count_before, "five hits kill without deleting identity")
+	check(not dr.active_ids().has(dz) and duel.marker_count() == 0 and not duel.has_node("Actors/NPC_%d" % dz), "dead infected removed from presentation and active set")
+	check(not duel.player_dead() and dr.entity(dp)["health"] > 0, "single opponent duel survivable")
+	for tick in range(60):
+		duel._physics_process(1.0/60.0)
+	check(duel.queue_player_attack_at(dpixel+Vector2i(3,0)), "queue after kill")
+	duel._physics_process(1.0/60.0)
+	check(duel.last_attack_result().get("status") == "no_target" and dr.entity(dz)["health"] == 0, "dead target cannot be attacked again")
+	var duel_save: Dictionary = duel.capture_play_state()
+	check(not duel_save.is_empty() and duel.restore_play_state(duel_save), "post-kill checkpoint restores")
+	check(duel.simulation().registry.entity(dz)["state"] == Registry.State.DEAD and duel.marker_count() == 0, "dead infected stays dead after restore")
+	duel.get_node("Actors/Player").set_physics_process(false)
+	duel.queue_free()
+	await process_frame
 	print("OZ_PLAYER_COMBAT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("OZ_PLAYER_COMBAT_PASS")
