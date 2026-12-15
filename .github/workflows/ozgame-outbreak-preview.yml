@@ -4,7 +4,7 @@ on:
   push:
     branches: ["outbreak/**"]
   pull_request:
-    branches: ["outbreak/**"]
+    branches: [main, "outbreak/**"]
 permissions:
   contents: read
 jobs:

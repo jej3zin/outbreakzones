@@ -1,7 +1,7 @@
 # Outbreak Zones (OZ)
 
 **Documentação de fundação — revisão 1.0 — 07/12/2026**  
-Estado: Foundation v0.1.1 integrada; distribuição pública pendente. World v0.2.0 em integração DEV. Consulte [estado atualizado](docs/PROJECT_STATUS.md).  
+Estado: Foundation e World integradas à main; Outbreak v0.3.0 candidata DEV em homologação. Distribuição pública pendente. Consulte [estado atualizado](docs/PROJECT_STATUS.md).  
 Idioma de referência: português do Brasil.
 
 Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mundo pré e pós-apocalíptico zumbi. O jogador pode acompanhar o surgimento da infecção, o colapso da sociedade e a reconstrução de comunidades independentes. A apresentação é 2D com profundidade, em top-down 3/4 e pixel art de 64 × 64 pixels. O mundo é persistente e evolui independentemente do jogador.
@@ -9,7 +9,7 @@ Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mu
 ## Componentes
 
 - **OzGame:** jogo independente, desenvolvido com Godot e GDScript.
-- **OzLauncher:** aplicativo desktop independente para instalar, atualizar, reparar e iniciar OzGame, desenvolvido com Tauri, Rust, React e TypeScript.
+- **OzLauncher:** aplicativo desktop independente para iniciar OzGame; instalação manual DEV atualmente, atualização e reparo planejados, desenvolvido com Tauri, Rust, React e TypeScript.
 - **NEXUS:** agente externo de desenvolvimento e manutenção, operando ferramentas locais autorizadas. Não é requisito de execução de OzGame nem de OzLauncher.
 
 Plataformas iniciais: Linux e Windows. Singleplayer offline primeiro; cooperação e servidores dedicados em evolução futura. Não há promessa de paridade multiplayer na V1.
@@ -32,7 +32,7 @@ Plataformas iniciais: Linux e Windows. Singleplayer offline primeiro; cooperaç�
 
 ## Estado e início
 
-As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. A integração World é um preview opt-in, não uma release. Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
+As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. World e Outbreak são previews opt-in. Outbreak possui slot independente, infecção, NPCs, combate e save de partida. A candidata não é uma release pública. Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
 
 ## Convenções normativas
 
