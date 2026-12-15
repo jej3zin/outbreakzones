@@ -4,12 +4,13 @@ const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
+const Terrain = preload("res://world/terrain.gd")
+const WorldStore = preload("res://world/save_store.gd")
 
-static func capture(registry: RefCounted, regions: RefCounted, clock: RefCounted, controller: RefCounted = null) -> Dictionary:
+static func capture(registry: RefCounted, regions: RefCounted, clock: RefCounted, controller: RefCounted = null, player_view: Dictionary = {}) -> Dictionary:
 	if not registry is Registry or not regions is Regions or not clock is Clock:
 		return {}
-	# No silent loss of the player binding in schema 1/2; full saves require O07.3.
-	if registry.player_id() != 0 or not regions.owns_registry(registry):
+	if not regions.owns_registry(registry) or (registry.player_id() == 0) != player_view.is_empty():
 		return {}
 	var entities: Dictionary = registry.snapshot()
 	var regional: Dictionary = regions.snapshot()
@@ -24,7 +25,31 @@ static func capture(registry: RefCounted, regions: RefCounted, clock: RefCounted
 			return {}
 		state["schema"] = 2
 		state["ai"] = ai
+	if not player_view.is_empty():
+		if state["schema"] != 2 or not _valid_player_view(player_view, registry, clock):
+			return {}
+		state["schema"] = 3
+		state["player"] = player_view.duplicate()
 	return state
+
+static func _valid_player_view(view: Dictionary, registry: RefCounted, clock: RefCounted) -> bool:
+	if view.size() != 3 or typeof(view.get("id")) != TYPE_INT or view["id"] != 1 or registry.player_id() != 1:
+		return false
+	if typeof(view.get("position")) != TYPE_VECTOR2 or typeof(view.get("zoom")) != TYPE_INT:
+		return false
+	var actor: Dictionary = registry.entity(1)
+	if actor.is_empty() or (actor["state"] != Registry.State.ROUTINE and actor["state"] != Registry.State.DEAD):
+		return false
+	if clock.is_paused() != (actor["state"] == Registry.State.DEAD):
+		return false
+	var position: Vector2 = view["position"]
+	var world := {"seed": Terrain.SEED, "clock": clock.snapshot(), "position": position, "zoom": view["zoom"]}
+	if actor["floor"] == 1:
+		world["floor"] = 1
+	if not WorldStore.valid_state(world) or Vector2i(position.round()) != actor["pixel"]:
+		return false
+	var snapshot: Dictionary = registry.snapshot()
+	return snapshot["has_center"] and snapshot["center"] == Terrain.chunk_at(position) and snapshot["center"] == actor["chunk"]
 
 static func restore(data: Dictionary) -> Dictionary:
 	# Return a complete fresh session only when all sections validate.
@@ -32,7 +57,7 @@ static func restore(data: Dictionary) -> Dictionary:
 	if typeof(data.get("schema")) != TYPE_INT or typeof(data.get("paused")) != TYPE_BOOL:
 		return {}
 	var schema: int = data["schema"]
-	if (schema == 1 and data.size() != 5) or (schema == 2 and (data.size() != 6 or typeof(data.get("ai")) != TYPE_DICTIONARY)) or (schema != 1 and schema != 2):
+	if (schema == 1 and data.size() != 5) or (schema == 2 and (data.size() != 6 or typeof(data.get("ai")) != TYPE_DICTIONARY)) or (schema == 3 and (data.size() != 7 or typeof(data.get("ai")) != TYPE_DICTIONARY or typeof(data.get("player")) != TYPE_DICTIONARY)) or (schema != 1 and schema != 2 and schema != 3):
 		return {}
 	for key in ["registry", "regions", "clock"]:
 		if typeof(data.get(key)) != TYPE_DICTIONARY:
@@ -62,7 +87,11 @@ static func restore(data: Dictionary) -> Dictionary:
 		return {}
 	clock.set_paused(data["paused"])
 	var result := {"registry": registry, "regions": regions, "clock": clock}
-	if schema == 2:
+	if schema == 3:
+		if not registry.bind_player(1, true) or not _valid_player_view(data["player"], registry, clock):
+			return {}
+		result["player"] = data["player"].duplicate()
+	if schema >= 2:
 		var ai: Dictionary = data["ai"]
 		var ai_policy: Variant = ai.get("policy")
 		if typeof(ai_policy) != TYPE_ARRAY or ai_policy.size() != 4:
