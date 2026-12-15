@@ -10,6 +10,8 @@ enum State { ROUTINE, FLEE, TRANSFORMED, DEAD }
 const MAX_ENTITIES: int = 256
 const MAX_ACTIVE: int = 32
 const MAX_HEALTH: int = 100
+# DEV player-only melee reach; saved shared policy remains the NPC baseline.
+const PLAYER_MIN_REACH: int = 24
 var _combat_policy: Array[int] = []
 var _player_id: int = 0
 
@@ -232,7 +234,8 @@ func attack(attacker_id: int, target_id: int) -> bool:
 	var infected: bool = attacker["state"] == State.TRANSFORMED
 	if infected == (target["state"] == State.TRANSFORMED):
 		return false
-	if not Sense.can_sense(attacker["pixel"], attacker["floor"], target["pixel"], target["floor"], _combat_policy[0]):
+	var reach: int = player_combat_reach() if attacker_id == _player_id else combat_reach()
+	if not Sense.can_sense(attacker["pixel"], attacker["floor"], target["pixel"], target["floor"], reach):
 		return false
 	var damage: int = _combat_policy[2] if infected else _combat_policy[1]
 	attacker["cooldown"] = _combat_policy[3]
@@ -361,3 +364,8 @@ func sync_player_position(pixel: Vector2i, floor: int) -> bool:
 
 func combat_reach() -> int:
 	return 0 if _combat_policy.is_empty() else _combat_policy[0]
+
+func player_combat_reach() -> int:
+	if not combat_configured() or _player_id == 0:
+		return 0
+	return mini(Sense.MAX_RANGE,maxi(combat_reach(),PLAYER_MIN_REACH))

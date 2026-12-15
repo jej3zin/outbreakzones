@@ -117,11 +117,11 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 		var distance: int
 		if directional:
 			var delta := Vector2(pixel-origin)
-			if aim.is_zero_approx() or delta.length_squared() > registry.combat_reach()*registry.combat_reach():
+			if aim.is_zero_approx() or delta.length_squared() > registry.player_combat_reach()*registry.player_combat_reach():
 				continue
 			if not delta.is_zero_approx() and aim.dot(delta.normalized()) < DIRECTIONAL_DOT:
 				continue
-			if not Sense.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.combat_reach()):
+			if not Sense.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.player_combat_reach()):
 				continue
 			distance = (pixel-origin).length_squared()
 		else:
@@ -138,10 +138,10 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 		return {"status": "no_target", "origin": origin, "target": cursor}
 	var pixel: Vector2i = target["pixel"]
 	var result := {"status": "out_of_range", "id": selected, "origin": origin, "target": pixel,
-		"distance": sqrt(float((pixel-origin).length_squared())), "reach": registry.combat_reach()}
-	if (pixel-origin).length_squared() > registry.combat_reach() * registry.combat_reach():
+		"distance": sqrt(float((pixel-origin).length_squared())), "reach": registry.player_combat_reach()}
+	if (pixel-origin).length_squared() > registry.player_combat_reach() * registry.player_combat_reach():
 		return result
-	if not Sense.can_sense(origin,actor["floor"],pixel,target["floor"],registry.combat_reach()):
+	if not Sense.can_sense(origin,actor["floor"],pixel,target["floor"],registry.player_combat_reach()):
 		result["status"] = "blocked"
 		return result
 	if not registry.attack(id,selected):

@@ -303,5 +303,5 @@ func _show_attack_result(result: Dictionary) -> void:
 		_:
 			_save_notice.text = "Ataque indisponível"
 	if result.has("origin") and result.has("target"):
-		_combat_feedback.show_attempt(result, _simulation.registry.combat_reach())
+		_combat_feedback.show_attempt(result, _simulation.registry.player_combat_reach())
 		_combat_feedback.animate_player(_player.get_node("Visual"),Vector2(result["target"])-Vector2(result["origin"]))
