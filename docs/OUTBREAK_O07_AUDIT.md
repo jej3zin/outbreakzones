@@ -1,0 +1,9 @@
+# O07.8 R1 — auditoria de desempenho e percepção
+
+Base 52cd714cf5b06aa278732b3a0d421b1e2c71da20: seis workflows PASS. Native preview push 49543305052 e PR 49543315954; Linux/Windows quatro processos de save cada, três modos nativos em ambos. Core push 49543304925/PR 49543315970; launcher push 49543304910/PR 49543316053. 662 checks Outbreak prévios, 6 processos fonte, três cargas CPU; launcher 19 Linux/16 Windows.
+
+Baseline gráfica da base, Linux X11 llvmpipe LLVM 20.1.2, FHD 1920x1080, viewport 640x360, 1800 amostras/120 aquecimento, cap60, 256 registros/32 ativos/31 marcadores, 1799 ticks amostrados: média 60.0024 FPS, 1% low 39.5452 FPS, p50 16.662 ms, p95 23.166 ms, p99 24.975 ms, máximo 26.148 ms, zero stalls >=100ms. World streaming p95 16.769 ms, 1% low 53.9510 FPS (cenário diferente). Contrato de medição PASS, meta de estabilidade não homologada. Não é teste RTX 2050.
+
+R1: otimização conservadora de percepção no térreo, somente dentro de um chunk. Depois das validações de piso, alcance e endpoints já existentes, aceita linha se chunk não contém prédio ou envelope inclusivo dos endpoints não toca o retângulo de construção expandido pelo raio do NPC. Amostras arredondadas permanecem no envelope; paredes estão contidas no prédio. Mantém caminho original para interiores, andares superiores, bordas de paredes e travessia de chunk. Não altera relógio, saves, decisão de alvo, regras ou assets. Prova automatizada compara com algoritmo anterior em pontos de contorno, portas/partições, pares pseudoaleatórios, pisos, coordenadas negativas e fronteiras. CI novo pendente; comparar benchmark CPU e gráfico após execução, não declarar ganho antecipado.
+
+Pendências: auditoria final completa, teste gráfico manual Linux no hardware do proprietário, Windows GUI experimental, revisão de licenças/assinatura antes de qualquer distribuição pública, validação da partida com inputs reais. Main e release intactas.
