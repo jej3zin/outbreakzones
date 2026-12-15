@@ -35,6 +35,7 @@ func apply_view(actor: Dictionary, decision: Dictionary, tick: int) -> bool:
 	var pixel: Vector2i = actor["pixel"]
 	var delta := pixel - _last_pixel if _has_sample else Vector2i.ZERO
 	position = Vector2(pixel)
+	var old_appearance := _appearance
 	_appearance = Appearance.CIVILIAN
 	if actor["state"] == Registry.State.TRANSFORMED:
 		_appearance = Appearance.INFECTED
@@ -56,7 +57,7 @@ func apply_view(actor: Dictionary, decision: Dictionary, tick: int) -> bool:
 	_last_pixel = pixel
 	_has_sample = true
 	var new_health: int = actor["health"]
-	if new_health != _health:
+	if new_health != _health or old_appearance != _appearance:
 		_health = new_health
 		queue_redraw()
 	return true
@@ -72,6 +73,8 @@ func visual_state() -> Dictionary:
 	return {"id": _actor_id, "appearance": _appearance, "pose": _pose, "health": _health}
 
 func _draw() -> void:
-	if _health > 0 and _health < Registry.MAX_HEALTH:
-		draw_rect(Rect2(-10, -52, 20, 3), Color("#263239"))
-		draw_rect(Rect2(-9, -51, floorf(18.0 * _health / Registry.MAX_HEALTH), 1), Color("#d7ad65"))
+	if _health > 0 and (_appearance == Appearance.INFECTED or _health < Registry.MAX_HEALTH):
+		draw_rect(Rect2(-16,-56,32,5),Color("#263239"))
+		var ratio := float(_health)/Registry.MAX_HEALTH
+		var color := Color("#db6964") if _appearance == Appearance.INFECTED else Color("#d7ad65")
+		draw_rect(Rect2(-15,-55,floorf(30.0*ratio),3),color)

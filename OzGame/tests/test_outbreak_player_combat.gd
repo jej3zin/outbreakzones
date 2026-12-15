@@ -181,6 +181,47 @@ func _run() -> void:
 	duel.get_node("Actors/Player").set_physics_process(false)
 	duel.queue_free()
 	await process_frame
+	# Directional attack only selects a living target in its cone and reach.
+	var direction_registry = Registry.new()
+	var direction_regions = Regions.new()
+	var direction_ai = Controller.new()
+	var direction_sim = Sim.new()
+	direction_registry.configure([1,1,1,1],10000,7)
+	direction_registry.configure_combat(12,20,10,60)
+	direction_regions.configure(direction_registry,50,40,30,80)
+	direction_ai.configure(direction_registry,120,120,12,120)
+	var direction_player: int = direction_registry.spawn_at(Vector2i(64,32))
+	var right: int = direction_registry.spawn_at(Vector2i(72,32))
+	var left: int = direction_registry.spawn_at(Vector2i(56,32))
+	direction_registry.bind_player(direction_player)
+	direction_registry.expose(right)
+	direction_registry.expose(left)
+	direction_registry.advance_ticks(4)
+	direction_registry.sync_active(Vector2i.ZERO)
+	direction_sim.configure(Clock.new(),direction_registry,direction_regions,direction_ai)
+	var swing: Dictionary = direction_sim.player_attack_result(Vector2i(120,32),true,true)
+	check(swing.get("status") == "hit" and swing.get("id") == right and swing.get("knockback") == 4, "directional hit pushes selected infected")
+	check(direction_registry.entity(right)["pixel"] == Vector2i(76,32) and direction_registry.entity(right)["health"] == 80 and direction_registry.entity(left)["health"] == 100, "push and damage authoritative, opposite target untouched")
+	direction_registry.advance_ticks(60)
+	check(direction_sim.player_attack_result(Vector2i(64,100),true,true).get("status") == "no_target", "directional miss respects cone")
+	check(direction_registry.entity(direction_player)["cooldown"] == 0, "directional miss consumes no cooldown")
+	# Physical player dodge: opt-in only and capped to 7 px per physics tick.
+	var mobility = Preview.instantiate()
+	root.add_child(mobility)
+	var body = mobility.get_node("Actors/Player")
+	var start_pos: Vector2 = body.position
+	check(body.request_outbreak_dodge(Vector2.RIGHT) and not body.request_outbreak_dodge(Vector2.RIGHT), "dodge accepts once, rejects repeat")
+	for i in range(7):
+		await physics_frame
+	check(body.position.x-start_pos.x >= 40.0 and body.position.x-start_pos.x <= 43.0, "dodge physical displacement bounded")
+	check(body.outbreak_dodge_remaining() > 0 and not body.request_outbreak_dodge(Vector2.RIGHT), "dodge cooldown active")
+	check(Vector2i(body.position.round()) == mobility.simulation().registry.entity(1)["pixel"], "dodge registry synchronized")
+	var mobility_save: Dictionary = mobility.capture_play_state()
+	check(not mobility_save.is_empty() and mobility.restore_play_state(mobility_save) and body.outbreak_dodge_remaining() == 0, "dodge transient state resets on restore")
+	body.enable_outbreak_dodge(false)
+	check(not body.request_outbreak_dodge(Vector2.RIGHT), "foundation and benchmark dodge disabled by default")
+	mobility.queue_free()
+	await process_frame
 	print("OZ_PLAYER_COMBAT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("OZ_PLAYER_COMBAT_PASS")

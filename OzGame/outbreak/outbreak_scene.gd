@@ -21,6 +21,7 @@ var _markers: Dictionary = {}
 var _outbreak_label: Label
 var _display_counter: int = 0
 var _attack_pending: bool = false
+var _attack_directional: bool = false
 var _attack_cursor := Vector2i.ZERO
 var _player_dead: bool = false
 
@@ -42,6 +43,7 @@ func _ready() -> void:
 		return
 	# Sample the physical body after its physics tick, never steer it as an NPC.
 	_player.process_physics_priority = -1
+	_player.enable_outbreak_dodge(not _benchmark)
 	if _benchmark:
 		if not Population.populate(registry, 256, true):
 			_fail_preview()
@@ -64,7 +66,7 @@ func _ready() -> void:
 	_outbreak_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_outbreak_label.position = Vector2(12, 85)
 	get_node("HUD").add_child(_outbreak_label)
-	_save_notice.text = "Clique no infectado de perto | E escada | F5 salvar | F9 carregar"
+	_save_notice.text = "Mouse E/D: atacar | Espaço: esquiva | F5 salvar | F9 carregar"
 	for label in [_status,_location,_save_notice]:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_feedback = CombatFeedback.new()
@@ -103,6 +105,7 @@ func _physics_process(_delta: float) -> void:
 	var action := _pending_save_action
 	_pending_save_action = ""
 	if action == "stairs":
+		_player.cancel_outbreak_dodge()
 		change_floor()
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
@@ -111,12 +114,13 @@ func _physics_process(_delta: float) -> void:
 		return
 	if action == "save":
 		_attack_pending = false
+		_player.cancel_outbreak_dodge()
 		_simulation.registry.sync_active(Terrain.chunk_at(_player.global_position))
 		_handle_save_action("save")
 		return
 	if _attack_pending:
 		_attack_pending = false
-		_last_attack_result = _simulation.player_attack_result(_attack_cursor)
+		_last_attack_result = _simulation.player_attack_result(_attack_cursor,_attack_directional,true)
 		_show_attack_result(_last_attack_result)
 	if not _simulation.tick(Terrain.chunk_at(_player.global_position)):
 		_fail_preview()
@@ -163,6 +167,7 @@ func restore_play_state(state: Dictionary) -> bool:
 	_pending_save_action = ""
 	_last_attack_result.clear()
 	_combat_feedback.clear_feedback()
+	_player.reset_outbreak_dodge()
 	_player_dead = actor["state"] == Registry.State.DEAD
 	_player.set_physics_process(not _player_dead)
 	_display_counter = 0
@@ -174,8 +179,17 @@ func restore_play_state(state: Dictionary) -> bool:
 	return true
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if not _benchmark:
-		super._unhandled_key_input(event)
+	if _benchmark:
+		return
+	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_SPACE:
+		if not _player_dead and not _simulation.clock.is_paused() and _pending_save_action.is_empty():
+			if _player.request_outbreak_dodge():
+				_save_notice.text = "Esquiva!"
+			else:
+				_save_notice.text = "Esquiva em recarga"
+		get_viewport().set_input_as_handled()
+		return
+	super._unhandled_key_input(event)
 
 func _handle_save_action(action: String) -> void:
 	if _benchmark:
@@ -227,7 +241,7 @@ func _refresh_preview() -> void:
 		["Civilização", "Infecção", "Colapso", "Sobrevivência", "Reconstrução"][regional["era"]],
 		regional["affected"], regional["transformed"], regional["dead"]]
 	var player: Dictionary = registry.entity(registry.player_id())
-	_outbreak_label.text += "\nVida: %d/100 | Intervalo: %d ticks" % [player["health"], player["cooldown"]]
+	_outbreak_label.text += "\nVida: %d/100 | Ataque: %d ticks | Esquiva: %d ticks" % [player["health"], player["cooldown"],_player.outbreak_dodge_remaining()]
 
 func simulation() -> RefCounted:
 	return _simulation
@@ -238,24 +252,26 @@ func marker_count() -> int:
 func _ready_marker() -> String:
 	return "OZ_OUTBREAK_WORLD_BASE_READY"
 
-func queue_player_attack_at(cursor: Vector2i) -> bool:
+func queue_player_attack_at(cursor: Vector2i, directional: bool = false) -> bool:
 	if _benchmark or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
 		return false
 	if not Terrain.valid_chunk(Terrain.chunk_at(Vector2(cursor))):
 		return false
 	_attack_cursor = cursor
+	_attack_directional = directional
 	_attack_pending = true
 	return true
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		queue_player_attack_at(Vector2i((get_canvas_transform().affine_inverse() * event.position).round()))
+	if event is InputEventMouseButton and event.button_index in [MOUSE_BUTTON_LEFT,MOUSE_BUTTON_RIGHT] and event.pressed:
+		queue_player_attack_at(Vector2i((get_canvas_transform().affine_inverse() * event.position).round()),event.button_index == MOUSE_BUTTON_RIGHT)
 		get_viewport().set_input_as_handled()
 
 func _finish_player_death() -> void:
 	_player_dead = true
 	_attack_pending = false
 	_pending_save_action = ""
+	_player.cancel_outbreak_dodge()
 	_player.velocity = Vector2.ZERO
 	_player.set_physics_process(false)
 	_simulation.clock.set_paused(true)
@@ -287,3 +303,4 @@ func _show_attack_result(result: Dictionary) -> void:
 			_save_notice.text = "Ataque indisponível"
 	if result.has("origin") and result.has("target"):
 		_combat_feedback.show_attempt(result, _simulation.registry.combat_reach())
+		_combat_feedback.animate_player(_player.get_node("Visual"),Vector2(result["target"])-Vector2(result["origin"]))

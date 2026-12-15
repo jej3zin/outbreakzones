@@ -12,6 +12,8 @@ const AI_INTERVAL: int = 6
 const REGION_INTERVAL: int = 60
 const FLEE_RANGE: int = 80
 const PLAYER_PICK_RADIUS: int = 16
+const KNOCKBACK_PIXELS: int = 4
+const DIRECTIONAL_DOT: float = 0.5
 var clock: RefCounted
 var registry: RefCounted
 var regions: RefCounted
@@ -88,7 +90,7 @@ func groups() -> Array:
 func player_attack_at(cursor: Vector2i) -> bool:
 	return player_attack_result(cursor)["status"] == "hit"
 
-func player_attack_result(cursor: Vector2i) -> Dictionary:
+func player_attack_result(cursor: Vector2i, directional: bool = false, knockback: bool = false) -> Dictionary:
 	# Selection accepts the visible 64 px sprite body, not only the foot anchor.
 	# Range, floor, walls, damage and cooldown remain authoritative in Registry.
 	if clock == null or clock.is_paused() or not Movement.in_world(cursor):
@@ -105,17 +107,28 @@ func player_attack_result(cursor: Vector2i) -> Dictionary:
 	var selected: int = 0
 	var best: int = 2147483647
 	var target: Dictionary = {}
+	var aim := Vector2(cursor-origin).normalized()
 	for other in registry.active_ids():
 		var candidate: Dictionary = registry.entity(other)
 		if candidate["state"] != Registry.State.TRANSFORMED or candidate["floor"] != actor["floor"]:
 			continue
 		var pixel: Vector2i = candidate["pixel"]
 		var offset := cursor - pixel
-		# Atlas poses span x=-24..24 and y=-48..0 relative to feet.
-		# Slight bottom tolerance also keeps the original foot-click contract.
-		if not Rect2i(-24,-48,49,53).has_point(offset) and offset.length_squared() > PLAYER_PICK_RADIUS * PLAYER_PICK_RADIUS:
-			continue
-		var distance: int = (offset - Vector2i(0,-24)).length_squared()
+		var distance: int
+		if directional:
+			var delta := Vector2(pixel-origin)
+			if aim.is_zero_approx() or delta.length_squared() > registry.combat_reach()*registry.combat_reach():
+				continue
+			if not delta.is_zero_approx() and aim.dot(delta.normalized()) < DIRECTIONAL_DOT:
+				continue
+			if not Sense.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.combat_reach()):
+				continue
+			distance = (pixel-origin).length_squared()
+		else:
+			# Approximate the visible atlas body, preserving foot tolerance.
+			if not Rect2i(-24,-48,49,53).has_point(offset) and offset.length_squared() > PLAYER_PICK_RADIUS * PLAYER_PICK_RADIUS:
+				continue
+			distance = (offset - Vector2i(0,-24)).length_squared()
 		if distance >= best:
 			continue
 		best = distance
@@ -138,4 +151,19 @@ func player_attack_result(cursor: Vector2i) -> Dictionary:
 	result["status"] = "hit"
 	result["damage"] = target["health"] - after["health"]
 	result["health"] = after["health"]
+	result["knockback"] = 0
+	if knockback and after["state"] == Registry.State.TRANSFORMED:
+		result["knockback"] = _push_infected(selected, origin, pixel)
 	return result
+
+func _push_infected(id: int, origin: Vector2i, pixel: Vector2i) -> int:
+	# Immediate bounded cardinal displacement, authoritative swept collision.
+	# No forced movement after a kill; no extra damage or extra attack.
+	var delta := pixel-origin
+	if delta == Vector2i.ZERO:
+		return 0
+	var direction := Vector2i(signi(delta.x),0) if absi(delta.x) >= absi(delta.y) else Vector2i(0,signi(delta.y))
+	for length in range(KNOCKBACK_PIXELS,0,-1):
+		if registry.move_infected_step(id,direction*length):
+			return length
+	return 0
