@@ -89,7 +89,7 @@ func _ready() -> void:
 	_refresh()
 	print("OZ_WORLD_TIME_START ", _clock.time_text())
 	print("OZ_WORLD_WEATHER_START ", Climate.weather_name(_weather_effects.current_weather()))
-	print("OZ_WORLD_READY")
+	print(_ready_marker())
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--oz-world-save-fixture="):
 			set_physics_process(false)
@@ -97,6 +97,9 @@ func _ready() -> void:
 			return
 	if OS.get_cmdline_user_args().has("--oz-world-perf"):
 		add_child(WorldProbe.new())
+
+func _ready_marker() -> String:
+	return "OZ_WORLD_READY"
 
 func _add_boundaries() -> void:
 	var low: float = Terrain.MIN_PIXEL

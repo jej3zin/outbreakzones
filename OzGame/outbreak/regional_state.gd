@@ -119,3 +119,6 @@ func restore(data: Dictionary) -> bool:
 	_regions = staged
 	_recount()
 	return true
+
+func owns_registry(registry: RefCounted) -> bool:
+	return _registry != null and _registry == registry
