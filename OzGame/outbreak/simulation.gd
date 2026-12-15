@@ -86,27 +86,56 @@ func groups() -> Array:
 	return Hordes.groups(registry, 24, 2)
 
 func player_attack_at(cursor: Vector2i) -> bool:
+	return player_attack_result(cursor)["status"] == "hit"
+
+func player_attack_result(cursor: Vector2i) -> Dictionary:
+	# Selection accepts the visible 64 px sprite body, not only the foot anchor.
+	# Range, floor, walls, damage and cooldown remain authoritative in Registry.
 	if clock == null or clock.is_paused() or not Movement.in_world(cursor):
-		return false
+		return {"status": "unavailable"}
 	var id: int = registry.player_id()
 	if id == 0:
-		return false
+		return {"status": "unavailable"}
 	var actor: Dictionary = registry.entity(id)
-	if actor["state"] != Registry.State.ROUTINE or actor["cooldown"] != 0 or not registry.combat_configured():
-		return false
+	if actor["state"] != Registry.State.ROUTINE or not registry.combat_configured():
+		return {"status": "unavailable"}
+	if actor["cooldown"] != 0:
+		return {"status": "cooldown", "remaining": actor["cooldown"]}
 	var origin: Vector2i = actor["pixel"]
 	var selected: int = 0
-	var best: int = PLAYER_PICK_RADIUS * PLAYER_PICK_RADIUS + 1
+	var best: int = 2147483647
+	var target: Dictionary = {}
 	for other in registry.active_ids():
-		var target: Dictionary = registry.entity(other)
-		if target["state"] != Registry.State.TRANSFORMED:
+		var candidate: Dictionary = registry.entity(other)
+		if candidate["state"] != Registry.State.TRANSFORMED or candidate["floor"] != actor["floor"]:
 			continue
-		var pixel: Vector2i = target["pixel"]
-		var distance: int = (pixel - cursor).length_squared()
+		var pixel: Vector2i = candidate["pixel"]
+		var offset := cursor - pixel
+		# Atlas poses span x=-24..24 and y=-48..0 relative to feet.
+		# Slight bottom tolerance also keeps the original foot-click contract.
+		if not Rect2i(-24,-48,49,53).has_point(offset) and offset.length_squared() > PLAYER_PICK_RADIUS * PLAYER_PICK_RADIUS:
+			continue
+		var distance: int = (offset - Vector2i(0,-24)).length_squared()
 		if distance >= best:
-			continue
-		if not Sense.can_sense(origin, actor["floor"], pixel, target["floor"], registry.combat_reach()):
 			continue
 		best = distance
 		selected = other
-	return selected != 0 and registry.attack(id, selected)
+		target = candidate
+	if selected == 0:
+		return {"status": "no_target", "origin": origin, "target": cursor}
+	var pixel: Vector2i = target["pixel"]
+	var result := {"status": "out_of_range", "id": selected, "origin": origin, "target": pixel,
+		"distance": sqrt(float((pixel-origin).length_squared())), "reach": registry.combat_reach()}
+	if (pixel-origin).length_squared() > registry.combat_reach() * registry.combat_reach():
+		return result
+	if not Sense.can_sense(origin,actor["floor"],pixel,target["floor"],registry.combat_reach()):
+		result["status"] = "blocked"
+		return result
+	if not registry.attack(id,selected):
+		result["status"] = "unavailable"
+		return result
+	var after: Dictionary = registry.entity(selected)
+	result["status"] = "hit"
+	result["damage"] = target["health"] - after["health"]
+	result["health"] = after["health"]
+	return result

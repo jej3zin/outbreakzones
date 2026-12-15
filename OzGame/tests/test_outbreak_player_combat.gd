@@ -40,11 +40,12 @@ func _run() -> void:
 		sim.tick(Vector2i.ZERO)
 	check(ai.decision(z)["target_id"] == p and r.entity(p)["health"] == 90, "infected selects and hits player")
 	check(r.entity(p)["pixel"] == Vector2i(33,32) and r.entity(p)["state"] == Registry.State.ROUTINE, "no autonomous player steering")
-	check(sim.player_attack_at(Vector2i(36,32)) and r.entity(z)["health"] == 80, "player counterattack")
-	check(not sim.player_attack_at(Vector2i(36,32)) and r.entity(z)["health"] == 80, "player cooldown")
+	var hit: Dictionary = sim.player_attack_result(Vector2i(36,32)-Vector2i(0,40))
+	check(hit.get("status") == "hit" and hit.get("damage") == 20 and r.entity(z)["health"] == 80, "player counterattack clicking head")
+	check(sim.player_attack_result(Vector2i(36,32)).get("status") == "cooldown" and r.entity(z)["health"] == 80, "player cooldown")
 	for i in range(6):
 		sim.tick(Vector2i.ZERO)
-	check(not sim.player_attack_at(Vector2i(100,32)) and r.entity(p)["cooldown"] == 0, "miss does not consume cooldown")
+	check(sim.player_attack_result(Vector2i(100,32)).get("status") == "no_target" and r.entity(p)["cooldown"] == 0, "miss does not consume cooldown")
 	clock.set_paused(true)
 	check(not sim.player_attack_at(Vector2i(36,32)), "paused combat rejected")
 	clock.set_paused(false)
@@ -67,6 +68,32 @@ func _run() -> void:
 	w.advance_ticks(4)
 	w.sync_active(Vector2i.ZERO)
 	check(not w.attack(inside,outside) and not w.attack(upper,inside) and w.entity(inside)["health"] == 100, "wall and floor protect player")
+	var wall_sim = Sim.new()
+	var wall_regions = Regions.new()
+	var wall_ai = Controller.new()
+	wall_regions.configure(w,50,40,30,80)
+	wall_ai.configure(w,120,120,12,120)
+	wall_sim.configure(Clock.new(),w,wall_regions,wall_ai)
+	check(wall_sim.player_attack_result(origin+Vector2i(30,-10)).get("status") == "blocked", "blocked attack diagnosis")
+	check(w.entity(outside)["health"] == 100 and w.entity(inside)["cooldown"] == 0, "blocked attack no mutation")
+	var far = Registry.new()
+	var far_regions = Regions.new()
+	var far_ai = Controller.new()
+	var far_sim = Sim.new()
+	far.configure([1,1,1,1],10000,7)
+	far.configure_combat(12,20,10,60)
+	far_regions.configure(far,50,40,30,80)
+	far_ai.configure(far,120,120,12,120)
+	var fp: int = far.spawn_at(Vector2i(32,32))
+	var fz: int = far.spawn_at(Vector2i(64,32))
+	far.bind_player(fp)
+	far.expose(fz)
+	far.advance_ticks(4)
+	far.sync_active(Vector2i.ZERO)
+	far_sim.configure(Clock.new(),far,far_regions,far_ai)
+	var denied: Dictionary = far_sim.player_attack_result(Vector2i(64,-8))
+	check(denied.get("status") == "out_of_range" and denied.get("reach") == 12, "body selected but too far")
+	check(far.entity(fz)["health"] == 100 and far.entity(fp)["cooldown"] == 0, "range rejection no mutation")
 	var stair = Registry.new()
 	stair.configure([1,1,1,1],10000,7)
 	var sid: int = stair.spawn_at(origin + Vector2i(148,116))
@@ -83,16 +110,76 @@ func _run() -> void:
 	var enemy: int = rr.spawn_at(point)
 	rr.expose(enemy)
 	rr.advance_ticks(480)
-	check(preview.queue_player_attack_at(point) and not preview.queue_player_attack_at(point), "one queued mouse action")
+	var click := InputEventMouseButton.new()
+	click.button_index = MOUSE_BUTTON_LEFT
+	click.pressed = true
+	click.position = preview.get_canvas_transform() * Vector2(point - Vector2i(0,32))
+	preview._unhandled_input(click)
+	check(not preview.queue_player_attack_at(point), "one queued mouse action from transformed viewport coordinate")
 	for i in range(3):
 		await physics_frame
-	check(rr.entity(enemy)["health"] == 80, "scene executes player action")
+	check(rr.entity(enemy)["health"] == 80, "scene executes body click")
+	check(preview.last_attack_result().get("status") == "hit" and "Acerto!" in preview.get_node("HUD/SaveNotice").text, "specific hit feedback")
+	check(preview.get_node("CombatFeedback").active(), "visible attack feedback activated")
 	rr.mark_dead(rr.player_id())
 	for i in range(3):
 		await physics_frame
 	check(preview.player_dead() and preview.simulation().clock.is_paused() and not preview.get_node("Actors/Player").is_physics_processing(), "scene game over")
 	check(not preview.queue_player_attack_at(point), "game over rejects input")
 	preview.queue_free()
+	await process_frame
+	# Isolated one-on-one scene fixture: the owner faced two infected and
+	# died before confirming a kill. Preserve normal damage, reach and cooldown.
+	# Only the fixture removes the other NPCs; ordinary gameplay is unchanged.
+	var duel = Preview.instantiate()
+	root.add_child(duel)
+	duel.set_physics_process(false)
+	duel.get_node("Actors/Player").set_physics_process(false)
+	var dr = duel.simulation().registry
+	var dp: int = dr.player_id()
+	for id in dr.all_ids():
+		if id != dp:
+			dr.mark_dead(id)
+	var dpixel: Vector2i = dr.entity(dp)["pixel"]
+	var dz: int = dr.spawn_at(dpixel+Vector2i(3,0))
+	dr.expose(dz)
+	dr.advance_ticks(480)
+	dr.sync_active(Vector2i.ZERO)
+	duel._refresh_preview()
+	check(duel.marker_count() == 1 and dr.entity(dz)["health"] == 100, "isolated duel starts healthy")
+	var count_before: int = dr.count()
+	for strike in range(1,6):
+		var enemy_pixel: Vector2i = dr.entity(dz)["pixel"]
+		var mouse := InputEventMouseButton.new()
+		mouse.button_index = MOUSE_BUTTON_LEFT
+		mouse.pressed = true
+		mouse.position = duel.get_canvas_transform() * Vector2(enemy_pixel-Vector2i(0,32))
+		duel._unhandled_input(mouse)
+		duel._physics_process(1.0/60.0)
+		var result: Dictionary = duel.last_attack_result()
+		check(result.get("status") == "hit" and result.get("id") == dz and result.get("damage") == 20 and result.get("health") == 100-strike*20 and dr.entity(dz)["health"] == 100-strike*20, "duel hit %d exact damage" % strike)
+		if strike < 5:
+			check(duel.queue_player_attack_at(enemy_pixel), "queue during cooldown %d" % strike)
+			duel._physics_process(1.0/60.0)
+			check(duel.last_attack_result().get("status") == "cooldown" and dr.entity(dz)["health"] == 100-strike*20, "duel cooldown prevents damage %d" % strike)
+			# Finish the normal cooldown via the real scene/simulation tick.
+			for tick in range(58):
+				duel._physics_process(1.0/60.0)
+	for tick in range(6):
+		duel._physics_process(1.0/60.0)
+	check(dr.entity(dz)["state"] == Registry.State.DEAD and dr.entity(dz)["health"] == 0 and dr.count() == count_before, "five hits kill without deleting identity")
+	check(not dr.active_ids().has(dz) and duel.marker_count() == 0 and not duel.has_node("Actors/NPC_%d" % dz), "dead infected removed from presentation and active set")
+	check(not duel.player_dead() and dr.entity(dp)["health"] > 0, "single opponent duel survivable")
+	for tick in range(60):
+		duel._physics_process(1.0/60.0)
+	check(duel.queue_player_attack_at(dpixel+Vector2i(3,0)), "queue after kill")
+	duel._physics_process(1.0/60.0)
+	check(duel.last_attack_result().get("status") == "no_target" and dr.entity(dz)["health"] == 0, "dead target cannot be attacked again")
+	var duel_save: Dictionary = duel.capture_play_state()
+	check(not duel_save.is_empty() and duel.restore_play_state(duel_save), "post-kill checkpoint restores")
+	check(duel.simulation().registry.entity(dz)["state"] == Registry.State.DEAD and duel.marker_count() == 0, "dead infected stays dead after restore")
+	duel.get_node("Actors/Player").set_physics_process(false)
+	duel.queue_free()
 	await process_frame
 	print("OZ_PLAYER_COMBAT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:

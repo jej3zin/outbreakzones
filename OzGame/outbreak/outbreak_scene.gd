@@ -10,6 +10,9 @@ const NpcVisual = preload("res://outbreak/npc_visual.gd")
 const Population = preload("res://performance/outbreak_population.gd")
 const OutbreakProbe = preload("res://performance/outbreak_frame_probe.gd")
 const NativeProbe = preload("res://outbreak/native_play_probe.gd")
+const CombatFeedback = preload("res://outbreak/combat_feedback.gd")
+var _combat_feedback: Node2D
+var _last_attack_result: Dictionary = {}
 var _benchmark: bool = false
 const PLAY_DIRECTORY: String = "user://outbreak-play/v1"
 var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
@@ -58,9 +61,15 @@ func _ready() -> void:
 		return
 	_outbreak_label = Label.new()
 	_outbreak_label.name = "OutbreakStatus"
+	_outbreak_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_outbreak_label.position = Vector2(12, 85)
 	get_node("HUD").add_child(_outbreak_label)
-	_save_notice.text = "Mouse: atacar | E escada | F5 salvar | F9 carregar"
+	_save_notice.text = "Clique no infectado de perto | E escada | F5 salvar | F9 carregar"
+	for label in [_status,_location,_save_notice]:
+		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_combat_feedback = CombatFeedback.new()
+	_combat_feedback.name = "CombatFeedback"
+	add_child(_combat_feedback)
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 	for arg in OS.get_cmdline_user_args():
@@ -107,10 +116,8 @@ func _physics_process(_delta: float) -> void:
 		return
 	if _attack_pending:
 		_attack_pending = false
-		if _simulation.player_attack_at(_attack_cursor):
-			_save_notice.text = "Ataque acertou | Mouse esquerdo: atacar"
-		else:
-			_save_notice.text = "Ataque não acertou ou em intervalo"
+		_last_attack_result = _simulation.player_attack_result(_attack_cursor)
+		_show_attack_result(_last_attack_result)
 	if not _simulation.tick(Terrain.chunk_at(_player.global_position)):
 		_fail_preview()
 		return
@@ -154,6 +161,8 @@ func restore_play_state(state: Dictionary) -> bool:
 	super.restore_state(world)
 	_attack_pending = false
 	_pending_save_action = ""
+	_last_attack_result.clear()
+	_combat_feedback.clear_feedback()
 	_player_dead = actor["state"] == Registry.State.DEAD
 	_player.set_physics_process(not _player_dead)
 	_display_counter = 0
@@ -240,7 +249,7 @@ func queue_player_attack_at(cursor: Vector2i) -> bool:
 
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
-		queue_player_attack_at(Vector2i(get_global_mouse_position().round()))
+		queue_player_attack_at(Vector2i((get_canvas_transform().affine_inverse() * event.position).round()))
 		get_viewport().set_input_as_handled()
 
 func _finish_player_death() -> void:
@@ -258,3 +267,23 @@ func player_dead() -> bool:
 
 func _run_native_play_fixture(mode: String) -> void:
 	NativeProbe.run(self, mode)
+
+func last_attack_result() -> Dictionary:
+	return _last_attack_result.duplicate(true)
+
+func _show_attack_result(result: Dictionary) -> void:
+	match result["status"]:
+		"hit":
+			_save_notice.text = "Acerto! -%d HP | Infectado: %d/100" % [result["damage"],result["health"]]
+		"out_of_range":
+			_save_notice.text = "Fora de alcance: aproxime-se (%d/%d px)" % [ceili(result["distance"]),result["reach"]]
+		"blocked":
+			_save_notice.text = "Ataque bloqueado por obstáculo"
+		"cooldown":
+			_save_notice.text = "Aguarde o próximo ataque (%.1f s)" % (float(result["remaining"])/WorldClock.TICKS_PER_SECOND)
+		"no_target":
+			_save_notice.text = "Nenhum infectado no clique"
+		_:
+			_save_notice.text = "Ataque indisponível"
+	if result.has("origin") and result.has("target"):
+		_combat_feedback.show_attempt(result, _simulation.registry.combat_reach())
