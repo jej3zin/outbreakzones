@@ -9,6 +9,7 @@ const OutbreakStore = preload("res://outbreak/checkpoint_store.gd")
 const NpcVisual = preload("res://outbreak/npc_visual.gd")
 const Population = preload("res://performance/outbreak_population.gd")
 const OutbreakProbe = preload("res://performance/outbreak_frame_probe.gd")
+const NativeProbe = preload("res://outbreak/native_play_probe.gd")
 var _benchmark: bool = false
 const PLAY_DIRECTORY: String = "user://outbreak-play/v1"
 var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
@@ -62,6 +63,12 @@ func _ready() -> void:
 	_save_notice.text = "Mouse: atacar | E escada | F5 salvar | F9 carregar"
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--oz-outbreak-save-fixture="):
+			set_physics_process(false)
+			_player.set_physics_process(false)
+			call_deferred("_run_native_play_fixture", arg.trim_prefix("--oz-outbreak-save-fixture="))
+			return
 	if _benchmark:
 		add_child(OutbreakProbe.new())
 
@@ -248,3 +255,6 @@ func _finish_player_death() -> void:
 
 func player_dead() -> bool:
 	return _player_dead
+
+func _run_native_play_fixture(mode: String) -> void:
+	NativeProbe.run(self, mode)
