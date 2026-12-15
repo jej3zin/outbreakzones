@@ -222,6 +222,42 @@ func _run() -> void:
 	check(not body.request_outbreak_dodge(Vector2.RIGHT), "foundation and benchmark dodge disabled by default")
 	mobility.queue_free()
 	await process_frame
+	# Visible, distinct frames and exact restoration without gameplay mutation.
+	var animation_scene = Preview.instantiate()
+	root.add_child(animation_scene)
+	animation_scene.set_physics_process(false)
+	var animation_body = animation_scene.get_node("Actors/Player")
+	animation_body.set_physics_process(false)
+	var sprite := animation_body.get_node("Visual") as Sprite2D
+	var original_texture := sprite.texture
+	var original_position := sprite.position
+	var original_body_position: Vector2 = animation_body.position
+	var effect = animation_scene.get_node("CombatFeedback")
+	var animation_before: Dictionary = animation_scene.capture_play_state()
+	var attempt := {"status":"hit","origin":Vector2i(16,16),"target":Vector2i(24,16),"damage":20}
+	effect.show_attempt(attempt,12)
+	effect.animate_player(sprite,Vector2.RIGHT)
+	check(sprite.texture != original_texture and sprite.hframes == 3 and sprite.vframes == 3 and sprite.frame_coords == Vector2i(0,0), "attack windup uses dedicated atlas")
+	effect._process(0.10)
+	check(sprite.frame_coords == Vector2i(1,0) and sprite.position.x > original_position.x, "attack impact frame and lunge")
+	effect._process(0.16)
+	check(sprite.frame_coords == Vector2i(2,0), "attack recovery frame")
+	effect._process(0.20)
+	check(not effect.active() and sprite.texture == original_texture and sprite.position == original_position and sprite.hframes == 1 and sprite.vframes == 1 and sprite.frame == 0, "animation restores original sprite")
+	effect.show_attempt(attempt,12)
+	effect.animate_player(sprite,Vector2.LEFT)
+	check(sprite.flip_h and sprite.frame_coords == Vector2i(0,0), "left attack mirrored")
+	effect.show_attempt(attempt,12)
+	effect.animate_player(sprite,Vector2.DOWN)
+	check(not sprite.flip_h and sprite.frame_coords == Vector2i(0,1), "down attack pose")
+	effect.show_attempt(attempt,12)
+	effect.animate_player(sprite,Vector2.UP)
+	check(sprite.frame_coords == Vector2i(0,2), "up attack pose")
+	effect.clear_feedback()
+	check(sprite.texture == original_texture and not sprite.flip_h and sprite.position == original_position, "interrupted animation restores original sprite")
+	check(animation_body.position == original_body_position and animation_scene.capture_play_state() == animation_before, "animation has no simulation or save authority")
+	animation_scene.queue_free()
+	await process_frame
 	print("OZ_PLAYER_COMBAT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("OZ_PLAYER_COMBAT_PASS")

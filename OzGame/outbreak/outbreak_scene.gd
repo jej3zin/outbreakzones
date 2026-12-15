@@ -271,6 +271,7 @@ func _finish_player_death() -> void:
 	_player_dead = true
 	_attack_pending = false
 	_pending_save_action = ""
+	_combat_feedback.clear_feedback()
 	_player.cancel_outbreak_dodge()
 	_player.velocity = Vector2.ZERO
 	_player.set_physics_process(false)
