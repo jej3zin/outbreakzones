@@ -325,12 +325,12 @@ func restore(data: Dictionary) -> bool:
 	_has_center = data["has_center"]
 	return true
 
-func bind_player(id: int) -> bool:
+func bind_player(id: int, restoring: bool = false) -> bool:
 	# The first identity gets stable priority in the existing active-ID budget.
 	if _player_id != 0 or id != 1 or not _records.has(id):
 		return false
 	var r: Dictionary = _records[id]
-	if r["state"] != State.ROUTINE or r["infection"].stage() != Infection.Stage.HEALTHY:
+	if (r["state"] != State.ROUTINE and not (restoring and r["state"] == State.DEAD)) or r["infection"].stage() != Infection.Stage.HEALTHY:
 		return false
 	_player_id = id
 	return true

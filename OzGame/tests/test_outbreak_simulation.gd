@@ -78,10 +78,8 @@ func _run() -> void:
 		await physics_frame
 	check(preview.simulation().clock.tick_of_day() >= start + 12, "scene advances simulation")
 	check(preview.marker_count() == 8, "presentation does not duplicate actors")
-	preview._handle_save_action("save")
-	check(notice != null and notice.text.contains("indisponível"), "World save action disabled")
-	preview._handle_save_action("load")
-	check(notice != null and notice.text.contains("indisponível"), "World load action disabled")
+	check(notice != null and notice.text.contains("F5 salvar") and notice.text.contains("F9 carregar"), "Outbreak save controls")
+	check(preview.PLAY_DIRECTORY == "user://outbreak-play/v1", "separate play profile")
 	preview.queue_free()
 	await process_frame
 	print("OZ_SIMULATION_TESTS: %d checks, %d failures" % [checks, failures])

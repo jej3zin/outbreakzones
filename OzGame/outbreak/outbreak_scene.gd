@@ -1,9 +1,13 @@
 extends "res://world/world_scene.gd"
-## Explicit opt-in preview. World geometry/player reused; World save actions disabled.
+## Explicit opt-in preview. World geometry/player reused; Independent playable checkpoint profile.
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
 const Simulation = preload("res://outbreak/simulation.gd")
+const Checkpoint = preload("res://outbreak/session_checkpoint.gd")
+const OutbreakStore = preload("res://outbreak/checkpoint_store.gd")
+const PLAY_DIRECTORY: String = "user://outbreak-play/v1"
+var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
@@ -43,7 +47,7 @@ func _ready() -> void:
 	_outbreak_label.name = "OutbreakStatus"
 	_outbreak_label.position = Vector2(12, 85)
 	get_node("HUD").add_child(_outbreak_label)
-	_save_notice.text = "Mouse esquerdo: atacar | E escada | Save indisponível"
+	_save_notice.text = "Mouse: atacar | E escada | F5 salvar | F9 carregar"
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 
@@ -53,22 +57,32 @@ func _fail_preview() -> void:
 	get_tree().quit(1)
 
 func _physics_process(_delta: float) -> void:
-	if _simulation.clock == null or _player_dead:
+	if _simulation.clock == null:
+		return
+	if _pending_save_action == "load":
+		_pending_save_action = ""
+		_attack_pending = false
+		_handle_save_action("load")
+		return
+	if _player_dead:
+		_pending_save_action = ""
 		return
 	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
 		_finish_player_death()
 		return
-	if not _pending_save_action.is_empty():
-		var action := _pending_save_action
-		_pending_save_action = ""
-		if action == "stairs":
-			change_floor()
-		else:
-			_handle_save_action(action)
+	var action := _pending_save_action
+	_pending_save_action = ""
+	if action == "stairs":
+		change_floor()
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
 	if not _simulation.registry.sync_player_position(Vector2i(_player.global_position.round()), _floor):
 		_fail_preview()
+		return
+	if action == "save":
+		_attack_pending = false
+		_simulation.registry.sync_active(Terrain.chunk_at(_player.global_position))
+		_handle_save_action("save")
 		return
 	if _attack_pending:
 		_attack_pending = false
@@ -92,8 +106,57 @@ func _refresh() -> void:
 	super._refresh()
 	_status.text = _status.text.replace("World DEV", "Outbreak DEV")
 
-func _handle_save_action(_action: String) -> void:
-	_save_notice.text = "Save de partida Outbreak ainda indisponível"
+func capture_play_state() -> Dictionary:
+	if _simulation.clock == null or _attack_pending:
+		return {}
+	var camera = _player.get_node("FollowCamera")
+	return Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
+		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
+
+func restore_play_state(state: Dictionary) -> bool:
+	if state.get("schema") != 3:
+		return false
+	var session := Checkpoint.restore(state)
+	if session.is_empty():
+		return false
+	var replacement = Simulation.new()
+	if not replacement.configure(session["clock"], session["registry"], session["regions"], session["controller"]):
+		return false
+	var view: Dictionary = session["player"]
+	var actor: Dictionary = session["registry"].entity(view["id"])
+	var world := {"seed": Terrain.SEED, "clock": session["clock"].snapshot(), "position": view["position"], "zoom": view["zoom"]}
+	if actor["floor"] == 1:
+		world["floor"] = 1
+	# All data validated above before changing the live scene. Reuse World geometry restore only, not its storage.
+	_clock = session["clock"]
+	_simulation = replacement
+	super.restore_state(world)
+	_attack_pending = false
+	_pending_save_action = ""
+	_player_dead = actor["state"] == Registry.State.DEAD
+	_player.set_physics_process(not _player_dead)
+	_display_counter = 0
+	_refresh_preview()
+	if _player_dead:
+		_finish_player_death()
+	return true
+
+func _handle_save_action(action: String) -> void:
+	if action == "save":
+		if _player_dead:
+			_save_notice.text = "Partida encerrada | F9 carregar"
+			return
+		var state := capture_play_state()
+		var result: Dictionary = _outbreak_store.save(state)
+		_save_notice.text = "Outbreak salvo: geração %d" % result["generation"] if result["status"] == "ok" else "Save recusado: " + result["status"]
+		if result.get("lock_retained", false):
+			_save_notice.text += " | Bloqueio retido"
+	elif action == "load":
+		var result: Dictionary = _outbreak_store.load_latest()
+		if result["status"] == "ok" and restore_play_state(result["state"]):
+			_save_notice.text = ("Recuperado: geração " if result["recovered"] else "Outbreak carregado: geração ") + str(result["generation"])
+		else:
+			_save_notice.text = "Carga recusada: " + ("schema de partida inválido" if result["status"] == "ok" else result["status"])
 
 func _refresh_preview() -> void:
 	var registry = _simulation.registry
@@ -160,7 +223,7 @@ func _finish_player_death() -> void:
 	_player.set_physics_process(false)
 	_simulation.clock.set_paused(true)
 	_refresh_preview()
-	_save_notice.text = "Você morreu | Reinicie o preview"
+	_save_notice.text = "Você morreu | F9 carregar ou reinicie"
 
 func player_dead() -> bool:
 	return _player_dead
