@@ -222,3 +222,11 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_outbreak_ai_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-ai-checkpoint.log"
           grep -Fx 'OZ_AI_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-ai-checkpoint.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-ai-checkpoint.log"; then exit 1; fi
+      - name: Outbreak independent process recovery and concurrent guard
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/outbreak_process_probe.gd
+          test -s scripts/verify_outbreak_process_save.py
+          timeout 150s python3 scripts/verify_outbreak_process_save.py Godot_v4.7.2-stable_linux.x86_64 OzGame "$RUNNER_TEMP/oz-outbreak-process-logs" 2>&1 | tee "$RUNNER_TEMP/oz-outbreak-process.log"
+          grep -Fx 'OZ_OUTBREAK_MULTIPROCESS_PASS' "$RUNNER_TEMP/oz-outbreak-process.log"
