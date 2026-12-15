@@ -36,7 +36,11 @@ func _read(path: String, generation: int) -> Dictionary:
 	if file == null:
 		return {"status": "io_error"}
 	var size := file.get_length()
-	if size < 12 + Codec.DIGEST_SIZE or size > Codec.MAX_BYTES:
+	if size > Codec.MAX_BYTES:
+		# Could be a newer format. Do not allocate or silently fall back.
+		file.close()
+		return {"status": "limit"}
+	if size < 12 + Codec.DIGEST_SIZE:
 		file.close()
 		return {"status": "corrupt"}
 	var payload := file.get_buffer(size)
@@ -87,6 +91,9 @@ func _save_locked(state: Dictionary) -> Dictionary:
 		var previous := load_latest()
 		if previous["status"] != "ok":
 			return previous
+		# A valid newer checkpoint must not lose player or AI sections.
+		if state["schema"] < previous["state"]["schema"]:
+			return {"status": "incompatible"}
 	var generation: int = 1 if generations.is_empty() else int(generations.back()) + 1
 	var payload := Codec.encode(state, generation)
 	if payload.is_empty():

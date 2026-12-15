@@ -61,6 +61,12 @@ func _run() -> void:
 	preview.set("_outbreak_store",store)
 	preview._handle_save_action("save")
 	check(store.load_latest().get("state") == state, "F5 handler saves full state")
+	var legacy := state.duplicate(true)
+	legacy["schema"] = 2
+	legacy.erase("player")
+	check(not Codec.encode(legacy,2).is_empty(), "valid older format fixture")
+	check(store.save(legacy)["status"] == "incompatible", "schema 3 refuses schema 2 downgrade")
+	check(store.load_latest().get("generation") == 1 and store.load_latest().get("state") == state and not FileAccess.file_exists(directory.path_join("outbreak-00000002.ozsave")), "player checkpoint preserved after downgrade")
 	camera.set_zoom_level(1)
 	r.mark_dead(1)
 	preview._finish_player_death()

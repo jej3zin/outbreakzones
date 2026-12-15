@@ -72,6 +72,9 @@ func _initialize() -> void:
 	check(store.save(old).get("generation") == 1 and store.save(state).get("generation") == 2, "append schema 2 after 1")
 	check(store.load_latest().get("state") == state, "disk AI state")
 	check(FileAccess.get_file_as_bytes(directory.path_join("outbreak-00000001.ozsave")) == old_bytes, "old bytes retained")
+	check(store.save(old)["status"] == "incompatible", "schema 2 refuses schema 1 downgrade")
+	check(store.load_latest().get("generation") == 2 and store.load_latest().get("state") == state, "AI checkpoint unchanged after downgrade attempt")
+	check(not FileAccess.file_exists(directory.path_join("outbreak-00000003.ozsave")) and not DirAccess.dir_exists_absolute(directory.path_join(Store.WRITE_LOCK)), "downgrade publishes nothing and releases guard")
 	var dir := DirAccess.open(directory)
 	if dir != null:
 		for filename in dir.get_files():
