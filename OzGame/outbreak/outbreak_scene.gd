@@ -6,6 +6,7 @@ const Controller = preload("res://outbreak/infected_controller.gd")
 const Simulation = preload("res://outbreak/simulation.gd")
 const Checkpoint = preload("res://outbreak/session_checkpoint.gd")
 const OutbreakStore = preload("res://outbreak/checkpoint_store.gd")
+const NpcVisual = preload("res://outbreak/npc_visual.gd")
 const PLAY_DIRECTORY: String = "user://outbreak-play/v1"
 var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
@@ -136,6 +137,8 @@ func restore_play_state(state: Dictionary) -> bool:
 	_player_dead = actor["state"] == Registry.State.DEAD
 	_player.set_physics_process(not _player_dead)
 	_display_counter = 0
+	for marker in _markers.values():
+		marker.reset_motion()
 	_refresh_preview()
 	if _player_dead:
 		_finish_player_death()
@@ -170,14 +173,12 @@ func _refresh_preview() -> void:
 			continue
 		visible_ids.append(int(id))
 		if not _markers.has(id):
-			var marker := Polygon2D.new()
+			var marker := NpcVisual.new()
 			marker.name = "NPC_%d" % id
-			marker.polygon = PackedVector2Array([Vector2(-5,-10), Vector2(5,-10), Vector2(5,0), Vector2(-5,0)])
 			get_node("Actors").add_child(marker)
 			_markers[id] = marker
-		var node: Polygon2D = _markers[id]
-		node.position = Vector2(actor["pixel"])
-		node.color = Color("#b64b45") if actor["state"] == Registry.State.TRANSFORMED else (Color("#e6bf55") if actor["state"] == Registry.State.FLEE else Color("#75bbdb"))
+		var node: Node2D = _markers[id]
+		node.apply_view(actor, _simulation.controller.decision(id), _clock.tick_of_day())
 	for id in _markers.keys():
 		if not visible_ids.has(id):
 			var node: Node2D = _markers[id]
