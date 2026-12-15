@@ -8,6 +8,9 @@ const Controller = preload("res://outbreak/infected_controller.gd")
 static func capture(registry: RefCounted, regions: RefCounted, clock: RefCounted, controller: RefCounted = null) -> Dictionary:
 	if not registry is Registry or not regions is Regions or not clock is Clock:
 		return {}
+	# No silent loss of the player binding in schema 1/2; full saves require O07.3.
+	if registry.player_id() != 0 or not regions.owns_registry(registry):
+		return {}
 	var entities: Dictionary = registry.snapshot()
 	var regional: Dictionary = regions.snapshot()
 	if entities.is_empty() or regional.is_empty():

@@ -67,7 +67,7 @@ func _run() -> void:
 	var preview = Preview.instantiate()
 	root.add_child(preview)
 	await process_frame
-	check(preview.simulation().registry.count() == 8 and preview.marker_count() == 8, "preview visual registry")
+	check(preview.simulation().registry.count() == 9 and preview.marker_count() == 8, "preview visual registry")
 	var status := preview.get_node_or_null("HUD/Status") as Label
 	var population := preview.get_node_or_null("HUD/OutbreakStatus") as Label
 	var notice := preview.get_node_or_null("HUD/SaveNotice") as Label

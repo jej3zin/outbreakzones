@@ -11,6 +11,7 @@ const MAX_ENTITIES: int = 256
 const MAX_ACTIVE: int = 32
 const MAX_HEALTH: int = 100
 var _combat_policy: Array[int] = []
+var _player_id: int = 0
 
 var _records: Dictionary = {}
 var _next_id: int = 1
@@ -90,7 +91,7 @@ func active_ids() -> Array[int]:
 	return result
 
 func set_threat(id: int, threatened: bool) -> bool:
-	if not _records.has(id):
+	if id == _player_id or not _records.has(id):
 		return false
 	var r: Dictionary = _records[id]
 	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
@@ -100,7 +101,7 @@ func set_threat(id: int, threatened: bool) -> bool:
 
 func relocate(id: int, chunk: Vector2i) -> bool:
 	# Logical ground-chunk handoff only. Navigation/physical validation belongs to later integration.
-	if not _records.has(id):
+	if id == _player_id or not _records.has(id):
 		return false
 	var r: Dictionary = _records[id]
 	var origin: Vector2i = r["chunk"]
@@ -119,7 +120,7 @@ func relocate(id: int, chunk: Vector2i) -> bool:
 	return true
 
 func move_step(id: int, delta: Vector2i) -> bool:
-	if not _records.has(id):
+	if id == _player_id or not _records.has(id):
 		return false
 	var r: Dictionary = _records[id]
 	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
@@ -134,7 +135,7 @@ func move_step(id: int, delta: Vector2i) -> bool:
 
 func steer(id: int, target: Vector2i) -> bool:
 	# One logical pixel per command; target is a waypoint or a threat, not a path.
-	if not _records.has(id) or not Movement.in_world(target):
+	if id == _player_id or not _records.has(id) or not Movement.in_world(target):
 		return false
 	var r: Dictionary = _records[id]
 	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
@@ -153,7 +154,8 @@ func steer(id: int, target: Vector2i) -> bool:
 	return move_step(id, best)
 
 func expose(id: int) -> bool:
-	if not _records.has(id):
+	# Player infection needs its own gameplay contract; disabled in this preview.
+	if id == _player_id or not _records.has(id):
 		return false
 	var r: Dictionary = _records[id]
 	if r["state"] == State.DEAD or r["state"] == State.TRANSFORMED:
@@ -265,7 +267,7 @@ static func _same_ints(value: Variant, expected: Array) -> bool:
 
 func restore(data: Dictionary) -> bool:
 	# Validate every record into fresh objects before replacing authority.
-	if not _configured or data.size() != 9:
+	if not _configured or _player_id != 0 or data.size() != 9:
 		return false
 	for key in ["schema", "chance", "seed", "next_id"]:
 		if typeof(data.get(key)) != TYPE_INT:
@@ -322,3 +324,40 @@ func restore(data: Dictionary) -> bool:
 	_center = center
 	_has_center = data["has_center"]
 	return true
+
+func bind_player(id: int) -> bool:
+	# The first identity gets stable priority in the existing active-ID budget.
+	if _player_id != 0 or id != 1 or not _records.has(id):
+		return false
+	var r: Dictionary = _records[id]
+	if r["state"] != State.ROUTINE or r["infection"].stage() != Infection.Stage.HEALTHY:
+		return false
+	_player_id = id
+	return true
+
+func player_id() -> int:
+	return _player_id
+
+func sync_player_position(pixel: Vector2i, floor: int) -> bool:
+	# Trusted scene adapter: continuous physics is handled by CharacterBody2D.
+	# Registry owns the quantized simulation sample, not the camera/body transform.
+	if _player_id == 0 or not Movement.in_world(pixel) or not Movement.walkable(pixel, floor):
+		return false
+	var r: Dictionary = _records[_player_id]
+	if r["state"] != State.ROUTINE:
+		return false
+	var previous: Vector2i = r["pixel"]
+	if absi(pixel.x - previous.x) > Movement.MAX_STEP or absi(pixel.y - previous.y) > Movement.MAX_STEP:
+		return false
+	var chunk := Terrain.chunk_at(Vector2(pixel))
+	if floor != r["floor"]:
+		var descriptor := Layout.descriptor(chunk)
+		if descriptor.is_empty() or chunk != r["chunk"] or not Layout.stair_rect().has_point(Vector2(pixel - Vector2i(descriptor["origin"]))):
+			return false
+	r["pixel"] = pixel
+	r["chunk"] = chunk
+	r["floor"] = floor
+	return true
+
+func combat_reach() -> int:
+	return 0 if _combat_policy.is_empty() else _combat_policy[0]
