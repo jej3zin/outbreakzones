@@ -1,6 +1,7 @@
 extends SceneTree
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Infection = preload("res://outbreak/infection_state.gd")
+const Terrain = preload("res://world/terrain.gd")
 var _checks: int = 0
 var _failures: int = 0
 
@@ -14,6 +15,17 @@ func make():
 	var registry = Registry.new()
 	check(registry.configure([2, 3, 4, 5], 10000, 7), "configure")
 	return registry
+
+func reference_active(registry: RefCounted, center: Vector2i) -> Array[int]:
+	var result: Array[int] = []
+	var wanted := Terrain.wanted_chunks(center)
+	for id in registry.all_ids():
+		var actor: Dictionary = registry.entity(id)
+		if actor["state"] != Registry.State.DEAD and wanted.has(actor["chunk"]):
+			result.append(id)
+			if result.size() == Registry.MAX_ACTIVE:
+				break
+	return result
 
 func _initialize() -> void:
 	var r = Registry.new()
@@ -77,6 +89,76 @@ func _initialize() -> void:
 	for i in range(14):
 		second.advance_ticks()
 	check(first.entity(1) == second.entity(1), "batch matches single ticks")
+	# Cache equivalence under every mutation that can change membership.
+	var cached = make()
+	var walker: int = cached.spawn_at(Vector2i(-1025,32))
+	var infected: int = cached.spawn_at(Vector2i(-1025,40))
+	var migrant: int = cached.spawn(Vector2i(-3,0))
+	cached.sync_active(Vector2i.ZERO)
+	check(cached.active_ids().is_empty(), "warm empty cache")
+	check(cached.move_step(walker,Vector2i.RIGHT) and cached.active_ids() == [walker], "civilian crosses into active area")
+	cached.expose(infected)
+	cached.advance_ticks(14)
+	check(cached.move_infected_step(infected,Vector2i.RIGHT) and cached.active_ids() == [walker,infected], "infected crosses into active area")
+	check(cached.relocate(migrant,Vector2i(-2,0)) and cached.active_ids() == [walker,infected,migrant], "relocation invalidates cache")
+	var appended: int = cached.spawn(Vector2i.ZERO)
+	check(cached.active_ids() == [walker,infected,migrant,appended], "spawn invalidates warm cache")
+	var leaked: Array = cached.active_ids()
+	leaked.clear()
+	check(cached.active_ids() == [walker,infected,migrant,appended], "caller cannot mutate cached membership")
+	check(cached.mark_dead(walker) and cached.active_ids() == [infected,migrant,appended], "death invalidates warm cache")
+	check(cached.move_infected_step(infected,Vector2i.LEFT) and cached.active_ids() == [migrant,appended], "infected crosses out of area")
+	var saved: Dictionary = cached.snapshot()
+	var replacement = make()
+	replacement.spawn(Vector2i.ZERO)
+	replacement.sync_active(Vector2i.ZERO)
+	check(replacement.active_ids() == [1], "restore target warmed")
+	check(replacement.restore(saved) and replacement.active_ids() == [migrant,appended], "restore replaces stale cache")
+	var physical = make()
+	var pid: int = physical.spawn_at(Vector2i(-1025,32))
+	physical.bind_player(pid)
+	physical.sync_active(Vector2i.ZERO)
+	check(physical.active_ids().is_empty() and physical.sync_player_position(Vector2i(-1024,32),0) and physical.active_ids() == [pid], "player chunk crossing invalidates membership")
+	check(physical.sync_player_position(Vector2i(-1025,32),0) and physical.active_ids().is_empty(), "player crossing out invalidates membership")
+	# 256 records across the entire world; compare the old selection algorithm at every center.
+	var population = make()
+	for y in range(Terrain.MIN_CHUNK,Terrain.MAX_CHUNK+1):
+		for x in range(Terrain.MIN_CHUNK,Terrain.MAX_CHUNK+1):
+			for j in range(4):
+				population.spawn(Vector2i(x,y))
+	check(population.count() == Registry.MAX_ENTITIES, "full population for cache oracle")
+	for y in range(Terrain.MIN_CHUNK,Terrain.MAX_CHUNK+1):
+		for x in range(Terrain.MIN_CHUNK,Terrain.MAX_CHUNK+1):
+			var center := Vector2i(x,y)
+			population.sync_active(center)
+			var expected := reference_active(population,center)
+			check(population.active_ids() == expected and population.active_ids() == expected, "cold and warm active oracle %s" % center)
+			population.sync_active(center)
+			check(population.active_ids() == expected, "same center oracle %s" % center)
+	# Microbenchmark: same population and same center, warm cache versus original
+	# membership algorithm operating on the exact registry records. No timing gate.
+	population.sync_active(Vector2i.ZERO)
+	population.active_ids()
+	var raw: Dictionary = population.get("_records")
+	var loops: int = 2000
+	var start: int = Time.get_ticks_usec()
+	for k in range(loops):
+		var wanted := Terrain.wanted_chunks(Vector2i.ZERO)
+		var ids: Array = raw.keys()
+		ids.sort()
+		var original: Array[int] = []
+		for id in ids:
+			var record: Dictionary = raw[id]
+			if record["state"] != Registry.State.DEAD and wanted.has(record["chunk"]):
+				original.append(int(id))
+				if original.size() == Registry.MAX_ACTIVE:
+					break
+	var cold_us: int = Time.get_ticks_usec()-start
+	start = Time.get_ticks_usec()
+	for k in range(loops):
+		population.active_ids()
+	var warm_us: int = Time.get_ticks_usec()-start
+	print("OZ_ACTIVE_CACHE_BENCH ",JSON.stringify({"iterations":loops,"records":population.count(),"original_us":cold_us,"cached_us":warm_us,"scope":"membership lookup only; not frame time"}))
 	print("OZ_CIVILIANS_TESTS: %d checks, %d failures" % [_checks, _failures])
 	if _failures == 0:
 		print("OZ_CIVILIANS_PASS")

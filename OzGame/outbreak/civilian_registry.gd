@@ -23,6 +23,9 @@ var _chance: int = 0
 var _seed: int = 1
 var _center := Vector2i.ZERO
 var _has_center: bool = false
+# Derived membership only. Never persisted; callers receive independent arrays.
+var _active_dirty: bool = true
+var _active_cache: Array[int] = []
 
 func configure(durations: Array, chance: Variant, seed: Variant) -> bool:
 	if _configured:
@@ -58,6 +61,7 @@ func spawn_at(pixel: Vector2i, floor: int = 0) -> int:
 		return 0
 	_records[id] = {"chunk": chunk, "pixel": pixel, "floor": floor, "state": State.ROUTINE, "infection": infection, "health": MAX_HEALTH, "cooldown": 0}
 	_next_id += 1
+	_active_dirty = true
 	return id
 
 func count() -> int:
@@ -73,24 +77,28 @@ func entity(id: int) -> Dictionary:
 func sync_active(center: Vector2i) -> bool:
 	if not Terrain.valid_chunk(center):
 		return false
+	if not _has_center or _center != center:
+		_active_dirty = true
 	_center = center
 	_has_center = true
 	return true
 
 func active_ids() -> Array[int]:
-	var result: Array[int] = []
 	if not _has_center:
-		return result
-	var wanted := Terrain.wanted_chunks(_center)
-	var ids: Array = _records.keys()
-	ids.sort()
-	for id in ids:
-		var r: Dictionary = _records[id]
-		if r["state"] != State.DEAD and wanted.has(r["chunk"]):
-			result.append(int(id))
-			if result.size() == MAX_ACTIVE:
-				break
-	return result
+		return []
+	if _active_dirty:
+		var wanted := Terrain.wanted_chunks(_center)
+		var ids: Array = _records.keys()
+		ids.sort()
+		_active_cache.clear()
+		for id in ids:
+			var r: Dictionary = _records[id]
+			if r["state"] != State.DEAD and wanted.has(r["chunk"]):
+				_active_cache.append(int(id))
+				if _active_cache.size() == MAX_ACTIVE:
+					break
+		_active_dirty = false
+	return _active_cache.duplicate()
 
 func set_threat(id: int, threatened: bool) -> bool:
 	if id == _player_id or not _records.has(id):
@@ -119,6 +127,7 @@ func relocate(id: int, chunk: Vector2i) -> bool:
 		return false
 	r["chunk"] = chunk
 	r["pixel"] = pixel
+	_active_dirty = true
 	return true
 
 func move_step(id: int, delta: Vector2i) -> bool:
@@ -131,8 +140,11 @@ func move_step(id: int, delta: Vector2i) -> bool:
 	if not Movement.can_step(pixel, delta, int(r["floor"])):
 		return false
 	var destination := pixel + delta
+	var chunk := Terrain.chunk_at(Vector2(destination))
+	if chunk != r["chunk"]:
+		_active_dirty = true
 	r["pixel"] = destination
-	r["chunk"] = Terrain.chunk_at(Vector2(destination))
+	r["chunk"] = chunk
 	return true
 
 func steer(id: int, target: Vector2i) -> bool:
@@ -173,6 +185,7 @@ func mark_dead(id: int) -> bool:
 	r["state"] = State.DEAD
 	r["health"] = 0
 	r["cooldown"] = 0
+	_active_dirty = true
 	return true
 
 func advance_ticks(ticks: Variant = 1) -> bool:
@@ -202,8 +215,11 @@ func move_infected_step(id: int, delta: Vector2i) -> bool:
 	if not Movement.can_step(pixel, delta, int(r["floor"])):
 		return false
 	var destination := pixel + delta
+	var chunk := Terrain.chunk_at(Vector2(destination))
+	if chunk != r["chunk"]:
+		_active_dirty = true
 	r["pixel"] = destination
-	r["chunk"] = Terrain.chunk_at(Vector2(destination))
+	r["chunk"] = chunk
 	return true
 
 func configure_combat(reach: Variant, civilian_damage: Variant, infected_damage: Variant, cooldown_ticks: Variant) -> bool:
@@ -326,6 +342,8 @@ func restore(data: Dictionary) -> bool:
 	_next_id = expected_id
 	_center = center
 	_has_center = data["has_center"]
+	_active_dirty = true
+	_active_cache.clear()
 	return true
 
 func bind_player(id: int, restoring: bool = false) -> bool:
@@ -357,6 +375,8 @@ func sync_player_position(pixel: Vector2i, floor: int) -> bool:
 		var descriptor := Layout.descriptor(chunk)
 		if descriptor.is_empty() or chunk != r["chunk"] or not Layout.stair_rect().has_point(Vector2(pixel - Vector2i(descriptor["origin"]))):
 			return false
+	if chunk != r["chunk"]:
+		_active_dirty = true
 	r["pixel"] = pixel
 	r["chunk"] = chunk
 	r["floor"] = floor
