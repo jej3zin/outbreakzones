@@ -12,10 +12,10 @@ pub enum Phase { Missing, Available, Running, Stopping, Exited, RecoveryRequired
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GameMode { Foundation, World }
+pub enum GameMode { Foundation, World, Outbreak }
 impl GameMode {
     fn slot(self) -> &'static str {
-        match self { Self::Foundation => "foundation", Self::World => "world-dev" }
+        match self { Self::Foundation => "foundation", Self::World => "world-dev", Self::Outbreak => "outbreak-dev" }
     }
 }
 
@@ -79,7 +79,7 @@ impl GameProcess {
         let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
         let executable = self.validated_file(&self.executable(), &root)?;
         self.validated_file(&self.install_dir().join("OzGame.pck"), &root)?;
-        if self.mode == GameMode::World {
+        if self.mode != GameMode::Foundation {
             for name in ["SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt"] {
                 self.validated_file(&self.install_dir().join(name), &root)?;
             }
@@ -118,7 +118,7 @@ impl GameProcess {
         Ok(text)
     }
 
-    fn verify_world_integrity(&self) -> Result<(), String> {
+    fn verify_preview_integrity(&self) -> Result<(), String> {
         let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
         let exe = if cfg!(windows) { "OzGame.exe" } else { "OzGame" };
         let expected = [exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
@@ -239,12 +239,14 @@ impl GameProcess {
     // Engine arguments are an internal test seam, never accepted from IPC.
     fn game_command(&self, engine_args: &[&str]) -> Result<Command, String> {
         let executable = self.validated_executable()?;
-        if self.mode == GameMode::World { self.verify_world_integrity()?; }
+        if self.mode != GameMode::Foundation { self.verify_preview_integrity()?; }
         let directory = executable.parent().ok_or("Diretório inválido.")?;
         let mut command = Command::new(&executable);
         command.current_dir(directory).args(engine_args);
-        if self.mode == GameMode::World {
-            command.args(["--", "--oz-world"]);
+        match self.mode {
+            GameMode::Foundation => {},
+            GameMode::World => { command.args(["--", "--oz-world"]); },
+            GameMode::Outbreak => { command.args(["--", "--oz-outbreak"]); },
         }
         Ok(command)
     }
@@ -327,7 +329,7 @@ mod tests {
         fs::create_dir_all(game.install_dir()).unwrap();
         fs::write(game.executable(), b"fixture binary").unwrap();
         fs::write(game.install_dir().join("OzGame.pck"), b"fixture pack").unwrap();
-        if game.mode == GameMode::World {
+        if game.mode != GameMode::Foundation {
             let folder = game.install_dir();
             fs::write(folder.join("DEV-REVISION.txt"), format!("{}\n", "a".repeat(40))).unwrap();
             fs::write(folder.join("LEIA-ME.txt"), b"fixture readme").unwrap();
@@ -364,6 +366,69 @@ mod tests {
         assert_ne!(game.executable(), foundation);
         assert_eq!(game.select_mode(GameMode::Foundation).unwrap().phase, Phase::Available);
         assert_eq!(game.executable(), foundation);
+    }
+
+    #[test]
+    fn outbreak_slot_and_integrity_are_independent() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        install_fixture(&game);
+        let foundation = game.executable();
+        game.select_mode(GameMode::World).unwrap();
+        install_fixture(&game);
+        let world = game.executable();
+        assert_eq!(game.select_mode(GameMode::Outbreak).unwrap().phase, Phase::Missing);
+        assert!(game.start().is_err());
+        assert_eq!(game.install_dir(), temp.0.join("versions").join("outbreak-dev"));
+        install_fixture(&game);
+        let outbreak = game.executable();
+        assert_ne!(outbreak, foundation);
+        assert_ne!(outbreak, world);
+        let command = game.game_command(&[]).unwrap();
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, vec!["--".to_string(), "--oz-outbreak".to_string()]);
+        fs::write(game.install_dir().join("OzGame.pck"), b"tampered").unwrap();
+        assert!(game.start().is_err());
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        install_fixture(&game);
+        let sums = game.install_dir().join("SHA256SUMS.txt");
+        let original = fs::read_to_string(&sums).unwrap();
+        fs::write(&sums, format!("{original}{}\n", original.lines().next().unwrap())).unwrap();
+        assert!(game.game_command(&[]).is_err());
+        install_fixture(&game);
+        fs::remove_file(&sums).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        assert_eq!(game.select_mode(GameMode::World).unwrap().phase, Phase::Available);
+        assert_eq!(game.executable(), world);
+        assert!(game.game_command(&[]).is_ok());
+        assert_eq!(game.select_mode(GameMode::Foundation).unwrap().phase, Phase::Available);
+        assert_eq!(game.executable(), foundation);
+    }
+
+    #[test]
+    fn outbreak_switch_obeys_shared_session_guard() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.spawn_command(fixture("long")).unwrap();
+        assert!(game.select_mode(GameMode::Outbreak).is_err());
+        let token = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.select_mode(GameMode::Outbreak).is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        lifecycle::release(&temp.0).unwrap();
+        game.select_mode(GameMode::Outbreak).unwrap();
+        assert_eq!(game.status().unwrap().mode, GameMode::Outbreak);
+        install_fixture(&game);
+        game.spawn_command(fixture("long")).unwrap();
+        assert!(game.select_mode(GameMode::Foundation).is_err());
+        assert!(game.select_mode(GameMode::World).is_err());
+        assert!(game.start().is_err());
+        let token = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        assert!(!lifecycle::pending(&temp.0).unwrap());
     }
 
     #[test]
@@ -410,6 +475,23 @@ mod tests {
     #[test]
     #[ignore = "requires verified integrated World export"]
     fn real_world_mode_lifecycle() {
+        real_modes(&[
+            (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
+            (GameMode::World, "OZ_WORLD_READY", "world"),
+        ]);
+    }
+
+    #[test]
+    #[ignore = "requires verified integrated Outbreak export"]
+    fn real_outbreak_mode_lifecycle() {
+        real_modes(&[
+            (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
+            (GameMode::World, "OZ_WORLD_READY", "world"),
+            (GameMode::Outbreak, "OZ_OUTBREAK_READY", "outbreak"),
+        ]);
+    }
+
+    fn real_modes(modes: &[(GameMode, &str, &str)]) {
         struct Owned(GameProcess);
         impl Drop for Owned {
             fn drop(&mut self) {
@@ -425,16 +507,13 @@ mod tests {
         let _guard = lifecycle::InstanceGuard::acquire(&temp.0).unwrap();
         let mut owned = Owned(GameProcess::new(temp.0.clone()));
         let game = &mut owned.0;
-        for (mode, marker, name) in [
-            (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
-            (GameMode::World, "OZ_WORLD_READY", "world"),
-        ] {
+        for &(mode, marker, name) in modes {
             game.select_mode(mode).unwrap();
             fs::create_dir_all(game.install_dir()).unwrap();
             let filename = game.executable().file_name().unwrap().to_owned();
             fs::copy(source.join(&filename), game.executable()).unwrap();
             fs::copy(source.join("OzGame.pck"), game.install_dir().join("OzGame.pck")).unwrap();
-            if mode == GameMode::World {
+            if mode != GameMode::Foundation {
                 for name in ["SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt"] {
                     fs::copy(source.join(name), game.install_dir().join(name)).unwrap();
                 }

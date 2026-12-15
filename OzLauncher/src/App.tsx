@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 type Phase = "missing" | "available" | "running" | "stopping" | "exited" | "recovery_required";
-type GameMode = "foundation" | "world";
+type GameMode = "foundation" | "world" | "outbreak";
+const modeLabels: Record<GameMode, string> = { foundation: "Foundation", world: "World DEV", outbreak: "Outbreak DEV" };
 type GameStatus = { phase: Phase; mode: GameMode; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string; diagnostics_path: string; recovery_marker: string; diagnostics_warning: string | null };
 const labels: Record<Phase, string> = {
   missing: "Instalação local ausente ou inválida",
@@ -71,22 +72,22 @@ export default function App() {
 
   return (
     <main>
-      <header><span>OUTBREAK ZONES</span><span>FOUNDATION + WORLD / DEV</span></header>
+      <header><span>OUTBREAK ZONES</span><span>FOUNDATION / WORLD / OUTBREAK</span></header>
       <section>
         <p className="eyebrow">OZLAUNCHER</p>
         <h1>Iniciar OzGame</h1>
         <p>Execução local, independente e sem conexão obrigatória.</p>
         <div className="mode-picker" role="group" aria-label="Modo de jogo">
-          {(["foundation", "world"] as const).map((mode) => (
+          {(["foundation", "world", "outbreak"] as const).map((mode) => (
             <button key={mode} className={status?.mode === mode ? "" : "secondary"}
               aria-pressed={status?.mode === mode}
               disabled={busy || !status || active || status.phase === "recovery_required"}
               onClick={() => void request("select_game_mode", { mode }, true)}>
-              {mode === "foundation" ? "Foundation" : "World DEV"}
+              {modeLabels[mode]}
             </button>
           ))}
         </div>
-        <p>{status?.mode === "world" ? "Preview do mundo: SHA-256 conferido antes de iniciar. Sem assinatura de produção." : "Cenário Foundation: arquivos locais sem verificação de assinatura."}</p>
+        <p>{status?.mode === "outbreak" ? "Preview Outbreak: infecção, NPCs, combate e saves separados. SHA-256 conferido antes de iniciar. Sem assinatura de produção." : status?.mode === "world" ? "Preview do mundo: SHA-256 conferido antes de iniciar. Sem assinatura de produção." : "Cenário Foundation: arquivos locais sem verificação de assinatura."}</p>
         <div className="status" role="status">
           <strong>{status ? labels[status.phase] : "Consultando ambiente..."}</strong>
           {status?.pid != null && <p>Processo: {status.pid}</p>}
@@ -97,7 +98,7 @@ export default function App() {
         </div>
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
-          <button disabled={busy || !canStart} onClick={() => void request("start_game", undefined, true)}>{status?.mode === "world" ? "Iniciar World" : "Iniciar Foundation"}</button>
+          <button disabled={busy || !canStart} onClick={() => void request("start_game", undefined, true)}>{`Iniciar ${modeLabels[status?.mode ?? "foundation"]}`}</button>
           <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(status?.run_id ?? null)}>Forçar encerramento</button>
         </div>
         {confirmStop && <div className="confirmation" role="group" aria-label="Confirmar encerramento">

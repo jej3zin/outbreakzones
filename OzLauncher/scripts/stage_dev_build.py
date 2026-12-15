@@ -13,7 +13,7 @@ shutil.copy2(source, binary)
 for filename in ("package-lock.json", "src-tauri/Cargo.lock"):
     shutil.copy2(root / filename, dest / Path(filename).name)
 (dest / "LEIA-ME.txt").write_text(
-    "OzLauncher Foundation — build de desenvolvimento, não homologada.\n"
+    "OzLauncher Foundation / World / Outbreak — build de desenvolvimento, não homologada.\n"
     "Requer bibliotecas nativas (WebKitGTK 4.1 no Linux, WebView2 no Windows).\n"
     "Confira SHA256SUMS.txt antes de executar. Hash não é assinatura de release.\n"
     "OzGame não acompanha este pacote. Nenhum instalador ou atualização automática.\n"
