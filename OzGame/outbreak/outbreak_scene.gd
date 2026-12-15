@@ -64,7 +64,7 @@ func _ready() -> void:
 	_outbreak_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_outbreak_label.position = Vector2(12, 85)
 	get_node("HUD").add_child(_outbreak_label)
-	_save_notice.text = "Clique no infectado de perto | E escada | F5/F9"
+	_save_notice.text = "Clique no infectado de perto | E escada | F5 salvar | F9 carregar"
 	for label in [_status,_location,_save_notice]:
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_combat_feedback = CombatFeedback.new()
