@@ -7,6 +7,9 @@ const Simulation = preload("res://outbreak/simulation.gd")
 const Checkpoint = preload("res://outbreak/session_checkpoint.gd")
 const OutbreakStore = preload("res://outbreak/checkpoint_store.gd")
 const NpcVisual = preload("res://outbreak/npc_visual.gd")
+const Population = preload("res://performance/outbreak_population.gd")
+const OutbreakProbe = preload("res://performance/outbreak_frame_probe.gd")
+var _benchmark: bool = false
 const PLAY_DIRECTORY: String = "user://outbreak-play/v1"
 var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
@@ -21,11 +24,12 @@ func _ready() -> void:
 	super._ready()
 	if Engine.physics_ticks_per_second != WorldClock.TICKS_PER_SECOND:
 		return
+	_benchmark = OS.get_cmdline_user_args().has("--oz-outbreak-perf")
 	var registry = Registry.new()
 	var regions = Regions.new()
 	var ai = Controller.new()
 	# Synthetic DEV policy, not approved balance.
-	if not registry.configure([120, 120, 120, 120], 10000, 2701) or not registry.configure_combat(12, 20, 10, 60) or not regions.configure(registry, 50, 40, 30, 80) or not ai.configure(registry, 120, 120, 12, 120):
+	if not registry.configure([120, 120, 120, 120], 10000, 2701) or not registry.configure_combat(12, 20, 1 if _benchmark else 10, 6000 if _benchmark else 60) or not regions.configure(registry, 50, 40, 30, 80) or not ai.configure(registry, 120, 120, 12, 120):
 		_fail_preview()
 		return
 	var player_id: int = registry.spawn_at(Vector2i(_player.position.round()), _floor)
@@ -34,11 +38,18 @@ func _ready() -> void:
 		return
 	# Sample the physical body after its physics tick, never steer it as an NPC.
 	_player.process_physics_priority = -1
-	for i in range(8):
-		var id: int = registry.spawn_at(Vector2i(64 + i * 22, 32))
-		if id == 0 or (i < 2 and not registry.expose(id)):
+	if _benchmark:
+		if not Population.populate(registry, 256, true):
 			_fail_preview()
 			return
+		# No player input in synthetic benchmark. Infected start east of player.
+		_player.set_physics_process(false)
+	else:
+		for i in range(8):
+			var id: int = registry.spawn_at(Vector2i(64 + i * 22, 32))
+			if id == 0 or (i < 2 and not registry.expose(id)):
+				_fail_preview()
+				return
 	registry.sync_active(Vector2i.ZERO)
 	regions.refresh()
 	if not _simulation.configure(_clock, registry, regions, ai):
@@ -51,6 +62,8 @@ func _ready() -> void:
 	_save_notice.text = "Mouse: atacar | E escada | F5 salvar | F9 carregar"
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
+	if _benchmark:
+		add_child(OutbreakProbe.new())
 
 func _fail_preview() -> void:
 	push_error("Outbreak preview initialization failed")
@@ -144,7 +157,14 @@ func restore_play_state(state: Dictionary) -> bool:
 		_finish_player_death()
 	return true
 
+func _unhandled_key_input(event: InputEvent) -> void:
+	if not _benchmark:
+		super._unhandled_key_input(event)
+
 func _handle_save_action(action: String) -> void:
+	if _benchmark:
+		_save_notice.text = "Benchmark: saves desativados"
+		return
 	if action == "save":
 		if _player_dead:
 			_save_notice.text = "Partida encerrada | F9 carregar"
@@ -203,7 +223,7 @@ func _ready_marker() -> String:
 	return "OZ_OUTBREAK_WORLD_BASE_READY"
 
 func queue_player_attack_at(cursor: Vector2i) -> bool:
-	if _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
+	if _benchmark or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
 		return false
 	if not Terrain.valid_chunk(Terrain.chunk_at(Vector2(cursor))):
 		return false
