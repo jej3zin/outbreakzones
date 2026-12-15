@@ -39,6 +39,9 @@ func _run() -> void:
 	check(r.entity(1)["health"] == 90, "player damage persisted")
 	var bytes := Codec.encode(state,1)
 	check(not bytes.is_empty() and bytes.decode_s32(4) == 3 and Codec.decode(bytes,1).get("state") == state, "schema 3 roundtrip")
+	# Schema 3 always contains the schema 2 AI section, even with zero brains.
+	var decoded := Codec.decode(bytes,1)
+	check(decoded.get("status") == "ok" and decoded.get("state",{}).get("ai") == state.get("ai"), "schema 3 AI section decoded")
 	var fresh := Checkpoint.restore(state)
 	check(not fresh.is_empty() and fresh["registry"].player_id() == 1, "restored player binding")
 	var bad := state.duplicate(true)
@@ -81,6 +84,13 @@ func _run() -> void:
 	check(preview.restore_play_state(state) and preview.floor_level() == 0 and body.collision_mask == 1, "ground collision restored")
 	body.set_physics_process(false)
 	check(preview.capture_play_state() == state and preview.marker_count() == 9, "actors restored without duplicate player")
+	# Exercise nonempty brain records before the trailing player words.
+	var current = preview.simulation()
+	current.controller.step()
+	current.controller.resolve_attacks()
+	var with_brains: Dictionary = preview.capture_play_state()
+	check(not with_brains.is_empty() and not with_brains["ai"]["brains"].is_empty(), "schema 3 fixture contains brains")
+	check(Codec.decode(Codec.encode(with_brains,2),2).get("state") == with_brains, "schema 3 with brains roundtrip")
 	preview.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)

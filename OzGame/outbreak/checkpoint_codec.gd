@@ -130,7 +130,7 @@ static func decode(record: PackedByteArray, generation: int) -> Dictionary:
 			"combat": combat, "center": Vector2i(words[7], words[8]), "has_center": words[9] == 1,
 			"next_id": count + 1, "entities": rows},
 		"regions": {"schema": 1, "policy": words.slice(21, 25), "regions": regions}}
-	if schema == AI_SCHEMA:
+	if schema >= AI_SCHEMA:
 		var ai_policy: Array = words.slice(cursor, cursor + 4)
 		var brain_count: int = words[cursor + 4]
 		cursor += AI_HEADER_WORDS
