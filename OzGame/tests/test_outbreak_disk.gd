@@ -90,6 +90,14 @@ func _initialize() -> void:
 	check(FileAccess.get_file_as_bytes(directory.path_join("outbreak-00000004.ozsave")) == future, "future bytes preserved")
 	check(not DirAccess.dir_exists_absolute(lock_path), "failed writer releases guard")
 	check(FileAccess.get_file_as_bytes(directory.path_join("gen-00000099.ozsave")) == PackedByteArray([1, 2, 3]), "World fixture untouched")
+	# An oversized generation may be a future format. Fail closed rather
+	# than read an unbounded file or silently fall back to a legacy state.
+	var oversized_path := directory.path_join("outbreak-00000005.ozsave")
+	write(oversized_path, oversized)
+	check(reopened.load_latest()["status"] == "limit", "oversized latest blocks fallback")
+	check(reopened.save(a)["status"] == "limit", "oversized latest blocks append")
+	check(FileAccess.get_file_as_bytes(oversized_path) == oversized and not FileAccess.file_exists(directory.path_join("outbreak-00000006.ozsave")), "oversized evidence preserved")
+	check(not DirAccess.dir_exists_absolute(lock_path), "size rejection releases writer")
 	var dir := DirAccess.open(directory)
 	if dir != null:
 		for filename in dir.get_files():
