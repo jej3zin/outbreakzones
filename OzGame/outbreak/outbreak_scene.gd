@@ -31,7 +31,8 @@ func _ready() -> void:
 		_fail_preview()
 		return
 	_outbreak_label = Label.new()
-	_outbreak_label.position = Vector2(12, 75)
+	_outbreak_label.name = "OutbreakStatus"
+	_outbreak_label.position = Vector2(12, 85)
 	get_node("HUD").add_child(_outbreak_label)
 	_save_notice.text = "Outbreak DEV | E escada | Save indisponível"
 	_refresh_preview()

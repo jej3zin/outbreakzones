@@ -68,7 +68,20 @@ func _run() -> void:
 	root.add_child(preview)
 	await process_frame
 	check(preview.simulation().registry.count() == 8 and preview.marker_count() == 8, "preview visual registry")
-	check(preview.get_node("HUD/Status").text.contains("Outbreak DEV"), "preview HUD")
+	var status := preview.get_node_or_null("HUD/Status") as Label
+	var population := preview.get_node_or_null("HUD/OutbreakStatus") as Label
+	var notice := preview.get_node_or_null("HUD/SaveNotice") as Label
+	check(status != null and status.text.contains("Outbreak DEV"), "preview HUD")
+	check(population != null and population.text.contains("NPCs: 8"), "population HUD")
+	var start: int = preview.simulation().clock.tick_of_day()
+	for i in range(13):
+		await physics_frame
+	check(preview.simulation().clock.tick_of_day() >= start + 12, "scene advances simulation")
+	check(preview.marker_count() == 8, "presentation does not duplicate actors")
+	preview._handle_save_action("save")
+	check(notice != null and notice.text.contains("indisponível"), "World save action disabled")
+	preview._handle_save_action("load")
+	check(notice != null and notice.text.contains("indisponível"), "World load action disabled")
 	preview.queue_free()
 	await process_frame
 	print("OZ_SIMULATION_TESTS: %d checks, %d failures" % [checks, failures])

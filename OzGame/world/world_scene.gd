@@ -75,12 +75,15 @@ func _ready() -> void:
 	hud.layer = 2
 	add_child(hud)
 	_status = Label.new()
+	_status.name = "Status"
 	_status.position = Vector2(12, 8)
 	hud.add_child(_status)
 	_location = Label.new()
+	_location.name = "Location"
 	_location.position = Vector2(12, 294)
 	hud.add_child(_location)
 	_save_notice = Label.new()
+	_save_notice.name = "SaveNotice"
 	_save_notice.position = Vector2(12, 334)
 	_save_notice.text = "F5 salvar | F9 carregar | E escada"
 	hud.add_child(_save_notice)
