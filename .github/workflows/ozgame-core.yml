@@ -230,3 +230,14 @@ jobs:
           test -s scripts/verify_outbreak_process_save.py
           timeout 150s python3 scripts/verify_outbreak_process_save.py Godot_v4.7.2-stable_linux.x86_64 OzGame "$RUNNER_TEMP/oz-outbreak-process-logs" 2>&1 | tee "$RUNNER_TEMP/oz-outbreak-process.log"
           grep -Fx 'OZ_OUTBREAK_MULTIPROCESS_PASS' "$RUNNER_TEMP/oz-outbreak-process.log"
+      - name: Outbreak deterministic scheduler and preview scene
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/outbreak/outbreak.tscn
+          test -s OzGame/tests/test_outbreak_simulation.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_outbreak_simulation.gd 2>&1 | tee "$RUNNER_TEMP/oz-simulation.log"
+          grep -Fx 'OZ_SIMULATION_PASS' "$RUNNER_TEMP/oz-simulation.log"
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --quit-after 120 -- --oz-outbreak 2>&1 | tee "$RUNNER_TEMP/oz-outbreak-smoke.log"
+          grep -Fx 'OZ_OUTBREAK_READY' "$RUNNER_TEMP/oz-outbreak-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-simulation.log" "$RUNNER_TEMP/oz-outbreak-smoke.log"; then exit 1; fi

@@ -5,6 +5,15 @@ var _clock = WorldClock.new()
 @onready var _status: Label = $HUD/Status
 
 func _ready() -> void:
+	if "--oz-outbreak" in OS.get_cmdline_user_args():
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--oz-world") or arg == "--oz-perf":
+				push_error("Conflicting Outbreak preview arguments")
+				get_tree().quit(1)
+				return
+		set_physics_process(false)
+		get_tree().call_deferred("change_scene_to_file", "res://outbreak/outbreak.tscn")
+		return
 	if "--oz-world" in OS.get_cmdline_user_args():
 		set_physics_process(false)
 		get_tree().call_deferred("change_scene_to_file", "res://world/world.tscn")
