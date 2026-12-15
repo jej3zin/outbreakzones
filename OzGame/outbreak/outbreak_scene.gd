@@ -8,6 +8,9 @@ var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
 var _display_counter: int = 0
+var _attack_pending: bool = false
+var _attack_cursor := Vector2i.ZERO
+var _player_dead: bool = false
 
 func _ready() -> void:
 	super._ready()
@@ -20,6 +23,12 @@ func _ready() -> void:
 	if not registry.configure([120, 120, 120, 120], 10000, 2701) or not registry.configure_combat(12, 20, 10, 60) or not regions.configure(registry, 50, 40, 30, 80) or not ai.configure(registry, 120, 120, 12, 120):
 		_fail_preview()
 		return
+	var player_id: int = registry.spawn_at(Vector2i(_player.position.round()), _floor)
+	if not registry.bind_player(player_id):
+		_fail_preview()
+		return
+	# Sample the physical body after its physics tick, never steer it as an NPC.
+	_player.process_physics_priority = -1
 	for i in range(8):
 		var id: int = registry.spawn_at(Vector2i(64 + i * 22, 32))
 		if id == 0 or (i < 2 and not registry.expose(id)):
@@ -34,7 +43,7 @@ func _ready() -> void:
 	_outbreak_label.name = "OutbreakStatus"
 	_outbreak_label.position = Vector2(12, 85)
 	get_node("HUD").add_child(_outbreak_label)
-	_save_notice.text = "Outbreak DEV | E escada | Save indisponível"
+	_save_notice.text = "Mouse esquerdo: atacar | E escada | Save indisponível"
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 
@@ -44,7 +53,10 @@ func _fail_preview() -> void:
 	get_tree().quit(1)
 
 func _physics_process(_delta: float) -> void:
-	if _simulation.clock == null:
+	if _simulation.clock == null or _player_dead:
+		return
+	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
+		_finish_player_death()
 		return
 	if not _pending_save_action.is_empty():
 		var action := _pending_save_action
@@ -55,8 +67,20 @@ func _physics_process(_delta: float) -> void:
 			_handle_save_action(action)
 	_stream.sync_to(_player.global_position)
 	_structures.sync_to(_player.global_position)
+	if not _simulation.registry.sync_player_position(Vector2i(_player.global_position.round()), _floor):
+		_fail_preview()
+		return
+	if _attack_pending:
+		_attack_pending = false
+		if _simulation.player_attack_at(_attack_cursor):
+			_save_notice.text = "Ataque acertou | Mouse esquerdo: atacar"
+		else:
+			_save_notice.text = "Ataque não acertou ou em intervalo"
 	if not _simulation.tick(Terrain.chunk_at(_player.global_position)):
 		_fail_preview()
+		return
+	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
+		_finish_player_death()
 		return
 	_refresh()
 	# Presentation at 10 Hz; no second registry of actor state.
@@ -76,6 +100,8 @@ func _refresh_preview() -> void:
 	var visible_ids: Array[int] = []
 	var center := Terrain.chunk_at(_player.global_position)
 	for id in registry.active_ids():
+		if id == registry.player_id():
+			continue
 		var actor: Dictionary = registry.entity(id)
 		if actor["floor"] != _floor or (_floor == 1 and actor["chunk"] != center):
 			continue
@@ -97,9 +123,11 @@ func _refresh_preview() -> void:
 			_markers.erase(id)
 	var regional: Dictionary = _simulation.regions.region(center)
 	_outbreak_label.text = "NPCs: %d | Ativos: %d | Grupos: %d\nRegião: %s | Afetados: %d | Infectados: %d | Mortos: %d" % [
-		registry.count(), registry.active_ids().size(), _simulation.groups().size(),
+		registry.count() - 1, registry.active_ids().size(), _simulation.groups().size(),
 		["Civilização", "Infecção", "Colapso", "Sobrevivência", "Reconstrução"][regional["era"]],
 		regional["affected"], regional["transformed"], regional["dead"]]
+	var player: Dictionary = registry.entity(registry.player_id())
+	_outbreak_label.text += "\nVida: %d/100 | Intervalo: %d ticks" % [player["health"], player["cooldown"]]
 
 func simulation() -> RefCounted:
 	return _simulation
@@ -109,3 +137,30 @@ func marker_count() -> int:
 
 func _ready_marker() -> String:
 	return "OZ_OUTBREAK_WORLD_BASE_READY"
+
+func queue_player_attack_at(cursor: Vector2i) -> bool:
+	if _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
+		return false
+	if not Terrain.valid_chunk(Terrain.chunk_at(Vector2(cursor))):
+		return false
+	_attack_cursor = cursor
+	_attack_pending = true
+	return true
+
+func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.button_index == MOUSE_BUTTON_LEFT and event.pressed:
+		queue_player_attack_at(Vector2i(get_global_mouse_position().round()))
+		get_viewport().set_input_as_handled()
+
+func _finish_player_death() -> void:
+	_player_dead = true
+	_attack_pending = false
+	_pending_save_action = ""
+	_player.velocity = Vector2.ZERO
+	_player.set_physics_process(false)
+	_simulation.clock.set_paused(true)
+	_refresh_preview()
+	_save_notice.text = "Você morreu | Reinicie o preview"
+
+func player_dead() -> bool:
+	return _player_dead

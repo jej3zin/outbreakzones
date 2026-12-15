@@ -5,11 +5,13 @@ const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
 const Sense = preload("res://outbreak/infected_perception.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
 const Terrain = preload("res://world/terrain.gd")
 const Hordes = preload("res://outbreak/horde_groups.gd")
 const AI_INTERVAL: int = 6
 const REGION_INTERVAL: int = 60
 const FLEE_RANGE: int = 80
+const PLAYER_PICK_RADIUS: int = 16
 var clock: RefCounted
 var registry: RefCounted
 var regions: RefCounted
@@ -32,6 +34,8 @@ func _civilian_cycle() -> void:
 	for id in active:
 		views[id] = registry.entity(id)
 	for id in active:
+		if id == registry.player_id():
+			continue
 		var actor: Dictionary = views[id]
 		if actor["state"] != Registry.State.ROUTINE and actor["state"] != Registry.State.FLEE:
 			continue
@@ -80,3 +84,29 @@ func groups() -> Array:
 	if registry == null:
 		return []
 	return Hordes.groups(registry, 24, 2)
+
+func player_attack_at(cursor: Vector2i) -> bool:
+	if clock == null or clock.is_paused() or not Movement.in_world(cursor):
+		return false
+	var id: int = registry.player_id()
+	if id == 0:
+		return false
+	var actor: Dictionary = registry.entity(id)
+	if actor["state"] != Registry.State.ROUTINE or actor["cooldown"] != 0 or not registry.combat_configured():
+		return false
+	var origin: Vector2i = actor["pixel"]
+	var selected: int = 0
+	var best: int = PLAYER_PICK_RADIUS * PLAYER_PICK_RADIUS + 1
+	for other in registry.active_ids():
+		var target: Dictionary = registry.entity(other)
+		if target["state"] != Registry.State.TRANSFORMED:
+			continue
+		var pixel: Vector2i = target["pixel"]
+		var distance: int = (pixel - cursor).length_squared()
+		if distance >= best:
+			continue
+		if not Sense.can_sense(origin, actor["floor"], pixel, target["floor"], registry.combat_reach()):
+			continue
+		best = distance
+		selected = other
+	return selected != 0 and registry.attack(id, selected)
