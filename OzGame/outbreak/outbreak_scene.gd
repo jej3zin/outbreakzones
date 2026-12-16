@@ -138,8 +138,11 @@ func _physics_process(_delta: float) -> void:
 		_attack_pending = false
 		_player.cancel_outbreak_dodge()
 		_simulation.registry.sync_active(Terrain.chunk_at(_player.global_position))
-		_handle_save_action("save")
-		return
+		if _survival == null:
+			_handle_save_action("save")
+			return
+		# Survival accounts for the physical tick before saving. Legacy behavior
+		# remains unchanged; death on this tick cannot overwrite a live save.
 	if _attack_pending:
 		_attack_pending = false
 		_last_attack_result = _simulation.player_attack_result(_attack_cursor,_attack_directional,true)
@@ -169,6 +172,8 @@ func _physics_process(_delta: float) -> void:
 		_finish_player_death()
 		return
 	var after_sim: int = Time.get_ticks_usec() if measuring else 0
+	if action == "save" and _survival != null:
+		_handle_save_action("save")
 	_refresh()
 	var after_world: int = Time.get_ticks_usec() if measuring else 0
 	# Presentation at 10 Hz; no second registry of actor state.
@@ -259,7 +264,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			if _player.request_outbreak_dodge():
 				_save_notice.text = "Esquiva!"
 			else:
-				_save_notice.text = "Esquiva em recarga"
+				_save_notice.text = "Esquiva indisponível: resistência ou condição física" if _survival != null and not _survival.can_sprint() else "Esquiva em recarga"
 		get_viewport().set_input_as_handled()
 		return
 	super._unhandled_key_input(event)
@@ -343,6 +348,10 @@ func _survival_threatened() -> bool:
 	var registry = _simulation.registry
 	var player: Dictionary = registry.actor_view(registry.player_id())
 	if player.is_empty():
+		return true
+	# The physical sample can cross a chunk boundary before the scheduler.
+	# Use its current authoritative chunk, not the previous tick's active set.
+	if not registry.sync_active(player["chunk"]):
 		return true
 	for id in registry.active_ids():
 		var other: Dictionary = registry.actor_view(id)

@@ -2,6 +2,8 @@ extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Codec = preload("res://survival/play_codec.gd")
+const Layout = preload("res://world/building_layout.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
 var checks: int = 0
 var failures: int = 0
 
@@ -59,6 +61,50 @@ func _run() -> void:
 	scene._handle_save_action("load")
 	body.set_physics_process(false)
 	check(not scene.player_dead() and scene.capture_play_state() == saved, "F9 from death")
+	# A real queued F5 consumes exactly one simulation tick, unlike the
+	# direct handler fixture above; no frozen needs while holding movement.
+	var save_tick: int = scene.simulation().clock.tick_of_day()
+	scene.set("_pending_save_action","save")
+	scene._physics_process(0.0)
+	var queued: Dictionary = scene.capture_play_state()
+	check(scene.simulation().clock.tick_of_day() == save_tick+1 and queued["survival"]["needs"]["tick"] == saved["survival"]["needs"]["tick"]+1, "queued F5 accounts for tick")
+	check(store.load_latest().get("generation") == 2 and store.load_latest().get("state") == queued, "queued F5 synchronized save")
+	# Restore a valid upper floor fixture. Update both projections of registry.
+	var upper: Dictionary = saved.duplicate(true)
+	var position := Vector2(Layout.descriptor(Vector2i.ZERO)["origin"]) + Vector2(148,116)
+	upper["play"]["player"]["position"] = position
+	for section in [upper["play"]["registry"],upper["survival"]["registry"]]:
+		section["entities"][0]["pixel"] = Vector2i(position)
+		section["entities"][0]["floor"] = 1
+	check(scene.restore_play_state(upper) and scene.floor_level() == 1, "restore sheltered upper floor")
+	body.set_physics_process(false)
+	check(scene._survival_command(KEY_H) and scene.get("_survival_sleeping"), "sleep in shelter")
+	check(not scene.queue_player_attack_at(Vector2i(position)+Vector2i.RIGHT) and not body.request_outbreak_dodge(Vector2.RIGHT) and not scene._survival_command(KEY_G), "sleep blocks attack dodge loot")
+	var sleeping: Dictionary = scene.capture_play_state()
+	scene._physics_process(0.0)
+	var rested: Dictionary = scene.capture_play_state()
+	check(rested["survival"]["needs"]["energy"] == mini(108000,sleeping["survival"]["needs"]["energy"]+4), "actual sleep recovery")
+	var r = scene.simulation().registry
+	var enemy: int = r.spawn_at(Vector2i(position)+Vector2i(3,0),1)
+	check(enemy > 0 and r.expose(enemy), "same floor threat fixture")
+	r.advance_ticks(480)
+	check(r.entity(enemy)["state"] == Registry.State.TRANSFORMED and scene._survival_threatened(), "actual transformed threat")
+	scene._physics_process(0.0)
+	check(not scene.get("_survival_sleeping") and not scene._survival_command(KEY_H), "threat wakes and blocks sleep")
+	for i in range(12):
+		if scene.player_dead():
+			break
+		scene._physics_process(0.0)
+	var injured: Dictionary = scene.capture_play_state()
+	check(not injured.is_empty() and r.entity(1)["health"] < 80 and injured["survival"]["injuries"]["bleeding"] > 0 and injured["survival"]["injuries"]["observed_hp"] == r.entity(1)["health"], "AI attack creates real bleeding")
+	# No stale dodge can continue after loss of sprint gate.
+	body.reset_outbreak_dodge()
+	body.set_survival_controls(true,false)
+	check(body.request_outbreak_dodge(Vector2.RIGHT), "dodge fixture")
+	body.set_survival_controls(false,false)
+	check(body.get("_dodge_ticks") == 0 and not body.request_outbreak_dodge(Vector2.RIGHT), "lost gate cancels dodge")
+	body.reset_outbreak_dodge()
+	check(body.survival_activity() == 0, "reset clears activity")
 	scene.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)

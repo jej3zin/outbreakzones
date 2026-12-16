@@ -74,12 +74,14 @@ func cancel_outbreak_dodge() -> void:
 func reset_outbreak_dodge() -> void:
 	cancel_outbreak_dodge()
 	_dodge_cooldown = 0
+	_survival_activity = 0
 
 func set_survival_controls(sprint_allowed: bool, sleeping: bool) -> void:
 	_survival_sprint_allowed = sprint_allowed
 	_survival_sleeping = sleeping
-	if sleeping:
+	if sleeping or (not sprint_allowed and _dodge_ticks > 0):
 		cancel_outbreak_dodge()
+	if sleeping:
 		_survival_activity = 0
 
 func survival_activity() -> int:
