@@ -287,6 +287,19 @@ func _run() -> void:
 	var directed: Dictionary = reach_sim.player_attack_result(Vector2i(128,32),true)
 	check(directed.get("status") == "hit" and directed.get("id") == rz and reach_registry.entity(rz)["health"] == 60, "directional attack uses extended reach")
 	check(reach_registry.snapshot()["combat"] == [12,20,10,60], "shared persisted policy remains unchanged")
+	# Profile is explicit and bounded, separate from save authority.
+	var profiler = preload("res://performance/outbreak_phase_profile.gd").new()
+	var durations := [1,2,3,4,5,15]
+	check(profiler.record("ordinary",false,durations), "phase sample accepted")
+	durations[5] = 999
+	check(profiler.record("ai",true,[2,3,5,7,11,28]) and profiler.record("regional_ai",true,[3,4,6,8,12,33]), "profile categories accepted")
+	check(not profiler.record("bad",false,[1,2,3,4,5,6]) and not profiler.record("ordinary",false,[1]) and not profiler.record("ordinary",false,[-1,2,3,4,5,6]), "profile invalid inputs rejected")
+	var report: Dictionary = profiler.report()
+	check(report["samples"] == 3 and report["groups"]["all"]["total"]["p50_us"] == 28 and report["groups"]["ordinary"]["total"]["max_us"] == 15, "profile statistics and input copy")
+	check(report["groups"]["presented"]["total"]["samples"] == 2 and report["groups"]["not_presented"]["total"]["samples"] == 1, "profile presentation classification")
+	for i in range(4093):
+		profiler.record("ordinary",false,[0,0,0,0,0,0])
+	check(not profiler.record("ordinary",false,[0,0,0,0,0,0]) and profiler.report()["dropped"] == 1, "profile hard sample bound")
 	print("OZ_PLAYER_COMBAT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("OZ_PLAYER_COMBAT_PASS")
