@@ -12,6 +12,37 @@ func check(ok: bool, description: String) -> void:
 		failures += 1
 		push_error("FAIL: " + description)
 
+static func reference_walkable(pixel: Vector2i, floor: int) -> bool:
+	if floor < 0 or floor > 1 or not Move.in_world(pixel - Vector2i(Move.RADIUS, Move.RADIUS)) or not Move.in_world(pixel + Vector2i(Move.RADIUS, Move.RADIUS)):
+		return false
+	var chunk := Terrain.chunk_at(Vector2(pixel))
+	var descriptor := Layout.descriptor(chunk)
+	if descriptor.is_empty():
+		return floor == 0
+	var local := Vector2(pixel - Vector2i(descriptor["origin"]))
+	if floor == 1 and not Layout.upper_position_valid(local):
+		return false
+	var footprint := Rect2(local - Vector2(Move.RADIUS, Move.RADIUS), Vector2(2 * Move.RADIUS, 2 * Move.RADIUS))
+	for wall in Layout.wall_rects():
+		if wall.intersects(footprint, true):
+			return false
+	if floor == 1 and Rect2(72, 148, 48, 12).intersects(footprint, true):
+		return false
+	return true
+
+static func reference_step(origin: Vector2i, delta: Vector2i, floor: int) -> bool:
+	if not reference_walkable(origin, floor):
+		return false
+	# Check components before arithmetic to bound work and reject diagonal jumps.
+	if absi(delta.x) > Move.MAX_STEP or absi(delta.y) > Move.MAX_STEP or (delta.x != 0 and delta.y != 0):
+		return false
+	var length: int = absi(delta.x) + absi(delta.y)
+	var unit := Vector2i(signi(delta.x), signi(delta.y))
+	for i in range(1, length + 1):
+		if not reference_walkable(origin + unit * i, floor):
+			return false
+	return true
+
 func _initialize() -> void:
 	var r = Registry.new()
 	check(r.configure([2, 3, 4, 5], 10000, 7), "configure")
@@ -43,6 +74,61 @@ func _initialize() -> void:
 	check(r.mark_dead(cross) and not r.move_step(cross, Vector2i.RIGHT), "dead cannot move")
 	check(not r.move_step(999, Vector2i.RIGHT), "unknown entity")
 	check(not Move.can_step(Vector2i(Terrain.MAX_PIXEL - 6, 32), Vector2i(8, 0), 0), "world boundary")
+	# Compare with the original exact geometry, including closed wall borders,
+	# non-building lots, both floors, chunk transitions and world edges.
+	var probes: Array[Vector2i] = []
+	var xs := [-5,-4,-3,0,1,4,8,12,16,68,72,76,96,116,120,124,176,180,188,192,196,197]
+	var ys := [-5,-4,-3,0,1,4,8,12,16,72,76,80,84,88,136,140,144,148,152,156,160,164,165]
+	for cy in range(Terrain.MIN_CHUNK,Terrain.MAX_CHUNK+1):
+		for cx in range(Terrain.MIN_CHUNK,Terrain.MAX_CHUNK+1):
+			var base := Vector2i(cx,cy)*Terrain.CHUNK_SIZE
+			for local in [Vector2i(0,0),Vector2i(4,4),Vector2i(32,32),Vector2i(508,508),Vector2i(511,511)]:
+				probes.append(base+local)
+			# All corners and the outside/inside perimeter of every possible building.
+			for x in xs:
+				for y in [-5,-4,0,160,164,165]:
+					probes.append(base+Layout.OFFSET+Vector2i(x,y))
+			for y in ys:
+				for x in [-5,-4,0,192,196,197]:
+					probes.append(base+Layout.OFFSET+Vector2i(x,y))
+	# Dense interior samples on the teaching lot, where all wall shapes exist.
+	for x in xs:
+		for y in ys:
+			probes.append(origin+Vector2i(x,y))
+	for point in probes:
+		for floor in [0,1]:
+			check(Move.walkable(point,floor) == reference_walkable(point,floor), "walkable oracle %s floor %d" % [point,floor])
+	# Cardinal sweeps include zero, maximum step, oversize and invalid diagonal.
+	var deltas := [Vector2i.ZERO,Vector2i.RIGHT,Vector2i.LEFT,Vector2i.UP,Vector2i.DOWN,Vector2i(8,0),Vector2i(-8,0),Vector2i(0,8),Vector2i(0,-8),Vector2i(9,0),Vector2i(1,1)]
+	for x in xs:
+		for y in ys:
+			var point: Vector2i = origin+Vector2i(x,y)
+			for floor in [0,1]:
+				for delta in deltas:
+					check(Move.can_step(point,delta,floor) == reference_step(point,delta,floor), "swept movement oracle %s %s floor %d" % [point,delta,floor])
+	for point in [Vector2i(-1025,32),Vector2i(511,32),Vector2i(Terrain.MIN_PIXEL+4,32),Vector2i(Terrain.MAX_PIXEL-5,32)]:
+		for delta in deltas:
+			check(Move.can_step(point,delta,0) == reference_step(point,delta,0), "chunk/edge sweep oracle")
+	# Same-process timing of repeated open-ground collision checks, not a FPS claim.
+	var road: Array[Vector2i] = []
+	for x in range(32,256):
+		road.append(Vector2i(x,32))
+	var start: int = Time.get_ticks_usec()
+	var old_hits: int = 0
+	for repeat in range(100):
+		for point in road:
+			if reference_walkable(point,0):
+				old_hits += 1
+	var old_us: int = Time.get_ticks_usec()-start
+	start = Time.get_ticks_usec()
+	var new_hits: int = 0
+	for repeat in range(100):
+		for point in road:
+			if Move.walkable(point,0):
+				new_hits += 1
+	var new_us: int = Time.get_ticks_usec()-start
+	check(old_hits == new_hits and new_hits == 22400, "road benchmark results identical")
+	print("OZ_MOVEMENT_FASTPATH_BENCH ",JSON.stringify({"queries":22400,"original_us":old_us,"optimized_us":new_us,"scope":"open-ground collision checks only"}))
 	print("OZ_CIVILIAN_MOVEMENT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("OZ_CIVILIAN_MOVEMENT_PASS")

@@ -12,6 +12,14 @@ static func walkable(pixel: Vector2i, floor: int) -> bool:
 	if floor < 0 or floor > 1 or not in_world(pixel - Vector2i(RADIUS, RADIUS)) or not in_world(pixel + Vector2i(RADIUS, RADIUS)):
 		return false
 	var chunk := Terrain.chunk_at(Vector2(pixel))
+	# All walls lie inside the fixed building envelope of this chunk.
+	# Ground footprints strictly outside the closed, expanded envelope cannot
+	# touch any wall, including on lots without a building. Boundary contact
+	# and upper floors still use the original exact checks.
+	if floor == 0:
+		var local_ground := pixel - chunk * Terrain.CHUNK_SIZE - Layout.OFFSET
+		if local_ground.x < -RADIUS or local_ground.y < -RADIUS or local_ground.x > Layout.SIZE.x + RADIUS or local_ground.y > Layout.SIZE.y + RADIUS:
+			return true
 	var descriptor := Layout.descriptor(chunk)
 	if descriptor.is_empty():
 		return floor == 0
