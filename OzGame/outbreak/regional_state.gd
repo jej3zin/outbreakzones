@@ -44,13 +44,13 @@ func _recount() -> void:
 		for key in ["healthy", "affected", "transformed", "dead"]:
 			r[key] = 0
 	for id in _registry.all_ids():
-		var actor: Dictionary = _registry.entity(id)
+		var actor: Dictionary = _registry.actor_view(id)
 		var r: Dictionary = _regions[actor["chunk"]]
 		if actor["state"] == Registry.State.DEAD:
 			r["dead"] += 1
 		elif actor["state"] == Registry.State.TRANSFORMED:
 			r["transformed"] += 1
-		elif actor["infection"]["stage"] == Infection.Stage.HEALTHY:
+		elif actor["infection_stage"] == Infection.Stage.HEALTHY:
 			r["healthy"] += 1
 		else:
 			r["affected"] += 1

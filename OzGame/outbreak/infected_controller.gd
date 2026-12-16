@@ -42,10 +42,10 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 	var active: Array = _registry.active_ids()
 	var views: Dictionary = {}
 	for id in active:
-		views[id] = _registry.entity(id)
+		views[id] = _registry.actor_view(id)
 	# Remove terminal records; age inactive brains without simulating their movement.
 	for id in _brains.keys():
-		var record: Dictionary = _registry.entity(id)
+		var record: Dictionary = _registry.actor_view(id)
 		if record.is_empty() or record["state"] != Registry.State.TRANSFORMED:
 			_brains.erase(id)
 		elif not views.has(id):
@@ -125,7 +125,7 @@ func snapshot() -> Dictionary:
 	var ids: Array = _brains.keys()
 	ids.sort()
 	for id in ids:
-		var actor: Dictionary = _registry.entity(id)
+		var actor: Dictionary = _registry.actor_view(id)
 		if actor.is_empty() or actor["state"] != Registry.State.TRANSFORMED:
 			continue
 		rows.append({"id": id, "intent": _brains[id].intent()})
@@ -151,7 +151,7 @@ func restore(data: Dictionary) -> bool:
 		var id: int = row["id"]
 		if id <= last_id:
 			return false
-		var actor: Dictionary = _registry.entity(id)
+		var actor: Dictionary = _registry.actor_view(id)
 		if actor.is_empty() or actor["state"] != Registry.State.TRANSFORMED:
 			return false
 		var created = Brain.new()

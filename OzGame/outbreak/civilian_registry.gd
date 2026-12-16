@@ -74,6 +74,15 @@ func entity(id: int) -> Dictionary:
 	return {"id": id, "chunk": r["chunk"], "pixel": r["pixel"], "floor": r["floor"], "state": r["state"],
 		"infection": r["infection"].snapshot(), "health": r["health"], "cooldown": r["cooldown"]}
 
+func actor_view(id: int) -> Dictionary:
+	# Fresh scalar-only projection for runtime consumers. No policy/RNG copy,
+	# no reference to the internal record or Infection object.
+	if not _records.has(id):
+		return {}
+	var r: Dictionary = _records[id]
+	return {"id": id, "chunk": r["chunk"], "pixel": r["pixel"], "floor": r["floor"], "state": r["state"],
+		"infection_stage": r["infection"].stage(), "health": r["health"], "cooldown": r["cooldown"]}
+
 func sync_active(center: Vector2i) -> bool:
 	if not Terrain.valid_chunk(center):
 		return false

@@ -34,7 +34,7 @@ func _civilian_cycle() -> void:
 	var active: Array = registry.active_ids()
 	var views: Dictionary = {}
 	for id in active:
-		views[id] = registry.entity(id)
+		views[id] = registry.actor_view(id)
 	for id in active:
 		if id == registry.player_id():
 			continue
@@ -98,7 +98,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 	var id: int = registry.player_id()
 	if id == 0:
 		return {"status": "unavailable"}
-	var actor: Dictionary = registry.entity(id)
+	var actor: Dictionary = registry.actor_view(id)
 	if actor["state"] != Registry.State.ROUTINE or not registry.combat_configured():
 		return {"status": "unavailable"}
 	if actor["cooldown"] != 0:
@@ -109,7 +109,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 	var target: Dictionary = {}
 	var aim := Vector2(cursor-origin).normalized()
 	for other in registry.active_ids():
-		var candidate: Dictionary = registry.entity(other)
+		var candidate: Dictionary = registry.actor_view(other)
 		if candidate["state"] != Registry.State.TRANSFORMED or candidate["floor"] != actor["floor"]:
 			continue
 		var pixel: Vector2i = candidate["pixel"]
@@ -147,7 +147,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 	if not registry.attack(id,selected):
 		result["status"] = "unavailable"
 		return result
-	var after: Dictionary = registry.entity(selected)
+	var after: Dictionary = registry.actor_view(selected)
 	result["status"] = "hit"
 	result["damage"] = target["health"] - after["health"]
 	result["health"] = after["health"]

@@ -10,7 +10,7 @@ static func groups(registry: RefCounted, radius: int, minimum: int) -> Array:
 	var ids: Array[int] = []
 	var views: Dictionary = {}
 	for id in registry.active_ids():
-		var actor: Dictionary = registry.entity(id)
+		var actor: Dictionary = registry.actor_view(id)
 		if actor["state"] == Registry.State.TRANSFORMED:
 			ids.append(int(id))
 			views[id] = actor
