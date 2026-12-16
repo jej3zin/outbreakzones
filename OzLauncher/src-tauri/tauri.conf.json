@@ -1,6 +1,6 @@
 {
   "productName": "OzLauncher",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "identifier": "com.outbreakzones.ozlauncher",
   "build": {
     "beforeDevCommand": "npm run build",
@@ -12,7 +12,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "OzLauncher | World",
+        "title": "OzLauncher | Outbreak",
         "width": 880,
         "height": 560,
         "minWidth": 600,

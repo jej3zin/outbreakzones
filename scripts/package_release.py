@@ -61,7 +61,9 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("revision")
-    parser.add_argument("--world", action="store_true")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--world", action="store_true")
+    mode.add_argument("--outbreak", action="store_true")
     args = parser.parse_args()
     root, out, revision = args.root, args.out, args.revision
     if not re.fullmatch("[0-9a-f]{40}", revision):
@@ -76,7 +78,7 @@ def main():
         for app in ("OzGame", "OzLauncher"):
             folder = root / f"{app}-{platform}"
             exe = app + suffix
-            if app == "OzGame" and args.world:
+            if app == "OzGame" and (args.world or args.outbreak):
                 files = [folder / name for name in verify_world(folder, exe, revision)]
             else:
                 if app == "OzGame":
@@ -90,7 +92,7 @@ def main():
                 regular(p)
             with __import__("tempfile").TemporaryDirectory() as tmp:
                 tmp = Path(tmp)
-                readme = tmp / ("INSTALL.txt" if args.world else "LEIA-ME.txt")
+                readme = tmp / ("INSTALL.txt" if args.world or args.outbreak else "LEIA-ME.txt")
                 readme.write_text(
                     f"{app} | {platform} x86_64\nRevision: {revision}\n"
                     "Portable package; no installer or automatic updater.\n"
@@ -102,7 +104,15 @@ def main():
                        "Copy the five verified game files into the launcher world-dev slot, not Foundation. "
                        "For direct launch use -- --oz-world. See LEIA-ME.txt in the game archive. "
                        "Keep Foundation installed separately. Back up saves; manual installation only.\n"
-                       if args.world else ""), encoding="utf-8")
+                       if args.world else "")
+                    + ("Outbreak 0.3.0: manual portable installation; Linux owner acceptance required before publication; "
+                       "Windows graphical support experimental (native automated tests required).\n"
+                       "Verify the outer signed inventory using an independently trusted public key, then the inner game SHA256SUMS.txt.\n"
+                       "Copy the five original game files into versions/outbreak-dev; keep Foundation and World slots separate. "
+                       "The same integrated game export supports all three modes; use a separate copy in each slot if desired.\n"
+                       "Direct launch: Foundation without user arguments, World -- --oz-world, Outbreak -- --oz-outbreak. "
+                       "See the game LEIA-ME.txt for controls. Back up saves; no automatic installer or updater.\n"
+                       if args.outbreak else ""), encoding="utf-8")
                 files += [readme, source / "LICENSE"]
                 provenance = tmp / "REVISION.txt"
                 provenance.write_text(revision + "\n", encoding="ascii")

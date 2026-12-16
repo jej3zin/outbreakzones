@@ -1,4 +1,10 @@
-# Estado do projeto — R10 (14/12/2026)
+# Estado do projeto — RC5 (16/12/2026)
+
+## Outbreak — estado vigente
+
+Candidata DEV consolidada a partir de R6 d3e62b2c3f48ca51efeff23059f284d1a2b22ccd; main permanece ffa8bc32e4234458101ca64f3e4e36f030717b48. Base 35 commits exclusivos/0 atrás, 79 arquivos. CI R6 6/6 PASS; R7 local RTX2050 60 FPS médios, 1%low 43,37, p95 21,735 ms, zero stalls >=100ms com VSync0. Metas de estabilidade pendentes. Candidata direta à main sem merge; smoke integrado e homologação explícita pendentes. Distribuição 0.3.0 bloqueada pela adaptação do pipeline World 0.2.0, revisão de licenças e assinatura. Ver [RC5](OUTBREAK_RC5.md).
+
+## Histórico R10 (14/12/2026)
 
 ## Baseline verificável
 - Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
@@ -59,3 +65,12 @@ R6 #37: nove workflows aprovados; R7 #38: quatro aprovados; R8 #39: cinco workfl
 ## R12 — bloqueio de instância
 
 O preview R10 push 49388172290 passou 4/4 jobs, incluindo saves e lifecycle dos dois sistemas. A matriz launcher PR passou, mas push 49388172335 falhou em Linux no teste de liberação do guard; correção e novo teste registrados em WORLD_R10_CANDIDATE.md. Nova revisão da PR #41 exige CI próprio; nenhum resultado anterior equivale a homologação do novo commit. Nenhum merge ou publicação.
+
+
+## Outbreak RC1 — 15/12/2026
+
+main permanece em `ffa8bc32e4234458101ca64f3e4e36f030717b48`, Foundation/World integradas. Base de candidata `2f56660b81171a64d6990ad7696dbdb3f3ebc99a`: 23 commits exclusivos, zero atrás de main; PRs empilhadas #44–#64. Core da #64 push 49546238735 e PR 49546250799 PASS (8694 checks Outbreak; seis processos fonte; três cargas CPU). Export job de 49546238756 e Windows headless PASS; lifecycle/launcher completos ainda em execução na consulta. Gráfico FHD llvmpipe: 59,9992 FPS, 1% low 41,4091, p95 21,508 ms, p99 23,752 ms, máximo 26,358 ms, 0 stalls >=100ms. Não é homologação de GPU real. A candidata direta à main consolida ancestralidade sem merge, inclui gate nativo em PR main e roteiro local isolado. Artefatos DEV da base verificados por metadados, não executados no PC. Ver [OUTBREAK_RC1.md](OUTBREAK_RC1.md). Versões de distribuição e tags mantidas; não publicar v0.3.0 usando o pipeline World atual.
+
+## RC5 R2 — preparação de distribuição (16/12/2026)
+
+Implementado caminho Outbreak 0.3.0 no pipeline, versões sincronizadas, testes de empacotamento e tag, instruções revisadas. CI do novo head e homologação do pacote final pendentes. Nenhuma publicação, tag, clearance ou merge. Ver OUTBREAK_RC5.md e RELEASE_DISTRIBUTION.md.

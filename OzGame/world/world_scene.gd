@@ -75,12 +75,15 @@ func _ready() -> void:
 	hud.layer = 2
 	add_child(hud)
 	_status = Label.new()
+	_status.name = "Status"
 	_status.position = Vector2(12, 8)
 	hud.add_child(_status)
 	_location = Label.new()
+	_location.name = "Location"
 	_location.position = Vector2(12, 294)
 	hud.add_child(_location)
 	_save_notice = Label.new()
+	_save_notice.name = "SaveNotice"
 	_save_notice.position = Vector2(12, 334)
 	_save_notice.text = "F5 salvar | F9 carregar | E escada"
 	hud.add_child(_save_notice)
@@ -89,7 +92,7 @@ func _ready() -> void:
 	_refresh()
 	print("OZ_WORLD_TIME_START ", _clock.time_text())
 	print("OZ_WORLD_WEATHER_START ", Climate.weather_name(_weather_effects.current_weather()))
-	print("OZ_WORLD_READY")
+	print(_ready_marker())
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--oz-world-save-fixture="):
 			set_physics_process(false)
@@ -97,6 +100,9 @@ func _ready() -> void:
 			return
 	if OS.get_cmdline_user_args().has("--oz-world-perf"):
 		add_child(WorldProbe.new())
+
+func _ready_marker() -> String:
+	return "OZ_WORLD_READY"
 
 func _add_boundaries() -> void:
 	var low: float = Terrain.MIN_PIXEL

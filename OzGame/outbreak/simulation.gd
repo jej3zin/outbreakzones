@@ -1,0 +1,169 @@
+extends RefCounted
+## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const Clock = preload("res://core/world_clock.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Regions = preload("res://outbreak/regional_state.gd")
+const Controller = preload("res://outbreak/infected_controller.gd")
+const Sense = preload("res://outbreak/infected_perception.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
+const Terrain = preload("res://world/terrain.gd")
+const Hordes = preload("res://outbreak/horde_groups.gd")
+const AI_INTERVAL: int = 6
+const REGION_INTERVAL: int = 60
+const FLEE_RANGE: int = 80
+const PLAYER_PICK_RADIUS: int = 16
+const KNOCKBACK_PIXELS: int = 4
+const DIRECTIONAL_DOT: float = 0.5
+var clock: RefCounted
+var registry: RefCounted
+var regions: RefCounted
+var controller: RefCounted
+
+func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
+	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
+		return false
+	if actors.snapshot().is_empty() or not regional.owns_registry(actors) or not ai.owns_registry(actors) or ai.snapshot().is_empty():
+		return false
+	clock = world_clock
+	registry = actors
+	regions = regional
+	controller = ai
+	return true
+
+func _civilian_cycle() -> void:
+	var active: Array = registry.active_ids()
+	var views: Dictionary = {}
+	for id in active:
+		views[id] = registry.actor_view(id)
+	for id in active:
+		if id == registry.player_id():
+			continue
+		var actor: Dictionary = views[id]
+		if actor["state"] != Registry.State.ROUTINE and actor["state"] != Registry.State.FLEE:
+			continue
+		var pixel: Vector2i = actor["pixel"]
+		var nearest: int = 0
+		var best: int = FLEE_RANGE * FLEE_RANGE + 1
+		for other in active:
+			var target: Dictionary = views[other]
+			if target["state"] != Registry.State.TRANSFORMED:
+				continue
+			var distance: int = (pixel - Vector2i(target["pixel"])).length_squared()
+			if distance >= best:
+				continue
+			if Sense.can_sense(pixel, actor["floor"], target["pixel"], target["floor"], FLEE_RANGE):
+				best = distance
+				nearest = other
+		registry.set_threat(id, nearest != 0)
+		if nearest != 0:
+			registry.steer(id, views[nearest]["pixel"])
+		else:
+			# Provisional road waypoint on ground; upstairs actors idle.
+			if actor["floor"] == 0:
+				var chunk: Vector2i = actor["chunk"]
+				var offset := Vector2i(80 + (int(id) % 4) * 40, 32)
+				registry.steer(id, chunk * Terrain.CHUNK_SIZE + offset)
+
+func tick(center: Vector2i) -> bool:
+	if clock == null or not Terrain.valid_chunk(center):
+		return false
+	if clock.is_paused():
+		return true
+	if not clock.advance_ticks():
+		return false
+	registry.sync_active(center)
+	registry.advance_ticks(1)
+	var phase: int = clock.tick_of_day()
+	if phase % AI_INTERVAL == 0:
+		_civilian_cycle()
+		controller.step(AI_INTERVAL)
+		controller.resolve_attacks()
+	if phase % REGION_INTERVAL == 0:
+		regions.refresh()
+	return true
+
+func groups() -> Array:
+	if registry == null:
+		return []
+	return Hordes.groups(registry, 24, 2)
+
+func player_attack_at(cursor: Vector2i) -> bool:
+	return player_attack_result(cursor)["status"] == "hit"
+
+func player_attack_result(cursor: Vector2i, directional: bool = false, knockback: bool = false) -> Dictionary:
+	# Selection accepts the visible 64 px sprite body, not only the foot anchor.
+	# Range, floor, walls, damage and cooldown remain authoritative in Registry.
+	if clock == null or clock.is_paused() or not Movement.in_world(cursor):
+		return {"status": "unavailable"}
+	var id: int = registry.player_id()
+	if id == 0:
+		return {"status": "unavailable"}
+	var actor: Dictionary = registry.actor_view(id)
+	if actor["state"] != Registry.State.ROUTINE or not registry.combat_configured():
+		return {"status": "unavailable"}
+	if actor["cooldown"] != 0:
+		return {"status": "cooldown", "remaining": actor["cooldown"]}
+	var origin: Vector2i = actor["pixel"]
+	var selected: int = 0
+	var best: int = 2147483647
+	var target: Dictionary = {}
+	var aim := Vector2(cursor-origin).normalized()
+	for other in registry.active_ids():
+		var candidate: Dictionary = registry.actor_view(other)
+		if candidate["state"] != Registry.State.TRANSFORMED or candidate["floor"] != actor["floor"]:
+			continue
+		var pixel: Vector2i = candidate["pixel"]
+		var offset := cursor - pixel
+		var distance: int
+		if directional:
+			var delta := Vector2(pixel-origin)
+			if aim.is_zero_approx() or delta.length_squared() > registry.player_combat_reach()*registry.player_combat_reach():
+				continue
+			if not delta.is_zero_approx() and aim.dot(delta.normalized()) < DIRECTIONAL_DOT:
+				continue
+			if not Sense.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.player_combat_reach()):
+				continue
+			distance = (pixel-origin).length_squared()
+		else:
+			# Approximate the visible atlas body, preserving foot tolerance.
+			if not Rect2i(-24,-48,49,53).has_point(offset) and offset.length_squared() > PLAYER_PICK_RADIUS * PLAYER_PICK_RADIUS:
+				continue
+			distance = (offset - Vector2i(0,-24)).length_squared()
+		if distance >= best:
+			continue
+		best = distance
+		selected = other
+		target = candidate
+	if selected == 0:
+		return {"status": "no_target", "origin": origin, "target": cursor}
+	var pixel: Vector2i = target["pixel"]
+	var result := {"status": "out_of_range", "id": selected, "origin": origin, "target": pixel,
+		"distance": sqrt(float((pixel-origin).length_squared())), "reach": registry.player_combat_reach()}
+	if (pixel-origin).length_squared() > registry.player_combat_reach() * registry.player_combat_reach():
+		return result
+	if not Sense.can_sense(origin,actor["floor"],pixel,target["floor"],registry.player_combat_reach()):
+		result["status"] = "blocked"
+		return result
+	if not registry.attack(id,selected):
+		result["status"] = "unavailable"
+		return result
+	var after: Dictionary = registry.actor_view(selected)
+	result["status"] = "hit"
+	result["damage"] = target["health"] - after["health"]
+	result["health"] = after["health"]
+	result["knockback"] = 0
+	if knockback and after["state"] == Registry.State.TRANSFORMED:
+		result["knockback"] = _push_infected(selected, origin, pixel)
+	return result
+
+func _push_infected(id: int, origin: Vector2i, pixel: Vector2i) -> int:
+	# Immediate bounded cardinal displacement, authoritative swept collision.
+	# No forced movement after a kill; no extra damage or extra attack.
+	var delta := pixel-origin
+	if delta == Vector2i.ZERO:
+		return 0
+	var direction := Vector2i(signi(delta.x),0) if absi(delta.x) >= absi(delta.y) else Vector2i(0,signi(delta.y))
+	for length in range(KNOCKBACK_PIXELS,0,-1):
+		if registry.move_infected_step(id,direction*length):
+			return length
+	return 0

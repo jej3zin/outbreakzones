@@ -46,8 +46,8 @@ class PackageTests(unittest.TestCase):
             names = sorted([exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"])
             (folder / "SHA256SUMS.txt").write_text("".join(f"{package.digest(folder / name)}  {name}\n" for name in names), encoding="ascii")
 
-    def run_pack(self, revision=REV, world=False):
-        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else [])):
+    def run_pack(self, revision=REV, world=False, outbreak=False):
+        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else []) + (["--outbreak"] if outbreak else [])):
             package.main()
 
     def test_four_archives_and_checksums(self):
@@ -81,6 +81,61 @@ class PackageTests(unittest.TestCase):
                         self.assertEqual(opened.read(name), (folder / name).read_bytes())
                     self.assertIn("INSTALL.txt", opened.namelist())
         self.assertEqual(len(list(self.out.iterdir())), 5)
+
+    def test_outbreak_archives_preserve_manifest_and_modes(self):
+        self.world_inputs()
+        self.run_pack(outbreak=True)
+        for platform, suffix in (("linux", ".tar.gz"), ("windows", ".zip")):
+            folder = self.inputs / f"OzGame-{platform}"
+            path = self.out / f"OzGame-{platform}-x86_64{suffix}"
+            exe = "OzGame.exe" if platform == "windows" else "OzGame"
+            if platform == "linux":
+                with tarfile.open(path) as archive:
+                    for name in (exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt", "SHA256SUMS.txt"):
+                        self.assertEqual(archive.extractfile(name).read(), (folder / name).read_bytes())
+                    self.assertEqual(archive.getmember(exe).mode, 0o755)
+                    instructions = archive.extractfile("INSTALL.txt").read().decode()
+            else:
+                with zipfile.ZipFile(path) as archive:
+                    self.assertIsNone(archive.testzip())
+                    for name in (exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt", "SHA256SUMS.txt"):
+                        self.assertEqual(archive.read(name), (folder / name).read_bytes())
+                    instructions = archive.read("INSTALL.txt").decode()
+            self.assertNotIn("\\n", instructions)
+            for marker in ("versions/outbreak-dev", "-- --oz-outbreak", "-- --oz-world", "experimental"):
+                self.assertIn(marker, instructions)
+        self.assertEqual(len(list(self.out.iterdir())), 5)
+        for line in (self.out / "SHA256SUMS.txt").read_text().splitlines():
+            digest, name = line.split("  ", 1)
+            self.assertEqual(package.digest(self.out / name), digest)
+
+    def test_outbreak_wrong_revision_rejected(self):
+        self.world_inputs()
+        with self.assertRaises(ValueError):
+            self.run_pack("b" * 40, outbreak=True)
+
+    def test_outbreak_tampered_readme_rejected(self):
+        self.world_inputs()
+        (self.inputs / "OzGame-linux/LEIA-ME.txt").write_text("tampered")
+        with self.assertRaises(ValueError):
+            self.run_pack(outbreak=True)
+
+    def test_outbreak_incomplete_manifest_rejected(self):
+        self.world_inputs()
+        path = self.inputs / "OzGame-linux/SHA256SUMS.txt"
+        path.write_text(path.read_text().splitlines()[0] + "\n")
+        with self.assertRaises(ValueError):
+            self.run_pack(outbreak=True)
+
+    def test_outbreak_extra_file_rejected(self):
+        self.world_inputs()
+        (self.inputs / "OzGame-linux/unexpected.txt").write_text("extra")
+        with self.assertRaises(ValueError):
+            self.run_pack(outbreak=True)
+
+    def test_incompatible_package_modes_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.run_pack(world=True, outbreak=True)
 
     def test_world_wrong_revision_rejected(self):
         self.world_inputs()
