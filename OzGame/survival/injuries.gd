@@ -17,6 +17,8 @@ var _burden: int = 0
 var _bleeding: int = 0
 var _remainder: int = 0
 var _restore_open: bool = true
+# Earliest tick from which uninterrupted non-bleeding sleep may be credited.
+var _sleep_safe_since: int = 0
 
 func _now() -> int:
 	return _clock.day_index() * Clock.TICKS_PER_DAY + _clock.tick_of_day()
@@ -45,6 +47,7 @@ func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted) -> b
 	_supplies = supplies
 	_owner = owner
 	_cursor = _now()
+	_sleep_safe_since = _cursor
 	_observed_hp = actor["health"]
 	return true
 
@@ -80,6 +83,7 @@ func bandage(actor_id: int) -> bool:
 		return false
 	_bleeding = 0
 	_remainder = 0
+	_sleep_safe_since = _cursor
 	_restore_open = false
 	return true
 
@@ -143,9 +147,14 @@ func restore(data: Dictionary) -> bool:
 	if data["bleeding"] != 0 and data["bleeding"] != _severity_for(data["burden"]):
 		return false
 	_cursor = data["tick"]
+	_sleep_safe_since = _cursor
 	_observed_hp = data["observed_hp"]
 	_burden = data["burden"]
 	_bleeding = data["bleeding"]
 	_remainder = data["remainder"]
 	_restore_open = false
 	return true
+
+# Read-only, same-session gate for S05. No permission to advance either domain.
+func safe_for_sleep(clock: RefCounted, actors: RefCounted, since_tick: int) -> bool:
+	return _clock == clock and _actors == actors and _current() and _bleeding == 0 and since_tick >= _sleep_safe_since and since_tick <= _cursor and _player()["health"] == _observed_hp

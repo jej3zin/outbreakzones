@@ -4,12 +4,15 @@ extends RefCounted
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Containers = preload("res://survival/container_registry.gd")
+const Injuries = preload("res://survival/injuries.gd")
 enum Activity { REST, WALK, SPRINT }
 const LIMIT: int = Clock.TICKS_PER_DAY
 const MAX_BATCH: int = Clock.TICKS_PER_DAY
 const FOOD_RELIEF: int = 27000
 const WATER_RELIEF: int = 36000
 const SPRINT_MIN: int = 10800
+const SLEEP_ENERGY_RATE: int = 4
+const SLEEP_STAMINA_RATE: int = 20
 var _clock: RefCounted
 var _actors: RefCounted
 var _owner: int = 0
@@ -64,6 +67,28 @@ func sync(activity: Variant) -> bool:
 	_thirst = mini(LIMIT, _thirst + ticks * thirst_rate)
 	_energy = maxi(0, _energy - ticks * energy_rate)
 	_stamina = clampi(_stamina + ticks * stamina_rate, 0, LIMIT)
+	_cursor = now
+	return true
+
+# Trusted simulation activity, not a player command or time skip.
+# Caller synchronizes injuries as resting first, and wakes before a threat/hit.
+func can_sleep(injuries: RefCounted) -> bool:
+	return _alive() and not _clock.is_paused() and _cursor == _absolute_tick() and injuries is Injuries and injuries.safe_for_sleep(_clock, _actors, _cursor)
+
+func sync_sleep(injuries: RefCounted) -> bool:
+	# No independent sleep meter or clock. Only elapsed active ticks earn recovery.
+	if not _alive() or _clock.is_paused() or not injuries is Injuries or not injuries.safe_for_sleep(_clock, _actors, _cursor):
+		return false
+	var now: int = _absolute_tick()
+	var ticks: int = now - _cursor
+	if ticks < 0 or ticks > MAX_BATCH:
+		return false
+	if ticks == 0:
+		return true
+	_hunger = mini(LIMIT, _hunger + ticks)
+	_thirst = mini(LIMIT, _thirst + ticks * 2)
+	_energy = mini(LIMIT, _energy + ticks * SLEEP_ENERGY_RATE)
+	_stamina = mini(LIMIT, _stamina + ticks * SLEEP_STAMINA_RATE)
 	_cursor = now
 	return true
 
