@@ -30,7 +30,7 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
         + f"Benchmark FHD: {command} --resolution 1920x1080 --max-fps 60 -- --oz-outbreak --oz-outbreak-perf\n"
         + "WASD mover, Shift correr, Ctrl agachar, roda zoom, E na escada, mouse esquerdo atacar alvo, mouse direito ataque direcional, Espaco esquiva.\n"
         + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; saves DEV isolados. F5 salva, F9 recupera.\n"
-        + "OzLauncher: copie os cinco arquivos verificados para versions/outbreak-dev, sem substituir Foundation ou World.\n"
+        + "OzLauncher: copie os cinco arquivos verificados para versions/survival-dev para Survival; versions/outbreak-dev permanece independente. Nao substitua Foundation, World ou Outbreak.\n"
         + "Nao abra duas instancias Outbreak com o mesmo perfil user://outbreak-play/v1.\n"
         + "Se outbreak-writer.pending persistir apos falha, feche TODAS as instancias, faca backup do perfil e revise a pasta de bloqueio vazia antes de remove-la manualmente. Nunca remova durante execucao.\n"
         + "Checksums detectam alteracoes, nao autenticam o publicador.\n",

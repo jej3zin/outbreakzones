@@ -298,17 +298,18 @@ jobs:
           npm ci --no-audit
           npm run build
           rustup toolchain install 1.100.1 --profile minimal
-      - name: Verify real Foundation, World and Outbreak launch modes
+      - name: Verify real Foundation, World, Outbreak and Survival launch modes
         working-directory: OzLauncher/src-tauri
         shell: bash
         env:
           OZ_TEST_GAME_DIR: ${{ runner.temp }}/world-launcher-preview
         run: |
           set -euo pipefail
-          cargo +1.100.1 test --locked process::tests::real_outbreak_mode_lifecycle -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          cargo +1.100.1 test --locked process::tests::real_survival_mode_lifecycle -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS foundation' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS world' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS outbreak' "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          grep -Fx 'OZ_REAL_MODE_PASS survival' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           git diff --exit-code -- Cargo.lock ../package-lock.json
       - name: Preserve native mode evidence
         if: always()

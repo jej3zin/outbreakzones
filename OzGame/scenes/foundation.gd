@@ -5,7 +5,12 @@ var _clock = WorldClock.new()
 @onready var _status: Label = $HUD/Status
 
 func _ready() -> void:
-	if "--oz-outbreak" in OS.get_cmdline_user_args():
+	var args := OS.get_cmdline_user_args()
+	if "--oz-survival" in args and ("--oz-outbreak" not in args or "--oz-outbreak-perf" in args):
+		push_error("Survival requires Outbreak without legacy benchmark mode")
+		get_tree().quit(1)
+		return
+	if "--oz-outbreak" in args:
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--oz-world") or arg == "--oz-perf":
 				push_error("Conflicting Outbreak preview arguments")
