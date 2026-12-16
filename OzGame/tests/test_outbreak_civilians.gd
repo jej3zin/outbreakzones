@@ -159,6 +159,50 @@ func _initialize() -> void:
 		population.active_ids()
 	var warm_us: int = Time.get_ticks_usec()-start
 	print("OZ_ACTIVE_CACHE_BENCH ",JSON.stringify({"iterations":loops,"records":population.count(),"original_us":cold_us,"cached_us":warm_us,"scope":"membership lookup only; not frame time"}))
+	# Scalar projection is fresh and identical to the authoritative full snapshot.
+	check(population.actor_view(0).is_empty(), "unknown scalar view")
+	var projected = make()
+	projected.configure_combat(12,20,10,60)
+	var healthy: int = projected.spawn_at(Vector2i(32,32))
+	var changing: int = projected.spawn_at(Vector2i(36,32))
+	projected.sync_active(Vector2i.ZERO)
+	projected.expose(changing)
+	for tick in range(16):
+		for id in projected.all_ids():
+			var full: Dictionary = projected.entity(id)
+			var view: Dictionary = projected.actor_view(id)
+			var expected := {"id":full["id"],"chunk":full["chunk"],"pixel":full["pixel"],"floor":full["floor"],"state":full["state"],"infection_stage":full["infection"]["stage"],"health":full["health"],"cooldown":full["cooldown"]}
+			check(view == expected, "scalar view equals authoritative projection")
+			view["state"] = Registry.State.DEAD
+			view["pixel"] = Vector2i(99999,99999)
+			check(projected.entity(id) == full, "scalar view cannot mutate authority")
+		if tick == 14:
+			check(projected.attack(changing,healthy), "projection fixture damage and cooldown")
+		projected.advance_ticks()
+	projected.mark_dead(changing)
+	var restored = make()
+	restored.configure_combat(12,20,10,60)
+	check(restored.restore(projected.snapshot()), "projection fixture restore")
+	for id in projected.all_ids():
+		check(restored.actor_view(id) == projected.actor_view(id), "projection after restore")
+	# Compare read paths over identical IDs in the same process.
+	var view_ids: Array = population.all_ids()
+	var full_sum: int = 0
+	var scalar_sum: int = 0
+	start = Time.get_ticks_usec()
+	for repeat in range(100):
+		for id in view_ids:
+			var full: Dictionary = population.entity(id)
+			full_sum += int(full["infection"]["stage"])+int(full["health"])
+	var full_us: int = Time.get_ticks_usec()-start
+	start = Time.get_ticks_usec()
+	for repeat in range(100):
+		for id in view_ids:
+			var view: Dictionary = population.actor_view(id)
+			scalar_sum += int(view["infection_stage"])+int(view["health"])
+	var scalar_us: int = Time.get_ticks_usec()-start
+	check(full_sum == scalar_sum, "projection benchmark checksum")
+	print("OZ_ACTOR_VIEW_BENCH ",JSON.stringify({"queries":25600,"full_us":full_us,"scalar_us":scalar_us,"scope":"read projection only; not FPS"}))
 	print("OZ_CIVILIANS_TESTS: %d checks, %d failures" % [_checks, _failures])
 	if _failures == 0:
 		print("OZ_CIVILIANS_PASS")
