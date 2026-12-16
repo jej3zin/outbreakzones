@@ -158,3 +158,7 @@ func restore(data: Dictionary) -> bool:
 # Read-only, same-session gate for S05. No permission to advance either domain.
 func safe_for_sleep(clock: RefCounted, actors: RefCounted, since_tick: int) -> bool:
 	return _clock == clock and _actors == actors and _current() and _bleeding == 0 and since_tick >= _sleep_safe_since and since_tick <= _cursor and _player()["health"] == _observed_hp
+
+# No dictionary allocation or second HP authority.
+func synchronized_at(tick: int, health: int) -> bool:
+	return _clock != null and _cursor == tick and _observed_hp == health

@@ -124,3 +124,6 @@ func restore(data: Dictionary) -> bool:
 	_sanity = data["sanity"]
 	_restore_open = false
 	return true
+
+func synchronized_at(tick: int) -> bool:
+	return _clock != null and _cursor == tick

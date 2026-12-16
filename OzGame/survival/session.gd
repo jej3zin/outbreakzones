@@ -14,6 +14,11 @@ var _supplies: RefCounted
 var _needs: RefCounted
 var _injuries: RefCounted
 var _exposure: RefCounted
+# Derived cache only; excluded from checkpoints and never a time authority.
+var _climate_slot: int = -1
+var _climate_seed: int = 0
+var _climate_ambient: int = 0
+var _climate_rain: bool = false
 
 func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted) -> bool:
 	if _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors):
@@ -41,8 +46,7 @@ func _aligned() -> bool:
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
 		return false
 	var tick: int = _now()
-	var wounds: Dictionary = _injuries.snapshot()
-	return _needs.snapshot()["tick"] == tick and wounds["tick"] == tick and _exposure.snapshot()["tick"] == tick and wounds["observed_hp"] == actor["health"]
+	return _needs.synchronized_at(tick) and _injuries.synchronized_at(tick,actor["health"]) and _exposure.synchronized_at(tick)
 
 func can_sprint() -> bool:
 	return _aligned() and _needs.can_sprint() and _injuries.can_sprint() and _exposure.can_sprint()
@@ -74,8 +78,16 @@ func step(activity: Variant, ambient: Variant, sheltered: Variant, wet: Variant,
 func step_world(activity: Variant, seed: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
 	if _clock == null:
 		return false
-	var climate: Dictionary = Climate.sample(_clock.day_index(),_clock.second_of_day(),seed)
-	return step(activity,int(climate["temperature_c"])*10,sheltered,wet or (not sheltered and climate["weather"] == Climate.Weather.RAIN),threatened)
+	var day: int = _clock.day_index()
+	var second: int = _clock.second_of_day()
+	var slot: int = Climate.slot_at(day,second)
+	if slot != _climate_slot or seed != _climate_seed:
+		var climate: Dictionary = Climate.sample(day,second,seed)
+		_climate_ambient = int(climate["temperature_c"])*10
+		_climate_rain = climate["weather"] == Climate.Weather.RAIN
+		_climate_slot = slot
+		_climate_seed = seed
+	return step(activity,_climate_ambient,sheltered,wet or (not sheltered and _climate_rain),threatened)
 
 func observe_hit() -> bool:
 	return _clock != null and _injuries.observe_hit()
@@ -129,6 +141,7 @@ func restore(data: Dictionary) -> bool:
 	_needs = needs
 	_injuries = injuries
 	_exposure = exposure
+	_climate_slot = -1
 	return true
 
 func owns_session(clock: RefCounted, actors: RefCounted) -> bool:

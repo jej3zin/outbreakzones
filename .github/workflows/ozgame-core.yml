@@ -369,3 +369,11 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_survival_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-survival-scene.log"
           grep -Fx 'OZ_SURVIVAL_SCENE_PASS' "$RUNNER_TEMP/oz-survival-scene.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-survival-scene.log"; then exit 1; fi
+
+      - name: Survival climate cache equivalence and CPU baseline
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_survival_hotpath.gd 2>&1 | tee "$RUNNER_TEMP/oz-survival-hotpath.log"
+          grep -Fx 'OZ_SURVIVAL_HOTPATH_PASS' "$RUNNER_TEMP/oz-survival-hotpath.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-survival-hotpath.log"; then exit 1; fi

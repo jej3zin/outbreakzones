@@ -137,3 +137,7 @@ func restore(data: Dictionary) -> bool:
 	_energy = data["energy"]
 	_stamina = data["stamina"]
 	return true
+
+# Scalar projection for the hot-path session alignment check.
+func synchronized_at(tick: int) -> bool:
+	return _clock != null and _cursor == tick
