@@ -101,6 +101,7 @@ class PackageTests(unittest.TestCase):
                     for name in (exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt", "SHA256SUMS.txt"):
                         self.assertEqual(archive.read(name), (folder / name).read_bytes())
                     instructions = archive.read("INSTALL.txt").decode()
+            self.assertNotIn("\\n", instructions)
             for marker in ("versions/outbreak-dev", "-- --oz-outbreak", "-- --oz-world", "experimental"):
                 self.assertIn(marker, instructions)
         self.assertEqual(len(list(self.out.iterdir())), 5)
@@ -122,7 +123,7 @@ class PackageTests(unittest.TestCase):
     def test_outbreak_incomplete_manifest_rejected(self):
         self.world_inputs()
         path = self.inputs / "OzGame-linux/SHA256SUMS.txt"
-        path.write_text(path.read_text().splitlines()[0] + "\\n")
+        path.write_text(path.read_text().splitlines()[0] + "\n")
         with self.assertRaises(ValueError):
             self.run_pack(outbreak=True)
 

@@ -105,13 +105,13 @@ def main():
                        "For direct launch use -- --oz-world. See LEIA-ME.txt in the game archive. "
                        "Keep Foundation installed separately. Back up saves; manual installation only.\n"
                        if args.world else "")
-                    + ("Outbreak 0.3.0: manual portable installation; Linux acceptance pending for the final release revision, "
-                       "Windows graphical support experimental (native automated tests required).\\n"
-                       "Verify the outer signed inventory using an independently trusted public key, then the inner game SHA256SUMS.txt.\\n"
+                    + ("Outbreak 0.3.0: manual portable installation; Linux owner acceptance required before publication; "
+                       "Windows graphical support experimental (native automated tests required).\n"
+                       "Verify the outer signed inventory using an independently trusted public key, then the inner game SHA256SUMS.txt.\n"
                        "Copy the five original game files into versions/outbreak-dev; keep Foundation and World slots separate. "
-                       "The same integrated game export supports all three modes; use a separate copy in each slot if desired.\\n"
+                       "The same integrated game export supports all three modes; use a separate copy in each slot if desired.\n"
                        "Direct launch: Foundation without user arguments, World -- --oz-world, Outbreak -- --oz-outbreak. "
-                       "See the game LEIA-ME.txt for controls. Back up saves; no automatic installer or updater.\\n"
+                       "See the game LEIA-ME.txt for controls. Back up saves; no automatic installer or updater.\n"
                        if args.outbreak else ""), encoding="utf-8")
                 files += [readme, source / "LICENSE"]
                 provenance = tmp / "REVISION.txt"
