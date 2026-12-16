@@ -97,7 +97,7 @@ func _save_locked(state: Dictionary) -> Dictionary:
 		if state["schema"] < previous["state"]["schema"]:
 			return {"status": "incompatible"}
 	var generation: int = 1 if generations.is_empty() else int(generations.back()) + 1
-	var payload := _codec.encode(state, generation)
+	var payload: PackedByteArray = _codec.encode(state, generation)
 	if payload.is_empty():
 		return {"status": "limit"}
 	var target := _directory.path_join(_filename(generation))
