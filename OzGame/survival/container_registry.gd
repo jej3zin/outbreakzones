@@ -1,0 +1,94 @@
+extends RefCounted
+## DEV static resource containers and one player-owned pack.
+## Setup is trusted and sealed before commands. Gameplay cannot mint resources.
+const Inventory = preload("res://survival/inventory.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Sense = preload("res://outbreak/infected_perception.gd")
+const MAX_CONTAINERS: int = 64
+const ACCESS_RANGE: int = 32
+var _registry: RefCounted
+var _owner: int = 0
+var _pack: RefCounted
+var _containers: Dictionary = {}
+var _sealed: bool = false
+var _next_id: int = 1
+
+func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant) -> bool:
+	if _registry != null or not actors is Registry:
+		return false
+	var owner: int = actors.player_id()
+	var player: Dictionary = actors.actor_view(owner)
+	if owner <= 0 or player.is_empty() or player["state"] != Registry.State.ROUTINE:
+		return false
+	var pack = Inventory.new()
+	if not pack.configure(mass_limit, volume_limit):
+		return false
+	_registry = actors
+	_owner = owner
+	_pack = pack
+	return true
+
+func seed_container(pixel: Vector2i, floor: int, mass_limit: Variant, volume_limit: Variant, contents: Dictionary) -> int:
+	if _registry == null or _sealed or _containers.size() >= MAX_CONTAINERS or not Sense.valid_position(pixel, floor):
+		return 0
+	var inventory = Inventory.new()
+	if not inventory.configure(mass_limit, volume_limit):
+		return 0
+	if not contents.is_empty():
+		for id in contents:
+			if typeof(id) != TYPE_STRING or typeof(contents[id]) != TYPE_INT or contents[id] <= 0:
+				return 0
+		if not inventory.apply(contents):
+			return 0
+	var id: int = _next_id
+	_containers[id] = {"pixel": pixel, "floor": floor, "inventory": inventory}
+	_next_id += 1
+	return id
+
+func seal() -> bool:
+	if _registry == null or _sealed:
+		return false
+	_sealed = true
+	return true
+
+func can_access(actor_id: int, container_id: int) -> bool:
+	# Position and floor are read from the authoritative actor registry, not the caller.
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner or not _containers.has(container_id):
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	var record: Dictionary = _containers[container_id]
+	return Sense.can_sense(actor["pixel"], actor["floor"], record["pixel"], record["floor"], ACCESS_RANGE)
+
+func take(actor_id: int, container_id: int, item_id: String, amount: Variant) -> bool:
+	if not can_access(actor_id, container_id):
+		return false
+	return _containers[container_id]["inventory"].transfer_to(_pack, item_id, amount)
+
+func deposit(actor_id: int, container_id: int, item_id: String, amount: Variant) -> bool:
+	if not can_access(actor_id, container_id):
+		return false
+	return _pack.transfer_to(_containers[container_id]["inventory"], item_id, amount)
+
+func pack_view(actor_id: int) -> Dictionary:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return {}
+	return _pack.snapshot()
+
+func container_view(actor_id: int, container_id: int) -> Dictionary:
+	if not can_access(actor_id, container_id):
+		return {}
+	return _containers[container_id]["inventory"].snapshot()
+
+func snapshot() -> Dictionary:
+	# Internal persistence projection only; not a player-facing enumeration.
+	if not _sealed:
+		return {}
+	var rows: Array = []
+	var ids: Array = _containers.keys()
+	ids.sort()
+	for id in ids:
+		var record: Dictionary = _containers[id]
+		rows.append({"id": id, "pixel": record["pixel"], "floor": record["floor"], "inventory": record["inventory"].snapshot()})
+	return {"schema": 1, "owner": _owner, "pack": _pack.snapshot(), "containers": rows}
