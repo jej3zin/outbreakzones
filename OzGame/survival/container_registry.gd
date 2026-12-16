@@ -108,3 +108,60 @@ func consume_supply(actor_id: int, item_id: String) -> bool:
 	var changes: Dictionary = {}
 	changes[item_id] = -1
 	return _pack.apply(changes)
+
+# Trusted loader: stage all inventories against the existing sealed topology.
+# The supplied topology and capacity policy must come from trusted world setup.
+func restore(data: Dictionary) -> bool:
+	if not _sealed or data.size() != 4 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1:
+		return false
+	if typeof(data.get("owner")) != TYPE_INT or data["owner"] != _owner or _registry.player_id() != _owner:
+		return false
+	if typeof(data.get("pack")) != TYPE_DICTIONARY or typeof(data.get("containers")) != TYPE_ARRAY:
+		return false
+	var rows: Array = data["containers"]
+	if rows.size() != _containers.size():
+		return false
+	var pack_policy: Dictionary = _pack.snapshot()
+	var staged_pack = Inventory.new()
+	if not staged_pack.configure(pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"]) or not staged_pack.restore(data["pack"]):
+		return false
+	var staged: Dictionary = {}
+	var ids: Array = _containers.keys()
+	ids.sort()
+	for i in range(ids.size()):
+		var row: Variant = rows[i]
+		var id: int = ids[i]
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 4 or typeof(row.get("id")) != TYPE_INT or row["id"] != id:
+			return false
+		var existing: Dictionary = _containers[id]
+		if typeof(row.get("pixel")) != TYPE_VECTOR2I or row["pixel"] != existing["pixel"] or typeof(row.get("floor")) != TYPE_INT or row["floor"] != existing["floor"]:
+			return false
+		if typeof(row.get("inventory")) != TYPE_DICTIONARY:
+			return false
+		var policy: Dictionary = existing["inventory"].snapshot()
+		var inventory = Inventory.new()
+		if not inventory.configure(policy["mass_limit_g"],policy["volume_limit_ml"]) or not inventory.restore(row["inventory"]):
+			return false
+		staged[id] = {"pixel":existing["pixel"],"floor":existing["floor"],"inventory":inventory}
+	_pack = staged_pack
+	_containers = staged
+	return true
+
+# Make an independent sealed candidate with the same immutable topology.
+func empty_candidate() -> RefCounted:
+	if not _sealed:
+		return null
+	var result = get_script().new()
+	var pack_policy: Dictionary = _pack.snapshot()
+	if not result.configure(_registry,pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"]):
+		return null
+	var ids: Array = _containers.keys()
+	ids.sort()
+	for id in ids:
+		var row: Dictionary = _containers[id]
+		var policy: Dictionary = row["inventory"].snapshot()
+		if result.seed_container(row["pixel"],row["floor"],policy["mass_limit_g"],policy["volume_limit_ml"],{}) != id:
+			return null
+	if not result.seal():
+		return null
+	return result

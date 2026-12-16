@@ -1,0 +1,132 @@
+extends RefCounted
+## S07a: single-threaded domain adapter, not a scene or disk-save implementation.
+const Clock = preload("res://core/world_clock.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Containers = preload("res://survival/container_registry.gd")
+const Needs = preload("res://survival/needs.gd")
+const Injuries = preload("res://survival/injuries.gd")
+const Exposure = preload("res://survival/exposure.gd")
+const Climate = preload("res://world/climate.gd")
+enum Activity { REST, WALK, SPRINT, SLEEP }
+var _clock: RefCounted
+var _actors: RefCounted
+var _supplies: RefCounted
+var _needs: RefCounted
+var _injuries: RefCounted
+var _exposure: RefCounted
+
+func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted) -> bool:
+	if _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors):
+		return false
+	var needs = Needs.new()
+	var injuries = Injuries.new()
+	var exposure = Exposure.new()
+	if not needs.configure(clock,actors) or not injuries.configure(clock,actors,supplies) or not exposure.configure(clock,actors):
+		return false
+	_clock = clock
+	_actors = actors
+	_supplies = supplies
+	_needs = needs
+	_injuries = injuries
+	_exposure = exposure
+	return true
+
+func _now() -> int:
+	return _clock.day_index() * Clock.TICKS_PER_DAY + _clock.tick_of_day()
+
+func _aligned() -> bool:
+	if _clock == null:
+		return false
+	var actor: Dictionary = _actors.actor_view(_actors.player_id())
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	var tick: int = _now()
+	var wounds: Dictionary = _injuries.snapshot()
+	return _needs.snapshot()["tick"] == tick and wounds["tick"] == tick and _exposure.snapshot()["tick"] == tick and wounds["observed_hp"] == actor["health"]
+
+func can_sprint() -> bool:
+	return _aligned() and _needs.can_sprint() and _injuries.can_sprint() and _exposure.can_sprint()
+
+func can_sleep(sheltered: bool, threatened: bool) -> bool:
+	return _aligned() and sheltered and not threatened and _needs.can_sleep(_injuries)
+
+func step(activity: Variant, ambient: Variant, sheltered: Variant, wet: Variant, threatened: Variant) -> bool:
+	# This adapter owns the single clock advance. Do not call an external
+	# scheduler advance as well; actor AI/combat integration is future work.
+	if not _aligned() or _clock.is_paused() or typeof(activity) != TYPE_INT or activity < Activity.REST or activity > Activity.SLEEP:
+		return false
+	if typeof(ambient) != TYPE_INT or ambient < Exposure.AMBIENT_MIN or ambient > Exposure.AMBIENT_MAX:
+		return false
+	if typeof(sheltered) != TYPE_BOOL or typeof(wet) != TYPE_BOOL or typeof(threatened) != TYPE_BOOL:
+		return false
+	if activity == Activity.SPRINT and not can_sprint():
+		return false
+	if activity == Activity.SLEEP and not can_sleep(sheltered,threatened):
+		return false
+	if not _clock.advance_ticks(1):
+		return false
+	# Needs and exposure first while actor is alive; sleeping requires injuries
+	# at the new tick and is only eligible with no active bleeding.
+	if activity == Activity.SLEEP:
+		return _injuries.sync(true) and _needs.sync_sleep(_injuries) and _exposure.sync(ambient,sheltered,wet,threatened)
+	return _needs.sync(activity) and _exposure.sync(ambient,sheltered,wet,threatened) and _injuries.sync(activity == Activity.REST)
+
+func step_world(activity: Variant, seed: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
+	if _clock == null:
+		return false
+	var climate: Dictionary = Climate.sample(_clock.day_index(),_clock.second_of_day(),seed)
+	return step(activity,int(climate["temperature_c"])*10,sheltered,wet or (not sheltered and climate["weather"] == Climate.Weather.RAIN),threatened)
+
+func observe_hit() -> bool:
+	return _clock != null and _injuries.observe_hit()
+
+func take(container_id: int, item_id: String, amount: Variant) -> bool:
+	return _aligned() and not _clock.is_paused() and _supplies.take(_actors.player_id(),container_id,item_id,amount)
+
+func deposit(container_id: int, item_id: String, amount: Variant) -> bool:
+	return _aligned() and not _clock.is_paused() and _supplies.deposit(_actors.player_id(),container_id,item_id,amount)
+
+func consume(item_id: String) -> bool:
+	return _aligned() and _needs.consume(_actors.player_id(),_supplies,item_id)
+
+func bandage() -> bool:
+	return _aligned() and _injuries.bandage(_actors.player_id())
+
+func snapshot() -> Dictionary:
+	# Live, fully synchronized checkpoints only; terminal states cannot overwrite
+	# a live checkpoint. Existing Outbreak schema 3 remains untouched.
+	if not _aligned() or _clock.is_paused():
+		return {}
+	return {"schema":1,"clock":_clock.snapshot(),"registry":_actors.snapshot(),"owner":_actors.player_id(),
+		"supplies":_supplies.snapshot(),"needs":_needs.snapshot(),"injuries":_injuries.snapshot(),"exposure":_exposure.snapshot()}
+
+func restore(data: Dictionary) -> bool:
+	# Caller must stage the matching world clock and registry first, and provide
+	# a trusted container topology. Replace only this adapter's child domains
+	# after all have validated. Never independently rewind or change the world.
+	if _clock == null or _clock.is_paused() or data.size() != 8 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1:
+		return false
+	if typeof(data.get("owner")) != TYPE_INT or data["owner"] != _actors.player_id():
+		return false
+	for key in ["clock","registry","supplies","needs","injuries","exposure"]:
+		if typeof(data.get(key)) != TYPE_DICTIONARY:
+			return false
+	if data["clock"] != _clock.snapshot() or data["registry"] != _actors.snapshot():
+		return false
+	var supplies: RefCounted = _supplies.empty_candidate()
+	var needs = Needs.new()
+	var injuries = Injuries.new()
+	var exposure = Exposure.new()
+	if supplies == null or not supplies.restore(data["supplies"]):
+		return false
+	if not needs.configure(_clock,_actors) or not needs.restore(data["needs"]):
+		return false
+	if not injuries.configure(_clock,_actors,supplies) or not injuries.restore(data["injuries"]):
+		return false
+	if not exposure.configure(_clock,_actors) or not exposure.restore(data["exposure"]):
+		return false
+	_supplies = supplies
+	_needs = needs
+	_injuries = injuries
+	_exposure = exposure
+	return true
