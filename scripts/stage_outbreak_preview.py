@@ -21,12 +21,12 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
     command = "./OzGame" if target == "linux" else ".\\OzGame.exe"
     prep = "sha256sum -c SHA256SUMS.txt && chmod +x OzGame\n" if target == "linux" else "Verifique SHA256SUMS.txt com ferramenta SHA-256 confiavel.\n"
     (folder / "LEIA-ME.txt").write_text(
-        "Outbreak Zones Outbreak - preview DEV sem assinatura de producao.\n"
+        "Outbreak Zones Outbreak - build DEV; a assinatura de distribuicao, se houver, cobre o inventario externo.\n"
         "Extraia em uma pasta separada; nao substitua a instalacao Foundation.\n"
         + prep
         + f"Outbreak: {command} -- --oz-outbreak\n"
         + f"Benchmark FHD: {command} --resolution 1920x1080 --max-fps 60 -- --oz-outbreak --oz-outbreak-perf\n"
-        + "WASD mover, Shift correr, Ctrl agachar, roda zoom, E na escada, mouse esquerdo atacar.\n"
+        + "WASD mover, Shift correr, Ctrl agachar, roda zoom, E na escada, mouse esquerdo atacar alvo, mouse direito ataque direcional, Espaco esquiva.\n"
         + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; saves DEV isolados. F5 salva, F9 recupera.\n"
         + "OzLauncher: copie os cinco arquivos verificados para versions/outbreak-dev, sem substituir Foundation ou World.\n"
         + "Nao abra duas instancias Outbreak com o mesmo perfil user://outbreak-play/v1.\n"

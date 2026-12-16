@@ -26,3 +26,7 @@ O fluxo release-distribution.yml ainda usa World 0.2.0, verify_world_version.py 
 ## Limites de escopo
 
 Recorte DEV Outbreak, não todo GDD: arte e balanceamento provisórios, som apenas contrato de domínio, condições regionais DEV, sem infecção completa do jogador/inventário/comunidades. Ver ROADMAP, OUTBREAK_RC1.md e OUTBREAK_RC4_PERFORMANCE.md. A passagem para Survival 0.4.0 depende da homologação e integração deste recorte; distribuição pública é gate separado. Nenhum merge, publicação, modificação de tags ou fechamento de PRs nesta etapa.
+
+## R2 — preparação de distribuição
+
+A revisão R2 sincroniza metadados de versão 0.3.0 e título do launcher, atualiza instruções do export, adiciona modo --outbreak de empacotamento e liga o gate Outbreak native ao workflow de distribuição. Nenhuma alteração de gameplay, saves, IA ou versões de dependências. Os artefatos R6 pinados no helper permanecem evidência histórica/smoke da base, não são os pacotes R2. Validar novo head e executar smoke dos artefatos finais após CI; não reutilizar binário R6 como homologação da distribuição. Licenças, clearance, assinatura e aprovação explícita continuam bloqueadores. Ver RELEASE_DISTRIBUTION.md.
