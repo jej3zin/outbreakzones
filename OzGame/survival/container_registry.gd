@@ -97,13 +97,13 @@ func owns_registry(actors: RefCounted) -> bool:
 	return _sealed and _registry == actors
 
 func consume_supply(actor_id: int, item_id: String) -> bool:
-	# Internal transaction for the Survival needs command; not exposed to UI.
+	# Internal transaction for Survival domain commands; not exposed to UI.
 	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
 		return false
 	var actor: Dictionary = _registry.actor_view(actor_id)
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
 		return false
-	if item_id != "food" and item_id != "water":
+	if item_id != "food" and item_id != "water" and item_id != "bandage":
 		return false
 	var changes: Dictionary = {}
 	changes[item_id] = -1
