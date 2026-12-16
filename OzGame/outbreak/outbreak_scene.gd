@@ -4,6 +4,7 @@ const Registry = preload("res://outbreak/civilian_registry.gd")
 const SurvivalSession = preload("res://survival/session.gd")
 const SurvivalCheckpoint = preload("res://survival/play_checkpoint.gd")
 const SurvivalCodec = preload("res://survival/play_codec.gd")
+const SurvivalNativeProbe = preload("res://survival/native_play_probe.gd")
 const SurvivalSense = preload("res://outbreak/infected_perception.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
@@ -91,6 +92,12 @@ func _ready() -> void:
 			set_physics_process(false)
 			_player.set_physics_process(false)
 			call_deferred("_run_native_play_fixture", arg.trim_prefix("--oz-outbreak-save-fixture="))
+			return
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--oz-survival-save-fixture="):
+			set_physics_process(false)
+			_player.set_physics_process(false)
+			call_deferred("_run_survival_native_fixture",arg.trim_prefix("--oz-survival-save-fixture="))
 			return
 	if _benchmark:
 		add_child(OutbreakProbe.new())
@@ -329,6 +336,7 @@ func _enable_survival() -> bool:
 	_outbreak_store = OutbreakStore.new(SURVIVAL_DIRECTORY,SurvivalCodec)
 	_player.set_survival_controls(_survival.can_sprint(),false)
 	_save_notice.text = "Survival DEV | F5 salvar | F9 carregar"
+	print("OZ_SURVIVAL_READY")
 	return true
 
 func _survival_threatened() -> bool:
@@ -434,3 +442,6 @@ func _show_attack_result(result: Dictionary) -> void:
 	if result.has("origin") and result.has("target"):
 		_combat_feedback.show_attempt(result, _simulation.registry.player_combat_reach())
 		_combat_feedback.animate_player(_player.get_node("Visual"),Vector2(result["target"])-Vector2(result["origin"]))
+
+func _run_survival_native_fixture(mode: String) -> void:
+	SurvivalNativeProbe.run(self,mode)

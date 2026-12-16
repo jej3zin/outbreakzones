@@ -25,6 +25,8 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
         "Extraia em uma pasta separada; nao substitua a instalacao Foundation.\n"
         + prep
         + f"Outbreak: {command} -- --oz-outbreak\n"
+        + f"Survival DEV: {command} -- --oz-outbreak --oz-survival\n"
+        + "Survival: G coletar, 1 comer, 2 beber, 3 bandagem, H dormir/acordar em abrigo; F5/F9 perfil separado.\n"
         + f"Benchmark FHD: {command} --resolution 1920x1080 --max-fps 60 -- --oz-outbreak --oz-outbreak-perf\n"
         + "WASD mover, Shift correr, Ctrl agachar, roda zoom, E na escada, mouse esquerdo atacar alvo, mouse direito ataque direcional, Espaco esquiva.\n"
         + "Executavel e OzGame.pck devem ficar juntos. Arte provisoria; saves DEV isolados. F5 salva, F9 recupera.\n"
