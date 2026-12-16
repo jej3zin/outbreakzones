@@ -5,8 +5,10 @@ const DEFAULT_DIRECTORY: String = "user://outbreak-dev/v1"
 const WRITE_LOCK: String = "outbreak-writer.pending"
 const MAX_GENERATIONS: int = 128
 var _directory: String
+var _codec: Script
 
-func _init(directory: String = DEFAULT_DIRECTORY) -> void:
+func _init(directory: String = DEFAULT_DIRECTORY, codec: Script = Codec) -> void:
+	_codec = codec
 	_directory = ProjectSettings.globalize_path(directory)
 
 func _filename(generation: int) -> String:
@@ -36,18 +38,18 @@ func _read(path: String, generation: int) -> Dictionary:
 	if file == null:
 		return {"status": "io_error"}
 	var size := file.get_length()
-	if size > Codec.MAX_BYTES:
+	if size > _codec.MAX_BYTES:
 		# Could be a newer format. Do not allocate or silently fall back.
 		file.close()
 		return {"status": "limit"}
-	if size < 12 + Codec.DIGEST_SIZE:
+	if size < 12 + _codec.DIGEST_SIZE:
 		file.close()
 		return {"status": "corrupt"}
 	var payload := file.get_buffer(size)
 	file.close()
 	if payload.size() != size:
 		return {"status": "io_error"}
-	return Codec.decode(payload, generation)
+	return _codec.decode(payload, generation)
 
 func load_latest() -> Dictionary:
 	if DirAccess.dir_exists_absolute(_directory) and DirAccess.open(_directory) == null:
@@ -68,7 +70,7 @@ func load_latest() -> Dictionary:
 	return {"status": "corrupt"}
 
 func save(state: Dictionary) -> Dictionary:
-	if Codec.encode(state, 1).is_empty():
+	if _codec.encode(state, 1).is_empty():
 		return {"status": "invalid"}
 	if DirAccess.make_dir_recursive_absolute(_directory) != OK:
 		return {"status": "io_error"}
@@ -95,7 +97,7 @@ func _save_locked(state: Dictionary) -> Dictionary:
 		if state["schema"] < previous["state"]["schema"]:
 			return {"status": "incompatible"}
 	var generation: int = 1 if generations.is_empty() else int(generations.back()) + 1
-	var payload := Codec.encode(state, generation)
+	var payload := _codec.encode(state, generation)
 	if payload.is_empty():
 		return {"status": "limit"}
 	var target := _directory.path_join(_filename(generation))
