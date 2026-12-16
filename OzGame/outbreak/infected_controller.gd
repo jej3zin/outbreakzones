@@ -30,16 +30,7 @@ func brain_count() -> int:
 	return _brains.size()
 
 func _approach(id: int, pixel: Vector2i, floor: int, target: Vector2i) -> void:
-	var best := Vector2i.ZERO
-	var score: int = (pixel - target).length_squared()
-	for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
-		var delta: Vector2i = direction
-		if not Movement.can_step(pixel, delta, floor):
-			continue
-		var candidate: int = (pixel + delta - target).length_squared()
-		if candidate < score:
-			best = delta
-			score = candidate
+	var best := Movement.best_cardinal_step(pixel, floor, target)
 	if best != Vector2i.ZERO:
 		_registry.move_infected_step(id, best)
 

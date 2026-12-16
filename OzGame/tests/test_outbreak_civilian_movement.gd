@@ -43,6 +43,20 @@ static func reference_step(origin: Vector2i, delta: Vector2i, floor: int) -> boo
 			return false
 	return true
 
+static func reference_steer(pixel: Vector2i, floor: int, target: Vector2i, flee: bool) -> Vector2i:
+	# R4 algorithm with exact same collision function; isolate selection ordering.
+	var best := Vector2i.ZERO
+	var score: int = (pixel-target).length_squared()
+	for direction in [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]:
+		var delta: Vector2i = direction
+		if not Move.can_step(pixel,delta,floor):
+			continue
+		var candidate: int = (pixel+delta-target).length_squared()
+		if (flee and candidate > score) or (not flee and candidate < score):
+			best = delta
+			score = candidate
+	return best
+
 func _initialize() -> void:
 	var r = Registry.new()
 	check(r.configure([2, 3, 4, 5], 10000, 7), "configure")
@@ -129,6 +143,34 @@ func _initialize() -> void:
 	var new_us: int = Time.get_ticks_usec()-start
 	check(old_hits == new_hits and new_hits == 22400, "road benchmark results identical")
 	print("OZ_MOVEMENT_FASTPATH_BENCH ",JSON.stringify({"queries":22400,"original_us":old_us,"optimized_us":new_us,"scope":"open-ground collision checks only"}))
+	# Ordered selection oracle: ties, blocked better directions, invalid origins,
+	# both floors, flee/chase, idle and map boundaries.
+	var offsets: Array[Vector2i] = [Vector2i.ZERO,Vector2i(20,0),Vector2i(-20,0),Vector2i(0,20),Vector2i(0,-20),Vector2i(20,20),Vector2i(-20,20),Vector2i(20,-20),Vector2i(-20,-20),Vector2i(3,7),Vector2i(-7,3)]
+	var steer_points: Array[Vector2i] = [Vector2i(32,32),Vector2i(511,32),Vector2i(-1025,32),Vector2i(Terrain.MIN_PIXEL+4,32),Vector2i(Terrain.MAX_PIXEL-5,32)]
+	for x in xs:
+		for y in ys:
+			steer_points.append(origin+Vector2i(x,y))
+	for point in steer_points:
+		for floor in [0,1]:
+			for offset in offsets:
+				for flee in [false,true]:
+					check(Move.best_cardinal_step(point,floor,point+offset,flee) == reference_steer(point,floor,point+offset,flee), "ordered steering oracle")
+	var steer_old_us: int
+	var steer_new_us: int
+	var checksum_old := Vector2i.ZERO
+	var checksum_new := Vector2i.ZERO
+	start = Time.get_ticks_usec()
+	for repeat in range(100):
+		for point in road:
+			checksum_old += reference_steer(point,0,point+Vector2i(30,15),repeat%2==0)
+	steer_old_us = Time.get_ticks_usec()-start
+	start = Time.get_ticks_usec()
+	for repeat in range(100):
+		for point in road:
+			checksum_new += Move.best_cardinal_step(point,0,point+Vector2i(30,15),repeat%2==0)
+	steer_new_us = Time.get_ticks_usec()-start
+	check(checksum_old == checksum_new, "steering benchmark checksum")
+	print("OZ_STEERING_PRUNE_BENCH ",JSON.stringify({"queries":22400,"original_us":steer_old_us,"optimized_us":steer_new_us,"scope":"cardinal selection on open ground; not FPS"}))
 	print("OZ_CIVILIAN_MOVEMENT_TESTS: %d checks, %d failures" % [checks, failures])
 	if failures == 0:
 		print("OZ_CIVILIAN_MOVEMENT_PASS")
