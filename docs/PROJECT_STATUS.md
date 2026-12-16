@@ -1,4 +1,10 @@
-# Estado do projeto — R10 (14/12/2026)
+# Estado do projeto — RC5 (16/12/2026)
+
+## Outbreak — estado vigente
+
+Candidata DEV consolidada a partir de R6 d3e62b2c3f48ca51efeff23059f284d1a2b22ccd; main permanece ffa8bc32e4234458101ca64f3e4e36f030717b48. Base 35 commits exclusivos/0 atrás, 79 arquivos. CI R6 6/6 PASS; R7 local RTX2050 60 FPS médios, 1%low 43,37, p95 21,735 ms, zero stalls >=100ms com VSync0. Metas de estabilidade pendentes. Candidata direta à main sem merge; smoke integrado e homologação explícita pendentes. Distribuição 0.3.0 bloqueada pela adaptação do pipeline World 0.2.0, revisão de licenças e assinatura. Ver [RC5](OUTBREAK_RC5.md).
+
+## Histórico R10 (14/12/2026)
 
 ## Baseline verificável
 - Desenvolvimento: jej3zin/outbreakzones. Legado xtaz7c/outbreakzones preservado; nenhuma sincronização de código entre motores.
