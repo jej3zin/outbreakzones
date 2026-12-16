@@ -11,6 +11,8 @@ const Population = preload("res://performance/outbreak_population.gd")
 const OutbreakProbe = preload("res://performance/outbreak_frame_probe.gd")
 const NativeProbe = preload("res://outbreak/native_play_probe.gd")
 const CombatFeedback = preload("res://outbreak/combat_feedback.gd")
+const PhaseProfile = preload("res://performance/outbreak_phase_profile.gd")
+var _phase_profile: RefCounted
 var _combat_feedback: Node2D
 var _last_attack_result: Dictionary = {}
 var _benchmark: bool = false
@@ -102,6 +104,8 @@ func _physics_process(_delta: float) -> void:
 	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
 		_finish_player_death()
 		return
+	var measuring := _phase_profile != null
+	var started: int = Time.get_ticks_usec() if measuring else 0
 	var action := _pending_save_action
 	_pending_save_action = ""
 	if action == "stairs":
@@ -112,6 +116,7 @@ func _physics_process(_delta: float) -> void:
 	if not _simulation.registry.sync_player_position(Vector2i(_player.global_position.round()), _floor):
 		_fail_preview()
 		return
+	var after_sync: int = Time.get_ticks_usec() if measuring else 0
 	if action == "save":
 		_attack_pending = false
 		_player.cancel_outbreak_dodge()
@@ -122,17 +127,35 @@ func _physics_process(_delta: float) -> void:
 		_attack_pending = false
 		_last_attack_result = _simulation.player_attack_result(_attack_cursor,_attack_directional,true)
 		_show_attack_result(_last_attack_result)
+	var before_sim: int = Time.get_ticks_usec() if measuring else 0
 	if not _simulation.tick(Terrain.chunk_at(_player.global_position)):
 		_fail_preview()
 		return
 	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
 		_finish_player_death()
 		return
+	var after_sim: int = Time.get_ticks_usec() if measuring else 0
 	_refresh()
+	var after_world: int = Time.get_ticks_usec() if measuring else 0
 	# Presentation at 10 Hz; no second registry of actor state.
 	_display_counter += 1
-	if _display_counter % Simulation.AI_INTERVAL == 0:
+	var presented := _display_counter % Simulation.AI_INTERVAL == 0
+	if presented:
 		_refresh_preview()
+	if measuring:
+		var finished := Time.get_ticks_usec()
+		var phase: int = _clock.tick_of_day()
+		var category := "regional_ai" if phase % Simulation.REGION_INTERVAL == 0 else ("ai" if phase % Simulation.AI_INTERVAL == 0 else "ordinary")
+		_phase_profile.record(category, presented, [after_sync-started, before_sim-after_sync, after_sim-before_sim, after_world-after_sim, finished-after_world, finished-started])
+
+func begin_phase_profile() -> bool:
+	if not _benchmark or _phase_profile != null or not OS.get_cmdline_user_args().has("--oz-outbreak-profile"):
+		return false
+	_phase_profile = PhaseProfile.new()
+	return true
+
+func phase_profile_report() -> Dictionary:
+	return {} if _phase_profile == null else _phase_profile.report()
 
 func _refresh() -> void:
 	super._refresh()

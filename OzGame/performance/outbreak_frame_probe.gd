@@ -5,9 +5,11 @@ var _peak_active: int = 0
 var _peak_markers: int = 0
 var _start_tick: int = -1
 var _last_tick: int = -1
+var _profile_requested: bool = false
 
 func _ready() -> void:
 	scenario = "outbreak_population_256"
+	_profile_requested = OS.get_cmdline_user_args().has("--oz-outbreak-profile")
 	super._ready()
 
 func _process(delta: float) -> void:
@@ -33,6 +35,11 @@ func _process(delta: float) -> void:
 		_last_tick = sim.clock.tick_of_day()
 		if _start_tick == -1:
 			_start_tick = _last_tick
+			if _profile_requested and not world.begin_phase_profile():
+				_finished = true
+				push_error("Outbreak phase profile initialization failed")
+				get_tree().quit(2)
+				return
 	super._process(delta)
 
 func _report() -> void:
@@ -41,4 +48,6 @@ func _report() -> void:
 		return
 	print("OZ_OUTBREAK_GRAPHICS_LOAD ",JSON.stringify({"schema":1,"records":256,"peak_active":_peak_active,
 		"peak_markers":_peak_markers,"sample_ticks":_last_tick-_start_tick}))
+	if _profile_requested:
+		print("OZ_OUTBREAK_PHASE_PROFILE ",JSON.stringify(get_parent().phase_profile_report()))
 	super._report()
