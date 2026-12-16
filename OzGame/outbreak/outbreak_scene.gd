@@ -1,6 +1,10 @@
 extends "res://world/world_scene.gd"
 ## Explicit opt-in preview. World geometry/player reused; Independent playable checkpoint profile.
 const Registry = preload("res://outbreak/civilian_registry.gd")
+const SurvivalSession = preload("res://survival/session.gd")
+const SurvivalCheckpoint = preload("res://survival/play_checkpoint.gd")
+const SurvivalCodec = preload("res://survival/play_codec.gd")
+const SurvivalSense = preload("res://outbreak/infected_perception.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
 const Simulation = preload("res://outbreak/simulation.gd")
@@ -26,6 +30,9 @@ var _attack_pending: bool = false
 var _attack_directional: bool = false
 var _attack_cursor := Vector2i.ZERO
 var _player_dead: bool = false
+var _survival: RefCounted
+var _survival_sleeping: bool = false
+const SURVIVAL_DIRECTORY: String = "user://survival-play/v1"
 
 func _ready() -> void:
 	super._ready()
@@ -74,6 +81,9 @@ func _ready() -> void:
 	_combat_feedback = CombatFeedback.new()
 	_combat_feedback.name = "CombatFeedback"
 	add_child(_combat_feedback)
+	if OS.get_cmdline_user_args().has("--oz-survival") and not _enable_survival():
+		_fail_preview()
+		return
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 	for arg in OS.get_cmdline_user_args():
@@ -128,7 +138,24 @@ func _physics_process(_delta: float) -> void:
 		_last_attack_result = _simulation.player_attack_result(_attack_cursor,_attack_directional,true)
 		_show_attack_result(_last_attack_result)
 	var before_sim: int = Time.get_ticks_usec() if measuring else 0
-	if not _simulation.tick(Terrain.chunk_at(_player.global_position)):
+	var center := Terrain.chunk_at(_player.global_position)
+	var tick_ok: bool
+	if _survival == null:
+		tick_ok = _simulation.tick(center)
+	else:
+		var sheltered: bool = _floor == 1 or not _structures.interior_id().is_empty()
+		var threatened: bool = _survival_threatened()
+		if _survival_sleeping and not _survival.can_sleep(sheltered,threatened):
+			_survival_sleeping = false
+		var activity: int = SurvivalSession.Activity.SLEEP if _survival_sleeping else _player.survival_activity()
+		if activity == SurvivalSession.Activity.SPRINT and not _survival.can_sprint():
+			activity = SurvivalSession.Activity.WALK
+		tick_ok = _simulation.tick_survival(center,_survival,activity,sheltered,_rain_preview and not sheltered,threatened)
+		if tick_ok:
+			if _survival_sleeping and not _survival.can_sleep(sheltered,_survival_threatened()):
+				_survival_sleeping = false
+			_player.set_survival_controls(_survival.can_sprint(),_survival_sleeping)
+	if not tick_ok:
 		_fail_preview()
 		return
 	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
@@ -165,13 +192,18 @@ func capture_play_state() -> Dictionary:
 	if _simulation.clock == null or _attack_pending:
 		return {}
 	var camera = _player.get_node("FollowCamera")
-	return Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
+	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
+	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
 
 func restore_play_state(state: Dictionary) -> bool:
-	if state.get("schema") != 3:
-		return false
-	var session := Checkpoint.restore(state)
+	var session: Dictionary
+	if _survival == null:
+		if state.get("schema") != 3:
+			return false
+		session = Checkpoint.restore(state)
+	else:
+		session = SurvivalCheckpoint.restore(state)
 	if session.is_empty():
 		return false
 	var replacement = Simulation.new()
@@ -185,6 +217,10 @@ func restore_play_state(state: Dictionary) -> bool:
 	# All data validated above before changing the live scene. Reuse World geometry restore only, not its storage.
 	_clock = session["clock"]
 	_simulation = replacement
+	if _survival != null:
+		_survival = session["survival"]
+		_survival_sleeping = false
+		_player.set_survival_controls(_survival.can_sprint(),false)
 	super.restore_state(world)
 	_attack_pending = false
 	_pending_save_action = ""
@@ -203,6 +239,13 @@ func restore_play_state(state: Dictionary) -> bool:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark:
+		return
+	if _survival != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_G,KEY_1,KEY_2,KEY_3,KEY_H]:
+		_survival_command(event.physical_keycode)
+		get_viewport().set_input_as_handled()
+		return
+	if _survival_sleeping and event is InputEventKey and event.pressed and event.physical_keycode in [KEY_SPACE,KEY_E]:
+		get_viewport().set_input_as_handled()
 		return
 	if event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_SPACE:
 		if not _player_dead and not _simulation.clock.is_paused() and _pending_save_action.is_empty():
@@ -266,6 +309,68 @@ func _refresh_preview() -> void:
 	var player: Dictionary = registry.entity(registry.player_id())
 	_outbreak_label.text += "\nVida: %d/100 | Ataque: %d ticks | Esquiva: %d ticks" % [player["health"], player["cooldown"],_player.outbreak_dodge_remaining()]
 
+	if _survival != null:
+		var s: Dictionary = _survival.status_view()
+		var n: Dictionary = s["needs"]
+		var w: Dictionary = s["injuries"]
+		var e: Dictionary = s["exposure"]
+		var counts: Dictionary = s["pack"].get("counts",{})
+		_outbreak_label.text += "\nFome %d%% | Sede %d%% | Energia %d%% | Resist. %d%%" % [int(n["hunger"]*100.0/108000),int(n["thirst"]*100.0/108000),int(n["energy"]*100.0/108000),int(n["stamina"]*100.0/108000)]
+		_outbreak_label.text += "\nTemperatura %.1f C | Sanidade %d%% | Sangramento %d" % [e["body"]/1000.0,int(e["sanity"]*100.0/108000),w["bleeding"]]
+		_outbreak_label.text += "\nComida %d | Água %d | Bandagem %d | %s" % [counts.get("food",0),counts.get("water",0),counts.get("bandage",0),"Dormindo" if _survival_sleeping else "Acordado"]
+		_outbreak_label.text += "\nG coletar | 1 comer | 2 beber | 3 bandagem | H dormir/acordar"
+
+func _enable_survival() -> bool:
+	if _benchmark or _survival != null or _simulation.clock == null:
+		return false
+	_survival = SurvivalCheckpoint.build(_clock,_simulation.registry)
+	if _survival == null:
+		return false
+	_outbreak_store = OutbreakStore.new(SURVIVAL_DIRECTORY,SurvivalCodec)
+	_player.set_survival_controls(_survival.can_sprint(),false)
+	_save_notice.text = "Survival DEV | F5 salvar | F9 carregar"
+	return true
+
+func _survival_threatened() -> bool:
+	var registry = _simulation.registry
+	var player: Dictionary = registry.actor_view(registry.player_id())
+	if player.is_empty():
+		return true
+	for id in registry.active_ids():
+		var other: Dictionary = registry.actor_view(id)
+		if other["state"] == Registry.State.TRANSFORMED and SurvivalSense.can_sense(player["pixel"],player["floor"],other["pixel"],other["floor"],80):
+			return true
+	return false
+
+func _survival_command(key: int) -> bool:
+	if _survival == null or _player_dead or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending:
+		return false
+	var ok: bool = false
+	if key == KEY_H:
+		if _survival_sleeping:
+			_survival_sleeping = false
+			ok = true
+		elif _survival.can_sleep(_floor == 1 or not _structures.interior_id().is_empty(),_survival_threatened()):
+			_survival_sleeping = true
+			ok = true
+	elif not _survival_sleeping:
+		if key == KEY_G:
+			# Individual conserved transfers from nearby fixed DEV sources.
+			for id in [1,2]:
+				for item in SurvivalCheckpoint.ITEM_IDS:
+					if _survival.take(id,item,1):
+						ok = true
+		elif key == KEY_1:
+			ok = _survival.consume("food")
+		elif key == KEY_2:
+			ok = _survival.consume("water")
+		elif key == KEY_3:
+			ok = _survival.bandage()
+	_player.set_survival_controls(_survival.can_sprint(),_survival_sleeping)
+	_save_notice.text = "Survival: ação realizada" if ok else "Survival: ação indisponível"
+	_refresh_preview()
+	return ok
+
 func simulation() -> RefCounted:
 	return _simulation
 
@@ -276,7 +381,7 @@ func _ready_marker() -> String:
 	return "OZ_OUTBREAK_WORLD_BASE_READY"
 
 func queue_player_attack_at(cursor: Vector2i, directional: bool = false) -> bool:
-	if _benchmark or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
+	if _benchmark or _survival_sleeping or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
 		return false
 	if not Terrain.valid_chunk(Terrain.chunk_at(Vector2(cursor))):
 		return false
@@ -292,6 +397,7 @@ func _unhandled_input(event: InputEvent) -> void:
 
 func _finish_player_death() -> void:
 	_player_dead = true
+	_survival_sleeping = false
 	_attack_pending = false
 	_pending_save_action = ""
 	_combat_feedback.clear_feedback()

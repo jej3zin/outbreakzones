@@ -130,3 +130,11 @@ func restore(data: Dictionary) -> bool:
 	_injuries = injuries
 	_exposure = exposure
 	return true
+
+func owns_session(clock: RefCounted, actors: RefCounted) -> bool:
+	return _clock == clock and _actors == actors
+
+func status_view() -> Dictionary:
+	if _clock == null:
+		return {}
+	return {"needs":_needs.snapshot(),"injuries":_injuries.snapshot(),"exposure":_exposure.snapshot(),"pack":_supplies.pack_view(_actors.player_id())}
