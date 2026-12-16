@@ -1,0 +1,9 @@
+# Survival S03 — necessidades do jogador (16/12/2026)
+
+Base S02 8f160fd8ae78193830422a1980946e7e8f29fcee: core push/PR PASS, S01 245/245 e S02 117/117. S03 adiciona domínio isolado, não gameplay integrado.
+
+- Relógio existente é autoridade única; cursor absoluto dia*ticks/dia+tick evita duplicação de avanço, atravessa meia-noite, rejeita retrocesso e lote >1 dia. A integração futura chama sync com atividade real a cada tick simulado. Nenhum relógio novo, timer de parede ou avanço por frame. Pausa não altera necessidades, consumo bloqueado.
+- Quatro indicadores inteiros 0..108000 (unidades DEV): fome/sede crescem, energia diminui durante vigília, resistência recupera em repouso/caminhada e cai ao correr. Taxas provisórias: fome 1/2/3, sede 2/3/4, energia -1/-2/-3, resistência +20/+4/-30 por tick repouso/caminhada/corrida. Sem sono implementado; energia não é resistência. can_sprint consulta energia/resistência e relógio, ainda não restringe movimento real.
+- Consumo de uma unidade real food/water da mochila S02, somente mesmo registro de jogador vivo, relógio sincronizado/não pausado, necessidade positiva. Débito validado antes da redução (27000/36000 unidades); falha não altera os dois estados. Sem recursos grátis, sem consumo de outros itens. consume_supply é primitiva interna, não expor diretamente à UI.
+- Snapshot schema 1 com ID, cursor e quatro atributos; restore estrito no mesmo clock/owner, sem mutação parcial. Deve integrar checkpoint atômico de Survival em S07. Não altera save schema 3, não cria segunda saúde; ferimentos, dano por privação, sono, temperatura, sanidade e demais atributos ainda pendentes. Valores e efeitos são propostas de balanceamento, não definições finais.
+- Testes de taxas, saturação, pause, repetição, equivalência lote/ticks, meia-noite, rewind, restauração, consumo real/estoque vazio/autoridade/morte. Core CI obrigatório. Sem mudança de versão, merge, tag ou publicação.

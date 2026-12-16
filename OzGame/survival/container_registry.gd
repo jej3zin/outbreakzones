@@ -92,3 +92,19 @@ func snapshot() -> Dictionary:
 		var record: Dictionary = _containers[id]
 		rows.append({"id": id, "pixel": record["pixel"], "floor": record["floor"], "inventory": record["inventory"].snapshot()})
 	return {"schema": 1, "owner": _owner, "pack": _pack.snapshot(), "containers": rows}
+
+func owns_registry(actors: RefCounted) -> bool:
+	return _sealed and _registry == actors
+
+func consume_supply(actor_id: int, item_id: String) -> bool:
+	# Internal transaction for the Survival needs command; not exposed to UI.
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if item_id != "food" and item_id != "water":
+		return false
+	var changes: Dictionary = {}
+	changes[item_id] = -1
+	return _pack.apply(changes)
