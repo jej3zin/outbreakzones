@@ -46,3 +46,19 @@ static func can_step(origin: Vector2i, delta: Vector2i, floor: int) -> bool:
 		if not walkable(origin + unit * i, floor):
 			return false
 	return true
+
+static func best_cardinal_step(pixel: Vector2i, floor: int, target: Vector2i, flee: bool = false) -> Vector2i:
+	# Same ordered greedy selection. Only a strictly better score can replace
+	# the current best, so testing collision for inferior candidates is redundant.
+	var best := Vector2i.ZERO
+	var score: int = (pixel - target).length_squared()
+	for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
+		var delta: Vector2i = direction
+		var candidate: int = (pixel + delta - target).length_squared()
+		if (flee and candidate <= score) or (not flee and candidate >= score):
+			continue
+		if not can_step(pixel, delta, floor):
+			continue
+		best = delta
+		score = candidate
+	return best

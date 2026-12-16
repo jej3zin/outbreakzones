@@ -155,16 +155,7 @@ func steer(id: int, target: Vector2i) -> bool:
 	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
 		return false
 	var pixel: Vector2i = r["pixel"]
-	var best := Vector2i.ZERO
-	var score: int = (pixel - target).length_squared()
-	for direction in [Vector2i.RIGHT, Vector2i.DOWN, Vector2i.LEFT, Vector2i.UP]:
-		var delta: Vector2i = direction
-		if not Movement.can_step(pixel, delta, int(r["floor"])):
-			continue
-		var candidate: int = (pixel + delta - target).length_squared()
-		if (r["state"] == State.ROUTINE and candidate < score) or (r["state"] == State.FLEE and candidate > score):
-			best = delta
-			score = candidate
+	var best := Movement.best_cardinal_step(pixel, int(r["floor"]), target, r["state"] == State.FLEE)
 	return move_step(id, best)
 
 func expose(id: int) -> bool:
