@@ -182,3 +182,15 @@ func visual_sources(floor: int) -> Array[Dictionary]:
 			continue
 		result.append({"id":id,"pixel":row["pixel"],"counts":counts,"accessible":can_access(_owner,id)})
 	return result
+
+# Internal Shelter transaction. Only the trusted placement adapter calls this
+# after checking geometry, range and occupancy; never expose to UI.
+func build_structure(actor_id: int, construction: RefCounted, cell: Vector3i, kind: String) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
+		return false
+	return construction.build(_pack, cell, kind)
