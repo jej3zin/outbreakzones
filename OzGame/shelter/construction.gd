@@ -16,6 +16,7 @@ const REPAIR_HP: int = 25
 const DAILY_WEAR: int = 2
 const MAX_ELAPSED_DAYS: int = 365
 var _health: Dictionary = {}
+var _open_gates: Dictionary = {}
 var _configured: bool = false
 var _allowed: Dictionary = {}
 var _structures: Dictionary = {}
@@ -77,6 +78,7 @@ func damage(cell: Variant, amount: Variant) -> bool:
 	if remaining == 0:
 		_structures.erase(cell)
 		_health.erase(cell)
+		_open_gates.erase(cell)
 	else:
 		_health[cell] = remaining
 	return true
@@ -112,5 +114,29 @@ func repair(inventory: RefCounted, cell: Variant) -> bool:
 func durability_view() -> Dictionary:
 	var rows: Dictionary = {}
 	for cell in _structures:
-		rows[cell] = {"kind":_structures[cell],"hp":health_at(cell)}
+		rows[cell] = {"kind":_structures[cell],"hp":health_at(cell),"open":gate_is_open(cell)}
 	return rows
+
+func gate_is_open(cell: Vector3i) -> bool:
+	return _open_gates.has(cell)
+
+# Trusted adapter checks actor reach and occupancy before closing.
+func set_gate(cell: Variant, opened: Variant) -> bool:
+	if typeof(cell) != TYPE_VECTOR3I or typeof(opened) != TYPE_BOOL or kind_at(cell) != "gate":
+		return false
+	if gate_is_open(cell) == opened:
+		return false
+	if opened:
+		_open_gates[cell] = true
+	else:
+		_open_gates.erase(cell)
+	return true
+
+func blocks(cell: Vector3i) -> bool:
+	return _structures.has(cell) and not gate_is_open(cell)
+
+func projection_view() -> Dictionary:
+	var result := snapshot()
+	for cell in _open_gates:
+		result[cell] = "gate_open"
+	return result
