@@ -189,3 +189,29 @@ func first_attackable_obstacle(origin: Vector2i, floor: int, remembered: Vector2
 				var face := Vector2(clampf(origin.x,bounds.position.x,bounds.end.x),clampf(origin.y,bounds.position.y,bounds.end.y))
 				return cell if Vector2(origin).distance_squared_to(face) <= reach*reach else NO_OBSTACLE
 	return NO_OBSTACLE
+
+# Loader receives only the already validated, restored Shelter supplies.
+# An open gate may contain an actor; closed obstacles cannot overlap actors.
+# Resources retain their trusted topology even when a container is empty.
+func restore_structures(rows: Dictionary, supplies_state: Dictionary) -> bool:
+	if _actors == null or not _site.snapshot().is_empty() or rows.size() > Construction.MAX_STRUCTURES:
+		return false
+	if typeof(supplies_state.get("containers")) != TYPE_ARRAY:
+		return false
+	for cell in rows:
+		if typeof(cell) != TYPE_VECTOR3I or not allowed_cell(cell):
+			return false
+		var row: Variant = rows[cell]
+		if typeof(row) != TYPE_DICTIONARY or typeof(row.get("open")) != TYPE_BOOL:
+			return false
+		for source in supplies_state["containers"]:
+			if source["floor"] == cell.z and footprint(cell).grow(CLEARANCE).has_point(Vector2(source["pixel"])):
+				return false
+		if row["open"]:
+			continue
+		for id in _actors.all_ids():
+			var actor: Dictionary = _actors.actor_view(id)
+			var radius: int = CLEARANCE if id == _actors.player_id() else Movement.RADIUS
+			if actor["floor"] == cell.z and footprint(cell).grow(radius).has_point(Vector2(actor["pixel"])):
+				return false
+	return _site.restore_durability(rows)
