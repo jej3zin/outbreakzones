@@ -1,0 +1,7 @@
+# Shelter H02a — posicionamento e materiais
+
+Base H01 c0bccb40d06b379ce402828228423ade277c4874, PR #90, CI core 538/538 PASS. H02a isola regras de terreno e acesso ao inventário real. Área DEV de 4x4 chunks centrais; somente térreo, grama, terra e estacionamento; vias, calçadas, edifícios e margem de 8 px excluídos. Alcance 64 px com linha livre pela geometria estática existente. Rejeita atores e recipientes inclusive vazios na área expandida. Valida sessão alinhada, jogador vivo, não pausado e registro de atores correto. Débito usa a mochila selada existente, não cópia nem inventário novo. Sem alteração de schema, topologia Survival ou versões.
+
+Limites e custos provisórios. Construções ainda não são corpos físicos e não bloqueiam navegação/percepção; não expor comandos à interface antes da integração completa. O estoque Survival atual contém apenas uma madeira e nenhuma pedra; capacidade de 5000 ml não comporta os 5300 ml do muro. H02b precisa de política de suprimentos e capacidade própria de Shelter e integração de cena protegida; H04 deve persistir construção e inventário juntos, nunca permitir F5/F9 de Survival com construções ativas. Não migrar saves antigos automaticamente. Testes H02a com suprimentos fixture legítimos, sem afirmar jogabilidade final.
+
+H01 538 verificações aprovadas no CI core; demais workflows H01 ainda em execução no momento da criação. H02a aguarda novo CI. Sem merge/tag/publicação.
