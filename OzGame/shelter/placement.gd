@@ -61,7 +61,7 @@ func can_place(supplies: RefCounted, cell: Variant) -> bool:
 	var owner: Dictionary = _actors.actor_view(_actors.player_id())
 	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE:
 		return false
-	if not Sense.can_sense(owner["pixel"], owner["floor"], center(cell), cell.z, REACH):
+	if not _can_interact(owner,cell):
 		return false
 	var blocked := footprint(cell).grow(CLEARANCE)
 	for id in _actors.all_ids():
@@ -91,7 +91,7 @@ func repair(supplies: RefCounted, cell: Variant) -> bool:
 	var owner: Dictionary = _actors.actor_view(_actors.player_id())
 	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE:
 		return false
-	if not Sense.can_sense(owner["pixel"],owner["floor"],center(cell),cell.z,REACH):
+	if not _can_interact(owner,cell):
 		return false
 	return supplies.repair_structure(_actors.player_id(),_site,cell)
 
@@ -105,3 +105,58 @@ func wear_days(days: Variant) -> bool:
 
 func durability_view() -> Dictionary:
 	return _site.durability_view()
+
+# Bounded local query: at most nine cells per point. Uses the same full-tile
+# footprint as the physical projection. Existing static geometry stays intact.
+func blocked_at(pixel: Vector2i, floor: int, radius: int = Movement.RADIUS, ignore: Vector3i = Vector3i(0,0,-1)) -> bool:
+	if floor != 0:
+		return false
+	if radius < 0 or radius > CLEARANCE:
+		return true
+	if not Movement.in_world(pixel):
+		return true
+	var tile := Vector2i(floori(float(pixel.x)/Terrain.TILE_SIZE),floori(float(pixel.y)/Terrain.TILE_SIZE))
+	for y in range(tile.y-1,tile.y+2):
+		for x in range(tile.x-1,tile.x+2):
+			var cell := Vector3i(x,y,0)
+			if cell != ignore and _site.blocks(cell) and footprint(cell).grow(radius).has_point(Vector2(pixel)):
+				return true
+	return false
+
+func _clear_line(origin: Vector2i, target: Vector2i, floor: int, ignore: Vector3i) -> bool:
+	var delta := target-origin
+	var steps: int = maxi(absi(delta.x),absi(delta.y))
+	for i in range(steps+1):
+		var point := origin
+		if steps > 0:
+			point += Vector2i(roundi(float(delta.x)*i/steps),roundi(float(delta.y)*i/steps))
+		if blocked_at(point,floor,Movement.RADIUS,ignore):
+			return false
+	return true
+
+func _can_interact(owner: Dictionary, cell: Vector3i) -> bool:
+	return Sense.can_sense(owner["pixel"],owner["floor"],center(cell),cell.z,REACH) and _clear_line(owner["pixel"],center(cell),cell.z,cell)
+
+# Adapter for NPC movement/perception. No global state or existing AI changes.
+func can_step(origin: Vector2i, delta: Vector2i, floor: int) -> bool:
+	return Movement.can_step(origin,delta,floor) and _clear_line(origin,origin+delta,floor,Vector3i(0,0,-1))
+
+func can_sense(origin: Vector2i, origin_floor: int, target: Vector2i, target_floor: int, reach: int) -> bool:
+	return Sense.can_sense(origin,origin_floor,target,target_floor,reach) and _clear_line(origin,target,origin_floor,Vector3i(0,0,-1))
+
+func set_gate(cell: Variant, opened: Variant) -> bool:
+	if _actors == null or typeof(cell) != TYPE_VECTOR3I or typeof(opened) != TYPE_BOOL or _site.kind_at(cell) != "gate":
+		return false
+	var owner: Dictionary = _actors.actor_view(_actors.player_id())
+	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE or not _can_interact(owner,cell):
+		return false
+	if not opened:
+		var area := footprint(cell).grow(CLEARANCE)
+		for id in _actors.all_ids():
+			var actor: Dictionary = _actors.actor_view(id)
+			if not actor.is_empty() and actor["floor"] == cell.z and area.has_point(Vector2(actor["pixel"])):
+				return false
+	return _site.set_gate(cell,opened)
+
+func projection_view() -> Dictionary:
+	return _site.projection_view()
