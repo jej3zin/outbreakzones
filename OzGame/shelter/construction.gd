@@ -140,3 +140,31 @@ func projection_view() -> Dictionary:
 	for cell in _open_gates:
 		result[cell] = "gate_open"
 	return result
+
+# Trusted loader: validate every row before replacing any structural authority.
+func restore_durability(rows: Dictionary) -> bool:
+	if not _configured or rows.size() > MAX_STRUCTURES:
+		return false
+	var kinds: Dictionary = {}
+	var health: Dictionary = {}
+	var gates: Dictionary = {}
+	for cell in rows:
+		if typeof(cell) != TYPE_VECTOR3I or not _allowed.has(cell):
+			return false
+		var row: Variant = rows[cell]
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 3:
+			return false
+		if typeof(row.get("kind")) != TYPE_STRING or not MAX_HP.has(row["kind"]):
+			return false
+		if typeof(row.get("hp")) != TYPE_INT or row["hp"] <= 0 or row["hp"] > MAX_HP[row["kind"]]:
+			return false
+		if typeof(row.get("open")) != TYPE_BOOL or (row["open"] and row["kind"] != "gate"):
+			return false
+		kinds[cell] = row["kind"]
+		health[cell] = row["hp"]
+		if row["open"]:
+			gates[cell] = true
+	_structures = kinds
+	_health = health
+	_open_gates = gates
+	return true
