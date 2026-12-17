@@ -1,0 +1,7 @@
+# Shelter H03c2 — ataques estruturais
+
+Base H03c1 R1 e79ccfcc5c8f127968379aad6785856ec6ffdf14 (PR #95), push 50064154500 e PR 50064164461 success; 697 verificações Shelter sem falhas.
+
+Infectados com memória de alvo percebido, em LOST, podem golpear o primeiro obstáculo fechado ao longo da linha estática livre para a posição lembrada. Consulta limitada pela distância de percepção; alcance medido à face do tile, não ao centro. Registro revalida ator ativo/transformado, obstáculo, distância e cooldown antes de usar dano e intervalo já configurados para combate. Nenhuma nova percepção através de muros, memória não renovada por golpe, nenhum ataque a portão aberto, nenhuma ação adicional após resolução. Ataques a estruturas não entram no retorno legado de golpes contra atores. Dois infectados podem danificar a mesma estrutura; destruição remove HP e estado de portão. Decisões transitórias não são persistidas nem repetidas na restauração. Projeção física deve ser atualizada pelo futuro adaptador de cena.
+
+Teste novo cobre alcance à face, dois atacantes, memória, intervalo compartilhado, abertura, destruição e retorno à perseguição; teste H03c1 ampliado para confirmar dano após fechamento. Sem pathfinding global, scheduler extra, scene jogável ou save. O próximo gate H04 será persistência composta incluindo estado estrutural, inventário, atores, IA e relógio. CI H03c2 pendente; main/tag/release intactas.
