@@ -165,3 +165,20 @@ func empty_candidate() -> RefCounted:
 	if not result.seal():
 		return null
 	return result
+
+# Detached presentation projection, never a resource or interaction authority.
+func visual_sources(floor: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed:
+		return result
+	var ids: Array = _containers.keys()
+	ids.sort()
+	for id in ids:
+		var row: Dictionary = _containers[id]
+		if row["floor"] != floor:
+			continue
+		var counts: Dictionary = row["inventory"].snapshot()["counts"]
+		if counts.is_empty():
+			continue
+		result.append({"id":id,"pixel":row["pixel"],"counts":counts,"accessible":can_access(_owner,id)})
+	return result

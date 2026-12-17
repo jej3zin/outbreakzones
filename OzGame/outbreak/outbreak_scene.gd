@@ -6,6 +6,7 @@ const SurvivalCheckpoint = preload("res://survival/play_checkpoint.gd")
 const SurvivalCodec = preload("res://survival/play_codec.gd")
 const SurvivalNativeProbe = preload("res://survival/native_play_probe.gd")
 const SurvivalSense = preload("res://outbreak/infected_perception.gd")
+const LootVisual = preload("res://survival/loot_visual.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
 const Simulation = preload("res://outbreak/simulation.gd")
@@ -33,6 +34,7 @@ var _attack_cursor := Vector2i.ZERO
 var _player_dead: bool = false
 var _survival: RefCounted
 var _survival_sleeping: bool = false
+var _loot_markers: Dictionary = {}
 const SURVIVAL_DIRECTORY: String = "user://survival-play/v1"
 
 func _ready() -> void:
@@ -322,6 +324,7 @@ func _refresh_preview() -> void:
 	_outbreak_label.text += "\nVida: %d/100 | Ataque: %d ticks | Esquiva: %d ticks" % [player["health"], player["cooldown"],_player.outbreak_dodge_remaining()]
 
 	if _survival != null:
+		_refresh_loot()
 		var s: Dictionary = _survival.status_view()
 		var n: Dictionary = s["needs"]
 		var w: Dictionary = s["injuries"]
@@ -340,7 +343,8 @@ func _enable_survival() -> bool:
 		return false
 	_outbreak_store = OutbreakStore.new(SURVIVAL_DIRECTORY,SurvivalCodec)
 	_player.set_survival_controls(_survival.can_sprint(),false)
-	_save_notice.text = "Survival DEV | F5 salvar | F9 carregar"
+	_save_notice.text = "Survival DEV | G coletar | F5 salvar | F9 carregar"
+	_refresh_loot()
 	print("OZ_SURVIVAL_READY")
 	return true
 
@@ -454,3 +458,23 @@ func _show_attack_result(result: Dictionary) -> void:
 
 func _run_survival_native_fixture(mode: String) -> void:
 	SurvivalNativeProbe.run(self,mode)
+
+func _refresh_loot() -> void:
+	if _survival == null:
+		return
+	var present: Array[int] = []
+	for row in _survival.visual_sources(_floor):
+		var id: int = row["id"]
+		present.append(id)
+		if not _loot_markers.has(id):
+			var marker := LootVisual.new()
+			marker.name = "SurvivalLoot_%d" % id
+			get_node("Actors").add_child(marker)
+			_loot_markers[id] = marker
+		_loot_markers[id].apply_view(row)
+	for id in _loot_markers.keys():
+		if not present.has(id):
+			var marker: Node2D = _loot_markers[id]
+			marker.get_parent().remove_child(marker)
+			marker.queue_free()
+			_loot_markers.erase(id)

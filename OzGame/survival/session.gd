@@ -151,3 +151,8 @@ func status_view() -> Dictionary:
 	if _clock == null:
 		return {}
 	return {"needs":_needs.snapshot(),"injuries":_injuries.snapshot(),"exposure":_exposure.snapshot(),"pack":_supplies.pack_view(_actors.player_id())}
+
+func visual_sources(floor: int) -> Array[Dictionary]:
+	if _supplies == null:
+		return []
+	return _supplies.visual_sources(floor)
