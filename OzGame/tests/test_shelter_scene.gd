@@ -58,15 +58,27 @@ func _run() -> void:
 	check(scene.capture_play_state().is_empty(), "pending command not saved")
 	scene._physics_process(0.0)
 	check(site.durability_view().get(cell,{}).get("hp") == 150 and projection.visible_count() == 1, "queued gate construction")
+	var revision: int = site.geometry_revision()
+	check(revision > 0 and scene.get("_shelter_revision") == revision, "projection revision aligned")
+	var cursor: Node2D = scene.get_node("ShelterCursor")
+	cursor.show_cell(cell,site.structure_view(cell),true)
+	check(cursor.visible and cursor.position == Vector2(Placement.center(cell)), "cursor presentation")
 	check(survival.status_view()["pack"]["counts"] == {"wood":1}, "paid materials")
 	await physics_frame
 	await physics_frame
 	check(body.test_move(body.global_transform,Vector2(0,64)), "closed physical obstacle")
 	check(scene._shelter_command(KEY_T,cell), "open gate")
+	check(site.geometry_revision() == revision+1, "gate invalidates geometry")
+	revision = site.geometry_revision()
 	await physics_frame
 	await physics_frame
 	check(not body.test_move(body.global_transform,Vector2(0,64)), "open physical passage")
 	check(site.damage_structure(cell,35), "damage fixture")
+	check(site.geometry_revision() == revision and site.structure_view(cell)["hp"] == 115, "HP-only changes do not rebuild colliders")
+	cursor.show_cell(cell,site.structure_view(cell),true)
+	check(cursor.get("_row")["hp"] == 115, "cursor reflects damaged HP")
+	cursor.show_cell(cell,{},false)
+	check(not cursor.visible, "inactive cursor hidden")
 	check(not scene._shelter_command(KEY_R,cell), "repair requires scrap")
 	check(scene._shelter_command(KEY_T,cell), "close gate")
 	scene.set("_pending_save_action","save")
@@ -84,6 +96,7 @@ func _run() -> void:
 	scene._physics_process(0.0)
 	body.set_physics_process(false)
 	check(scene.capture_play_state() == saved and projection.visible_count() == 1, "queued F9 restores world and projection")
+	check(scene.get("_shelter_revision") == scene.get("_shelter").geometry_revision(), "restored revision refreshed")
 	await physics_frame
 	await physics_frame
 	check(body.test_move(body.global_transform,Vector2(0,64)), "restored closed collider")
