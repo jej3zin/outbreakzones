@@ -452,3 +452,13 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_structural_attacks.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-structural-attacks.log"
           grep -Fx 'OZ_SHELTER_STRUCTURAL_ATTACKS_PASS' "$RUNNER_TEMP/oz-shelter-structural-attacks.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-structural-attacks.log"; then exit 1; fi
+
+      - name: Shelter composite checkpoint and deterministic restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/play_checkpoint.gd
+          test -s OzGame/tests/test_shelter_checkpoint.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-checkpoint.log"; then exit 1; fi
