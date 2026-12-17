@@ -105,6 +105,9 @@ func _run() -> void:
 	var bad: Dictionary = saved.duplicate(true)
 	bad["shelter"]["structures"][cell]["hp"] = 999
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before, "invalid load atomic")
+	bad = saved.duplicate(true)
+	bad["territory"]["active_id"] = 999
+	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before, "invalid territory load atomic")
 	scene.set("_pending_save_action","load")
 	scene._physics_process(0.0)
 	body.set_physics_process(false)
