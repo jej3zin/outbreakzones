@@ -14,6 +14,21 @@ func check(ok: bool, label: String) -> void:
 		failures += 1
 		push_error("FAIL: " + label)
 
+# Follow the authoritative movement limit, rather than teleporting a player.
+func walk_to(actors: RefCounted, target: Vector2i) -> bool:
+	var pixel: Vector2i = actors.actor_view(1)["pixel"]
+	for i in range(256):
+		if pixel == target:
+			return true
+		var delta := target - pixel
+		if delta.x != 0:
+			pixel.x += clampi(delta.x,-8,8)
+		else:
+			pixel.y += clampi(delta.y,-8,8)
+		if not actors.sync_player_position(pixel,0):
+			return false
+	return false
+
 func _initialize() -> void:
 	call_deferred("_run")
 
@@ -29,9 +44,9 @@ func _run() -> void:
 		return
 	check(session.status_view()["pack"]["counts"].is_empty(), "no free items")
 	check(session.take(2,"wood",4) and session.take(2,"scrap",2), "source 2")
-	check(actors.sync_player_position(Vector2i(96,80),0), "reach source 3")
+	check(walk_to(actors,Vector2i(64,80)) and walk_to(actors,Vector2i(96,80)), "reach source 3 in bounded steps")
 	check(session.take(3,"wood",4) and session.take(3,"stone",2) and session.take(3,"scrap",1), "source 3")
-	check(actors.sync_player_position(Vector2i(336,80),0), "reach site")
+	check(walk_to(actors,Vector2i(336,80)), "reach site in bounded steps")
 	var site = Placement.new()
 	check(site.configure(actors), "configure site")
 	var a := Vector3i(10,3,0)
@@ -42,6 +57,10 @@ func _run() -> void:
 	check(session.build_shelter(site,c,"barricade"), "barricade")
 	check(session.status_view()["pack"]["counts"].is_empty(), "exact material conservation")
 	var state: Dictionary = site.snapshot()
+	if failures > 0:
+		print("OZ_SHELTER_PROJECTION_TESTS: %d checks, %d failures" % [checks,failures])
+		quit(1)
+		return
 	var view = ShelterProjection.new()
 	root.add_child(view)
 	check(view.sync_view(state,0) and view.visible_count() == 3, "three physical projections")
