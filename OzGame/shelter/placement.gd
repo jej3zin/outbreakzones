@@ -115,6 +115,8 @@ func blocked_at(pixel: Vector2i, floor: int, radius: int = Movement.RADIUS, igno
 		return true
 	if not Movement.in_world(pixel):
 		return true
+	if _site.structure_count() == 0:
+		return false
 	var tile := Vector2i(floori(float(pixel.x)/Terrain.TILE_SIZE),floori(float(pixel.y)/Terrain.TILE_SIZE))
 	for y in range(tile.y-1,tile.y+2):
 		for x in range(tile.x-1,tile.x+2):
@@ -124,6 +126,8 @@ func blocked_at(pixel: Vector2i, floor: int, radius: int = Movement.RADIUS, igno
 	return false
 
 func _clear_line(origin: Vector2i, target: Vector2i, floor: int, ignore: Vector3i) -> bool:
+	if floor != 0 or _site.structure_count() == 0:
+		return true
 	var delta := target-origin
 	var steps: int = maxi(absi(delta.x),absi(delta.y))
 	for i in range(steps+1):
@@ -166,7 +170,7 @@ func projection_view() -> Dictionary:
 const NO_OBSTACLE := Vector3i(0,0,-1)
 
 func first_attackable_obstacle(origin: Vector2i, floor: int, remembered: Vector2i, reach: int) -> Vector3i:
-	if floor != 0 or reach <= 0 or reach > Sense.MAX_RANGE:
+	if floor != 0 or reach <= 0 or reach > Sense.MAX_RANGE or _site.structure_count() == 0:
 		return NO_OBSTACLE
 	if not Sense.can_sense(origin,floor,remembered,floor,Sense.MAX_RANGE):
 		return NO_OBSTACLE
@@ -215,3 +219,12 @@ func restore_structures(rows: Dictionary, supplies_state: Dictionary) -> bool:
 			if actor["floor"] == cell.z and footprint(cell).grow(radius).has_point(Vector2(actor["pixel"])):
 				return false
 	return _site.restore_durability(rows)
+
+func geometry_revision() -> int:
+	return _site.geometry_revision()
+
+func structure_count() -> int:
+	return _site.structure_count()
+
+func structure_view(cell: Vector3i) -> Dictionary:
+	return _site.structure_view(cell)
