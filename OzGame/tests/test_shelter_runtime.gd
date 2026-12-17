@@ -53,11 +53,12 @@ func _initialize() -> void:
 	check(session.set_shelter_gate(site,cell,false), "close")
 	for i in range(6):
 		check(sim.tick_survival(Vector2i.ZERO,session,Session.Activity.REST,false,false,false), "closed scheduled tick")
-	check(controller.decision(2)["target_id"] == 0 and actors.actor_view(1)["health"] == 90, "closed blocks further attacks")
+	check(controller.decision(2)["target_id"] == 0 and actors.actor_view(1)["health"] == 90, "closed blocks further actor attacks")
+	check(site.durability_view()[cell]["hp"] == 138, "remembered target prompts one structural attack")
 	var civilian: int = actors.spawn_at(Vector2i(336,90))
 	check(civilian > 0 and not actors.move_step(civilian,Vector2i(0,8)), "civilian movement blocked")
 	clock.set_paused(true)
-	check(sim.tick(Vector2i.ZERO) and site.durability_view()[cell]["hp"] == 148, "pause no wear")
+	check(sim.tick(Vector2i.ZERO) and site.durability_view()[cell]["hp"] == 138, "pause no wear")
 	print("OZ_SHELTER_RUNTIME_TESTS: %d checks, %d failures" % [checks,failures])
 	if failures == 0:
 		print("OZ_SHELTER_RUNTIME_PASS")
