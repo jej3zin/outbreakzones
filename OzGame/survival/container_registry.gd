@@ -59,7 +59,7 @@ func can_access(actor_id: int, container_id: int) -> bool:
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
 		return false
 	var record: Dictionary = _containers[container_id]
-	return Sense.can_sense(actor["pixel"], actor["floor"], record["pixel"], record["floor"], ACCESS_RANGE)
+	return _registry.can_sense(actor["pixel"], actor["floor"], record["pixel"], record["floor"], ACCESS_RANGE)
 
 func take(actor_id: int, container_id: int, item_id: String, amount: Variant) -> bool:
 	if not can_access(actor_id, container_id):
