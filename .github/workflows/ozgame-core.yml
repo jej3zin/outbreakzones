@@ -511,7 +511,7 @@ jobs:
           export XDG_DATA_HOME="$RUNNER_TEMP/oz-shelter-graphics-data"
           export XDG_CONFIG_HOME="$RUNNER_TEMP/oz-shelter-graphics-config"
           export XDG_CACHE_HOME="$RUNNER_TEMP/oz-shelter-graphics-cache"
-          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' "$engine" --path OzGame --resolution 1920x1080 --fullscreen --max-fps 60 -- --oz-outbreak --oz-shelter --oz-shelter-perf 2>&1 | tee "$RUNNER_TEMP/oz-shelter-graphics.log"
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' "$engine" --audio-driver Dummy --path OzGame --resolution 1920x1080 --fullscreen --max-fps 60 -- --oz-outbreak --oz-shelter --oz-shelter-perf 2>&1 | tee "$RUNNER_TEMP/oz-shelter-graphics.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-graphics.log"; then exit 1; fi
           python3 - "$RUNNER_TEMP/oz-shelter-graphics.log" <<'PY'
           import json, sys
