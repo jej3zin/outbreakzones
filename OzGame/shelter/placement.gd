@@ -1,0 +1,83 @@
+extends RefCounted
+## H02a trusted ground placement adapter. No UI or physical bodies yet.
+const Terrain = preload("res://world/terrain.gd")
+const Layout = preload("res://world/building_layout.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
+const Sense = preload("res://outbreak/infected_perception.gd")
+const Containers = preload("res://survival/container_registry.gd")
+const Construction = preload("res://shelter/construction.gd")
+const MIN_CELL: int = -32
+const MAX_CELL: int = 31
+const REACH: int = 64
+const CLEARANCE: int = 8
+var _actors: RefCounted
+var _site = Construction.new()
+
+static func center(cell: Vector3i) -> Vector2i:
+	return Vector2i(cell.x, cell.y) * Terrain.TILE_SIZE + Vector2i.ONE * (Terrain.TILE_SIZE / 2)
+
+static func footprint(cell: Vector3i) -> Rect2:
+	return Rect2(Vector2(Vector2i(cell.x, cell.y) * Terrain.TILE_SIZE), Vector2.ONE * Terrain.TILE_SIZE)
+
+static func allowed_cell(cell: Vector3i) -> bool:
+	if cell.z != 0 or cell.x < MIN_CELL or cell.x > MAX_CELL or cell.y < MIN_CELL or cell.y > MAX_CELL:
+		return false
+	var tile: int = Terrain.tile_at(Vector2i(cell.x, cell.y))
+	if tile not in [Terrain.Terrain.GRASS, Terrain.Terrain.GRASS_ALT, Terrain.Terrain.DIRT, Terrain.Terrain.PARKING]:
+		return false
+	var pixel := center(cell)
+	if not Movement.walkable(pixel, 0):
+		return false
+	var building: Dictionary = Layout.descriptor(Terrain.chunk_at(Vector2(pixel)))
+	if not building.is_empty():
+		var bounds := Rect2(Vector2(building["origin"]), Vector2(Layout.SIZE))
+		if bounds.intersects(footprint(cell).grow(CLEARANCE), true):
+			return false
+	return true
+
+func configure(actors: RefCounted) -> bool:
+	if _actors != null or not actors is Registry or actors.player_id() <= 0:
+		return false
+	var cells: Array = []
+	for y in range(MIN_CELL, MAX_CELL + 1):
+		for x in range(MIN_CELL, MAX_CELL + 1):
+			var cell := Vector3i(x, y, 0)
+			if allowed_cell(cell):
+				cells.append(cell)
+	if not _site.configure(cells):
+		return false
+	_actors = actors
+	return true
+
+func owns_registry(actors: RefCounted) -> bool:
+	return _actors != null and _actors == actors
+
+func can_place(supplies: RefCounted, cell: Variant) -> bool:
+	if _actors == null or not supplies is Containers or not supplies.owns_registry(_actors) or typeof(cell) != TYPE_VECTOR3I:
+		return false
+	if not allowed_cell(cell) or not _site.kind_at(cell).is_empty():
+		return false
+	var owner: Dictionary = _actors.actor_view(_actors.player_id())
+	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE:
+		return false
+	if not Sense.can_sense(owner["pixel"], owner["floor"], center(cell), cell.z, REACH):
+		return false
+	var blocked := footprint(cell).grow(CLEARANCE)
+	for id in _actors.all_ids():
+		var actor: Dictionary = _actors.actor_view(id)
+		if not actor.is_empty() and actor["floor"] == cell.z and blocked.has_point(Vector2(actor["pixel"])):
+			return false
+	# Include empty containers; their topology is persistent.
+	for row in supplies.snapshot()["containers"]:
+		if row["floor"] == cell.z and blocked.has_point(Vector2(row["pixel"])):
+			return false
+	return true
+
+func build(supplies: RefCounted, cell: Variant, kind: String) -> bool:
+	if not can_place(supplies, cell):
+		return false
+	return supplies.build_structure(_actors.player_id(), _site, cell, kind)
+
+func snapshot() -> Dictionary:
+	return _site.snapshot()
