@@ -206,3 +206,6 @@ func _shelter_day_boundary(previous_day: int) -> bool:
 		return true
 	# Called only after the one authoritative tick; one day at midnight.
 	return clock.day_index() == previous_day+1 and _shelter_site.wear_days(1)
+
+func owns_shelter(site: RefCounted) -> bool:
+	return _shelter_site != null and _shelter_site == site
