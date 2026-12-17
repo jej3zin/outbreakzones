@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { invoke } from "@tauri-apps/api/core";
 
 type Phase = "missing" | "available" | "running" | "stopping" | "exited" | "recovery_required";
-type GameMode = "foundation" | "world" | "outbreak";
-const modeLabels: Record<GameMode, string> = { foundation: "Foundation", world: "World DEV", outbreak: "Outbreak DEV" };
+type GameMode = "foundation" | "world" | "outbreak" | "survival";
+const modeLabels: Record<GameMode, string> = { foundation: "Foundation", world: "World DEV", outbreak: "Outbreak DEV", survival: "Survival DEV" };
 type GameStatus = { phase: Phase; mode: GameMode; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string; diagnostics_path: string; recovery_marker: string; diagnostics_warning: string | null };
 const labels: Record<Phase, string> = {
   missing: "Instalação local ausente ou inválida",
@@ -72,13 +72,13 @@ export default function App() {
 
   return (
     <main>
-      <header><span>OUTBREAK ZONES</span><span>FOUNDATION / WORLD / OUTBREAK</span></header>
+      <header><span>OUTBREAK ZONES</span><span>FOUNDATION / WORLD / OUTBREAK / SURVIVAL</span></header>
       <section>
         <p className="eyebrow">OZLAUNCHER</p>
         <h1>Iniciar OzGame</h1>
         <p>Execução local, independente e sem conexão obrigatória.</p>
         <div className="mode-picker" role="group" aria-label="Modo de jogo">
-          {(["foundation", "world", "outbreak"] as const).map((mode) => (
+          {(["foundation", "world", "outbreak", "survival"] as const).map((mode) => (
             <button key={mode} className={status?.mode === mode ? "" : "secondary"}
               aria-pressed={status?.mode === mode}
               disabled={busy || !status || active || status.phase === "recovery_required"}
@@ -87,7 +87,7 @@ export default function App() {
             </button>
           ))}
         </div>
-        <p>{status?.mode === "outbreak" ? "Preview Outbreak: infecção, NPCs, combate e saves separados. SHA-256 conferido antes de iniciar. Sem assinatura de produção." : status?.mode === "world" ? "Preview do mundo: SHA-256 conferido antes de iniciar. Sem assinatura de produção." : "Cenário Foundation: arquivos locais sem verificação de assinatura."}</p>
+        <p>{status?.mode === "survival" ? "Preview Survival: inventário, necessidades, ferimentos, sono e clima. Saves independentes. SHA-256 conferido antes de iniciar. Sem assinatura de produção." : status?.mode === "outbreak" ? "Preview Outbreak: infecção, NPCs, combate e saves separados. SHA-256 conferido antes de iniciar. Sem assinatura de produção." : status?.mode === "world" ? "Preview do mundo: SHA-256 conferido antes de iniciar. Sem assinatura de produção." : "Cenário Foundation: arquivos locais sem verificação de assinatura."}</p>
         <div className="status" role="status">
           <strong>{status ? labels[status.phase] : "Consultando ambiente..."}</strong>
           {status?.pid != null && <p>Processo: {status.pid}</p>}

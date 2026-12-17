@@ -1,6 +1,7 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
 const Clock = preload("res://core/world_clock.gd")
+const SurvivalSession = preload("res://survival/session.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
 const Controller = preload("res://outbreak/infected_controller.gd")
@@ -71,6 +72,26 @@ func tick(center: Vector2i) -> bool:
 		return true
 	if not clock.advance_ticks():
 		return false
+	return _after_clock_tick(center)
+
+func tick_survival(center: Vector2i, survival: RefCounted, activity: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
+	if clock == null or clock.is_paused() or not Terrain.valid_chunk(center) or not survival is SurvivalSession or not survival.owns_session(clock,registry):
+		return false
+	if not survival.step_world(activity,Terrain.SEED,sheltered,wet,threatened):
+		return false
+	var actor: Dictionary = registry.actor_view(registry.player_id())
+	if actor["state"] == Registry.State.DEAD:
+		regions.refresh()
+		return true
+	var hp: int = actor["health"]
+	if not _after_clock_tick(center):
+		return false
+	actor = registry.actor_view(registry.player_id())
+	if actor["state"] == Registry.State.ROUTINE and actor["health"] < hp:
+		return survival.observe_hit()
+	return true
+
+func _after_clock_tick(center: Vector2i) -> bool:
 	registry.sync_active(center)
 	registry.advance_ticks(1)
 	var phase: int = clock.tick_of_day()

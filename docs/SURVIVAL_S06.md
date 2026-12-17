@@ -1,0 +1,9 @@
+# Survival S06 — exposição climática, temperatura e sanidade (16/12/2026)
+
+Base S05 6501341ccb5f69192bbef0f02e61aea644564344: core CI PASS. S06 isolada; sem mudanças na versão, scene tree, World ou saves existentes.
+
+- Exposição usa o mesmo relógio e registro autoritativos; sync recebe temperatura ambiente inteira em décimos de grau (-500..600), abrigo, umidade/roupa molhada e ameaça como sinais booleanos de simulação confiável, não parâmetros de UI. Umidade não é apagada automaticamente ao entrar em abrigo.
+- Temperatura corporal DEV em milésimos de grau, inicial 37000, limitada a 31000..43000. Alvo = 37000 + (ambiente-200)*15, desvio pela metade se abrigado, -1500 se molhado, saturado. Aproximação de uma unidade por tick sem ultrapassar o alvo. Frio <=35000, calor >=39000. Valores são parâmetros de jogo, não modelo clínico.
+- Sanidade 0..108000: ameaça -8/tick, alvo térmico extremo -2/tick, molhado -1/tick, cumulativos. Sem esses estressores, abrigo recupera +3/tick; ambiente aberto neutro mantém. Taxas dependem dos sinais constantes no intervalo, preservando equivalência exata entre lotes e ticks. Estado de tensão <=27000; can_sprint bloqueia temperatura extrema ou sanidade <=10800, além de morte, pausa e cursor desatualizado. Integrar com gates Needs/Injuries em S07.
+- Não cria segundo HP nem altera fome, sede ou energia nesta etapa. Clima real, roupa, secagem, fogueira, abrigo geométrico, ameaça pela IA, efeitos audiovisuais e dano por exposição ainda dependem de integração/balanceamento. Não simula diagnósticos de saúde mental.
+- Snapshot schema 1, restore único e estrito em domínio novo, vivo, mesmo owner e clock. Checkpoint composto e autoridade dos sinais ambientais em S07. Testes de extremos, conservação temporal, sessão, pausa, morte, saturação, restore e equivalência de lotes/meia-noite; gate core CI. Sem merge ou publicação.

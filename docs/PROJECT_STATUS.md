@@ -1,3 +1,9 @@
+# Estado do projeto — Survival 0.4.0 (17/12/2026)
+
+Candidata de distribuição DEV baseada na PR #88, head `99c2735d784ac9164b96897f6ce644347d139bae`, build homologado `fa17dedc2fcbc44263e2e16bef0a6e5f4a7ccf51`. Main de base `cb7c3ab14b10146a4236900176461cb9f8957d81`. 8/8 workflows, 4525 verificações Survival, 34/34 verificações funcionais locais acumuladas (R1/R2 na RC4 original, demais na R2.1). R5.3: 216 amostras de 60 FPS e uma de 61, sem erros, VSync desativado, limite 60, Linux RTX 2050. PASS condicionado à configuração testada; causa gráfica não comprovada. Metadados e pacote em preparação, novo CI e aceite da revisão final pendentes. Distribuição pública bloqueada por clearance, assinatura e aprovação exata. Veja [Survival release](SURVIVAL_RELEASE_0_4_0.md).
+
+## Histórico preservado
+
 # Estado do projeto — RC5 (16/12/2026)
 
 ## Outbreak — estado vigente

@@ -1,0 +1,7 @@
+# Survival S02 — recipientes e coleta (16/12/2026)
+
+Base S01 6b13b9070cff4fd8d41275c5d89a57aaeb8a5e96: core push/PR PASS, 245 checks. Demais gates ainda pendentes na consulta. S02 é contrato de domínio, não cena jogável.
+
+Implementado registro limitado a 64 recipientes estáticos, IDs estáveis, mochila do jogador vinculada ao ID real da Registry, inicialização de recursos somente antes de seal. Comandos take/deposit verificam proprietário, jogador vivo, posição/andar atual, distância máxima provisória 32px e linha livre via Sense existente. Transações usam Inventory.transfer_to, preservam quantidades e rejeitam integralmente falhas em origem/destino. Consultas de recipientes só dentro de acesso; snapshots internos independentes, sem referências mutáveis. Não há loot procedural, respawn, spawn arbitrário, NPCs coletando, recipientes móveis, reservas, UI, restauração de disco ou migração de saves nesta etapa. Snapshot é projeção de domínio para persistência futura; restore deverá validar posição/ID/capacidade/catálogo e combinar atomicamente com Outbreak. Limite e alcance DEV provisórios. A autoridade de comandos/pausa e o ciclo de sessão serão conectados na integração, não chamar take/deposit de UI não validada. Sem mudança de Outbreak.
+
+Testes: fontes vazias/cheias, conservação, transferência reversível, proprietário, distância atual, parede e andar, morte, ausência de criação após seal, limite de recipientes, aliases. Gate core obrigatório na branch survival. Sem merge e sem alteração de versão/tag.

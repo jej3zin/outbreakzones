@@ -389,3 +389,17 @@ func player_combat_reach() -> int:
 	if not combat_configured() or _player_id == 0:
 		return 0
 	return mini(Sense.MAX_RANGE,maxi(combat_reach(),PLAYER_MIN_REACH))
+
+# Trusted Survival simulation only. Do not expose as a player command.
+func apply_survival_damage(actor_id: int, amount: Variant) -> bool:
+	if actor_id <= 0 or actor_id != _player_id or not _records.has(actor_id):
+		return false
+	if typeof(amount) != TYPE_INT or amount <= 0 or amount > MAX_HEALTH:
+		return false
+	var r: Dictionary = _records[actor_id]
+	if r["state"] != State.ROUTINE:
+		return false
+	r["health"] = maxi(0, int(r["health"]) - int(amount))
+	if r["health"] == 0:
+		mark_dead(actor_id)
+	return true

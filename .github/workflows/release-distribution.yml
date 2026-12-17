@@ -9,6 +9,8 @@ on:
       - "scripts/verify_world_version.py"
       - "scripts/verify_outbreak_version.py"
       - "scripts/test_outbreak_version.py"
+      - "scripts/verify_survival_version.py"
+      - "scripts/test_survival_version.py"
       - "scripts/stage_outbreak_preview.py"
       - "OzTools/release-proof/**"
       - "OzGame/**"
@@ -64,9 +66,9 @@ jobs:
           name: OzLauncher-DEV-windows-2025-${{ github.sha }}
           path: inputs/OzLauncher-windows
       - run: python3 -m unittest discover -s scripts -p test_package_release.py -v
-      - run: python3 -m unittest discover -s scripts -p test_outbreak_version.py -v
-      - run: python3 scripts/verify_outbreak_version.py
-      - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA" --outbreak
+      - run: python3 -m unittest discover -s scripts -p test_survival_version.py -v
+      - run: python3 scripts/verify_survival_version.py
+      - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA" --survival
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: OZ-R5-license-inventory
@@ -111,7 +113,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "v0.3.0"
+          test "$GITHUB_REF_NAME" = "v0.4.0"
           test "$RELEASE_APPROVED" = "$GITHUB_SHA"
           # Separate explicit clearance for licensing, runtime acceptance and signing policy.
           test "$DISTRIBUTION_CLEARANCE" = "$GITHUB_SHA"
@@ -128,7 +130,7 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"; then
             jq -e '.isDraft and (.assets | length == 0)' "$RUNNER_TEMP/release.json"
           else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --notes "Outbreak 0.3.0 portable packages. Linux: homologated only after explicit owner clearance. Windows: experimental graphical support; native automated validation required. Manual installation; verify signed checksums. Revision: $GITHUB_SHA"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --notes "Survival 0.4.0 portable DEV packages (four modes). Linux/NVIDIA fallback: --disable-vsync --max-fps 60. Linux: homologated only after explicit owner clearance. Windows: experimental graphical support; native automated validation required. Manual installation; verify signed checksums. Revision: $GITHUB_SHA"
           fi
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" ./*
           mkdir "$RUNNER_TEMP/verify-release"

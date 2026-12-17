@@ -46,8 +46,8 @@ class PackageTests(unittest.TestCase):
             names = sorted([exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"])
             (folder / "SHA256SUMS.txt").write_text("".join(f"{package.digest(folder / name)}  {name}\n" for name in names), encoding="ascii")
 
-    def run_pack(self, revision=REV, world=False, outbreak=False):
-        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else []) + (["--outbreak"] if outbreak else [])):
+    def run_pack(self, revision=REV, world=False, outbreak=False, survival=False):
+        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else []) + (["--outbreak"] if outbreak else []) + (["--survival"] if survival else [])):
             package.main()
 
     def test_four_archives_and_checksums(self):
@@ -108,6 +108,49 @@ class PackageTests(unittest.TestCase):
         for line in (self.out / "SHA256SUMS.txt").read_text().splitlines():
             digest, name = line.split("  ", 1)
             self.assertEqual(package.digest(self.out / name), digest)
+
+    def test_survival_archives_preserve_manifest_and_modes(self):
+        self.world_inputs()
+        self.run_pack(survival=True)
+        for platform, extension in (("linux", ".tar.gz"), ("windows", ".zip")):
+            folder = self.inputs / f"OzGame-{platform}"
+            path = self.out / f"OzGame-{platform}-x86_64{extension}"
+            exe = "OzGame.exe" if platform == "windows" else "OzGame"
+            names = (exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt", "SHA256SUMS.txt")
+            if platform == "linux":
+                with tarfile.open(path) as archive:
+                    for name in names:
+                        self.assertEqual(archive.extractfile(name).read(), (folder / name).read_bytes())
+                    self.assertEqual(archive.getmember(exe).mode, 0o755)
+                    instructions = archive.extractfile("INSTALL.txt").read().decode()
+            else:
+                with zipfile.ZipFile(path) as archive:
+                    self.assertIsNone(archive.testzip())
+                    for name in names:
+                        self.assertEqual(archive.read(name), (folder / name).read_bytes())
+                    instructions = archive.read("INSTALL.txt").decode()
+            for marker in ("Survival 0.4.0", "versions/survival-dev", "-- --oz-outbreak --oz-survival",
+                           "-- --oz-world", "--disable-vsync --max-fps 60", "experimental", "VSync remains enabled"):
+                self.assertIn(marker, instructions)
+        self.assertEqual(len(list(self.out.iterdir())), 5)
+        for line in (self.out / "SHA256SUMS.txt").read_text().splitlines():
+            digest, name = line.split("  ", 1)
+            self.assertEqual(package.digest(self.out / name), digest)
+
+    def test_survival_wrong_revision_rejected(self):
+        self.world_inputs()
+        with self.assertRaises(ValueError):
+            self.run_pack("b" * 40, survival=True)
+
+    def test_survival_tampered_game_rejected(self):
+        self.world_inputs()
+        (self.inputs / "OzGame-linux/OzGame.pck").write_bytes(b"tampered")
+        with self.assertRaises(ValueError):
+            self.run_pack(survival=True)
+
+    def test_survival_incompatible_modes_rejected(self):
+        with self.assertRaises(SystemExit):
+            self.run_pack(outbreak=True, survival=True)
 
     def test_outbreak_wrong_revision_rejected(self):
         self.world_inputs()

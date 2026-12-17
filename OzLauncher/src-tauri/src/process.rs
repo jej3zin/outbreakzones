@@ -12,10 +12,10 @@ pub enum Phase { Missing, Available, Running, Stopping, Exited, RecoveryRequired
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GameMode { Foundation, World, Outbreak }
+pub enum GameMode { Foundation, World, Outbreak, Survival }
 impl GameMode {
     fn slot(self) -> &'static str {
-        match self { Self::Foundation => "foundation", Self::World => "world-dev", Self::Outbreak => "outbreak-dev" }
+        match self { Self::Foundation => "foundation", Self::World => "world-dev", Self::Outbreak => "outbreak-dev", Self::Survival => "survival-dev" }
     }
 }
 
@@ -247,6 +247,7 @@ impl GameProcess {
             GameMode::Foundation => {},
             GameMode::World => { command.args(["--", "--oz-world"]); },
             GameMode::Outbreak => { command.args(["--", "--oz-outbreak"]); },
+            GameMode::Survival => { command.args(["--", "--oz-outbreak", "--oz-survival"]); },
         }
         Ok(command)
     }
@@ -406,6 +407,49 @@ mod tests {
     }
 
     #[test]
+    fn survival_slot_integrity_and_shared_guard() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        install_fixture(&game);
+        let foundation = game.executable();
+        game.select_mode(GameMode::World).unwrap();
+        install_fixture(&game);
+        let world = game.executable();
+        game.select_mode(GameMode::Outbreak).unwrap();
+        install_fixture(&game);
+        let outbreak = game.executable();
+        assert_eq!(game.select_mode(GameMode::Survival).unwrap().phase, Phase::Missing);
+        assert!(game.start().is_err());
+        assert_eq!(game.install_dir(), temp.0.join("versions").join("survival-dev"));
+        install_fixture(&game);
+        assert_ne!(game.executable(), foundation);
+        assert_ne!(game.executable(), world);
+        assert_ne!(game.executable(), outbreak);
+        let command = game.game_command(&[]).unwrap();
+        let args: Vec<_> = command.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
+        assert_eq!(args, vec!["--", "--oz-outbreak", "--oz-survival"]);
+        fs::write(game.install_dir().join("OzGame.pck"), b"tampered").unwrap();
+        assert!(game.start().is_err());
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        install_fixture(&game);
+        game.spawn_command(fixture("long")).unwrap();
+        for mode in [GameMode::Foundation, GameMode::World, GameMode::Outbreak, GameMode::Survival] {
+            assert!(game.select_mode(mode).is_err());
+        }
+        assert!(game.start().is_err());
+        let token = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.select_mode(GameMode::Outbreak).is_err());
+        assert!(game.select_mode(GameMode::Survival).is_err());
+        lifecycle::release(&temp.0).unwrap();
+        assert_eq!(game.select_mode(GameMode::Outbreak).unwrap().phase, Phase::Available);
+        assert_eq!(game.executable(), outbreak);
+        assert_eq!(game.select_mode(GameMode::Survival).unwrap().mode, GameMode::Survival);
+    }
+
+    #[test]
     fn outbreak_switch_obeys_shared_session_guard() {
         let temp = Temp::new();
         let mut game = GameProcess::new(temp.0.clone());
@@ -488,6 +532,17 @@ mod tests {
             (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
             (GameMode::World, "OZ_WORLD_READY", "world"),
             (GameMode::Outbreak, "OZ_OUTBREAK_READY", "outbreak"),
+        ]);
+    }
+
+    #[test]
+    #[ignore = "requires verified integrated Survival export"]
+    fn real_survival_mode_lifecycle() {
+        real_modes(&[
+            (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
+            (GameMode::World, "OZ_WORLD_READY", "world"),
+            (GameMode::Outbreak, "OZ_OUTBREAK_READY", "outbreak"),
+            (GameMode::Survival, "OZ_SURVIVAL_READY", "survival"),
         ]);
     }
 

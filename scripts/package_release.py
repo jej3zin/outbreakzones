@@ -64,6 +64,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--world", action="store_true")
     mode.add_argument("--outbreak", action="store_true")
+    mode.add_argument("--survival", action="store_true")
     args = parser.parse_args()
     root, out, revision = args.root, args.out, args.revision
     if not re.fullmatch("[0-9a-f]{40}", revision):
@@ -78,7 +79,7 @@ def main():
         for app in ("OzGame", "OzLauncher"):
             folder = root / f"{app}-{platform}"
             exe = app + suffix
-            if app == "OzGame" and (args.world or args.outbreak):
+            if app == "OzGame" and (args.world or args.outbreak or args.survival):
                 files = [folder / name for name in verify_world(folder, exe, revision)]
             else:
                 if app == "OzGame":
@@ -92,7 +93,7 @@ def main():
                 regular(p)
             with __import__("tempfile").TemporaryDirectory() as tmp:
                 tmp = Path(tmp)
-                readme = tmp / ("INSTALL.txt" if args.world or args.outbreak else "LEIA-ME.txt")
+                readme = tmp / ("INSTALL.txt" if args.world or args.outbreak or args.survival else "LEIA-ME.txt")
                 readme.write_text(
                     f"{app} | {platform} x86_64\nRevision: {revision}\n"
                     "Portable package; no installer or automatic updater.\n"
@@ -112,7 +113,17 @@ def main():
                        "The same integrated game export supports all three modes; use a separate copy in each slot if desired.\n"
                        "Direct launch: Foundation without user arguments, World -- --oz-world, Outbreak -- --oz-outbreak. "
                        "See the game LEIA-ME.txt for controls. Back up saves; no automatic installer or updater.\n"
-                       if args.outbreak else ""), encoding="utf-8")
+                       if args.outbreak else "")
+                    + ("Survival 0.4.0: manual portable DEV installation; Linux acceptance required before publication; "
+                       "Windows graphical support experimental; native automated tests required.\n"
+                       "Verify the outer signed inventory using an independently trusted public key, then the inner game SHA256SUMS.txt.\n"
+                       "Copy the five original game files into versions/survival-dev; preserve Foundation, World and Outbreak slots. "
+                       "All four modes are supported by the same integrated game export.\n"
+                       "Direct launch: Foundation without user arguments, World -- --oz-world, Outbreak -- --oz-outbreak, "
+                       "Survival -- --oz-outbreak --oz-survival. G collect, 1 eat, 2 drink, 3 bandage, H sleep/wake, F5/F9.\n"
+                       "Linux/NVIDIA fallback if VSync causes stalls: --disable-vsync --max-fps 60 before --. "
+                       "VSync remains enabled by default. Back up saves; no automatic migration, installer or updater.\n"
+                       if args.survival else ""), encoding="utf-8")
                 files += [readme, source / "LICENSE"]
                 provenance = tmp / "REVISION.txt"
                 provenance.write_text(revision + "\n", encoding="ascii")
