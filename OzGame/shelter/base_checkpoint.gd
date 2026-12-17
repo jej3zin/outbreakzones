@@ -2,10 +2,11 @@ extends RefCounted
 ## Schema 6 composes validated schema 5 with the territorial registry.
 const Previous = preload("res://shelter/play_checkpoint.gd")
 const Bases = preload("res://shelter/base_registry.gd")
+const Simulation = preload("res://outbreak/simulation.gd")
 const SCHEMA: int = 6
 
 static func capture(sim: RefCounted, survival: RefCounted, site: RefCounted, bases: RefCounted, player: Dictionary) -> Dictionary:
-	if not bases is Bases or sim == null or not bases.owns_registry(sim.registry):
+	if not bases is Bases or not sim is Simulation or not bases.owns_registry(sim.registry):
 		return {}
 	var previous: Dictionary = Previous.capture(sim,survival,site,player)
 	if previous.is_empty():
