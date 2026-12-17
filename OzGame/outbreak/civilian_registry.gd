@@ -14,6 +14,8 @@ const MAX_HEALTH: int = 100
 const PLAYER_MIN_REACH: int = 24
 var _combat_policy: Array[int] = []
 var _player_id: int = 0
+# Optional Shelter geometry; simulation owns the strong reference.
+var _shelter_geometry: WeakRef
 
 var _records: Dictionary = {}
 var _next_id: int = 1
@@ -51,7 +53,7 @@ func spawn(chunk: Vector2i, floor: int = 0) -> int:
 	return spawn_at(pixel, floor)
 
 func spawn_at(pixel: Vector2i, floor: int = 0) -> int:
-	if not _configured or _records.size() >= MAX_ENTITIES or not Movement.walkable(pixel, floor):
+	if not _configured or _records.size() >= MAX_ENTITIES or not _position_open(pixel, floor):
 		return 0
 	var chunk := Terrain.chunk_at(Vector2(pixel))
 	var id: int = _next_id
@@ -132,7 +134,7 @@ func relocate(id: int, chunk: Vector2i) -> bool:
 		return false
 	# Coarse handoff remains explicit; this is not a walked path.
 	var pixel := chunk * Terrain.CHUNK_SIZE + Vector2i(32, 32)
-	if not Movement.walkable(pixel, 0):
+	if not _position_open(pixel, 0):
 		return false
 	r["chunk"] = chunk
 	r["pixel"] = pixel
@@ -146,7 +148,7 @@ func move_step(id: int, delta: Vector2i) -> bool:
 	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
 		return false
 	var pixel: Vector2i = r["pixel"]
-	if not Movement.can_step(pixel, delta, int(r["floor"])):
+	if not _step_open(pixel, delta, int(r["floor"])):
 		return false
 	var destination := pixel + delta
 	var chunk := Terrain.chunk_at(Vector2(destination))
@@ -164,7 +166,7 @@ func steer(id: int, target: Vector2i) -> bool:
 	if r["state"] != State.ROUTINE and r["state"] != State.FLEE:
 		return false
 	var pixel: Vector2i = r["pixel"]
-	var best := Movement.best_cardinal_step(pixel, int(r["floor"]), target, r["state"] == State.FLEE)
+	var best := best_cardinal_step(pixel, int(r["floor"]), target, r["state"] == State.FLEE)
 	return move_step(id, best)
 
 func expose(id: int) -> bool:
@@ -212,7 +214,7 @@ func move_infected_step(id: int, delta: Vector2i) -> bool:
 	if r["state"] != State.TRANSFORMED:
 		return false
 	var pixel: Vector2i = r["pixel"]
-	if not Movement.can_step(pixel, delta, int(r["floor"])):
+	if not _step_open(pixel, delta, int(r["floor"])):
 		return false
 	var destination := pixel + delta
 	var chunk := Terrain.chunk_at(Vector2(destination))
@@ -251,7 +253,7 @@ func attack(attacker_id: int, target_id: int) -> bool:
 	if infected == (target["state"] == State.TRANSFORMED):
 		return false
 	var reach: int = player_combat_reach() if attacker_id == _player_id else combat_reach()
-	if not Sense.can_sense(attacker["pixel"], attacker["floor"], target["pixel"], target["floor"], reach):
+	if not can_sense(attacker["pixel"], attacker["floor"], target["pixel"], target["floor"], reach):
 		return false
 	var damage: int = _combat_policy[2] if infected else _combat_policy[1]
 	attacker["cooldown"] = _combat_policy[3]
@@ -318,7 +320,7 @@ func restore(data: Dictionary) -> bool:
 		var state: int = row["state"]
 		var health: int = row["health"]
 		var cooldown: int = row["cooldown"]
-		if not Movement.in_world(pixel) or not Movement.walkable(pixel, floor) or row["chunk"] != Terrain.chunk_at(Vector2(pixel)):
+		if not Movement.in_world(pixel) or not _position_open(pixel, floor) or row["chunk"] != Terrain.chunk_at(Vector2(pixel)):
 			return false
 		if state < State.ROUTINE or state > State.DEAD or health < 0 or health > MAX_HEALTH:
 			return false
@@ -362,7 +364,7 @@ func player_id() -> int:
 func sync_player_position(pixel: Vector2i, floor: int) -> bool:
 	# Trusted scene adapter: continuous physics is handled by CharacterBody2D.
 	# Registry owns the quantized simulation sample, not the camera/body transform.
-	if _player_id == 0 or not Movement.in_world(pixel) or not Movement.walkable(pixel, floor):
+	if _player_id == 0 or not Movement.in_world(pixel) or not _position_open(pixel, floor):
 		return false
 	var r: Dictionary = _records[_player_id]
 	if r["state"] != State.ROUTINE:
@@ -371,6 +373,8 @@ func sync_player_position(pixel: Vector2i, floor: int) -> bool:
 	if absi(pixel.x - previous.x) > Movement.MAX_STEP or absi(pixel.y - previous.y) > Movement.MAX_STEP:
 		return false
 	var chunk := Terrain.chunk_at(Vector2(pixel))
+	if _shelter_geometry != null and floor == r["floor"] and not can_sense(previous,floor,pixel,floor,16):
+		return false
 	if floor != r["floor"]:
 		var descriptor := Layout.descriptor(chunk)
 		if descriptor.is_empty() or chunk != r["chunk"] or not Layout.stair_rect().has_point(Vector2(pixel - Vector2i(descriptor["origin"]))):
@@ -403,3 +407,54 @@ func apply_survival_damage(actor_id: int, amount: Variant) -> bool:
 	if r["health"] == 0:
 		mark_dead(actor_id)
 	return true
+
+# Trusted configuration only, after the matching world/placement are staged.
+# No direct preload of Placement: it already depends on this registry.
+func attach_shelter(site: RefCounted) -> bool:
+	if not _configured or _shelter_geometry != null or site == null:
+		return false
+	var script: Script = site.get_script()
+	if script == null or script.resource_path != "res://shelter/placement.gd" or not site.owns_registry(self):
+		return false
+	for id in _records:
+		var row: Dictionary = _records[id]
+		if site.blocked_at(row["pixel"],row["floor"]):
+			return false
+	_shelter_geometry = weakref(site)
+	return true
+
+func _position_open(pixel: Vector2i, floor: int) -> bool:
+	if not Movement.walkable(pixel,floor):
+		return false
+	if _shelter_geometry == null:
+		return true
+	var site: RefCounted = _shelter_geometry.get_ref()
+	return site != null and not site.blocked_at(pixel,floor)
+
+func _step_open(origin: Vector2i, delta: Vector2i, floor: int) -> bool:
+	if _shelter_geometry == null:
+		return Movement.can_step(origin,delta,floor)
+	var site: RefCounted = _shelter_geometry.get_ref()
+	return site != null and site.can_step(origin,delta,floor)
+
+func can_sense(origin: Vector2i, origin_floor: int, target: Vector2i, target_floor: int, reach: int) -> bool:
+	if _shelter_geometry == null:
+		return Sense.can_sense(origin,origin_floor,target,target_floor,reach)
+	var site: RefCounted = _shelter_geometry.get_ref()
+	return site != null and site.can_sense(origin,origin_floor,target,target_floor,reach)
+
+func best_cardinal_step(pixel: Vector2i, floor: int, target: Vector2i, flee: bool = false) -> Vector2i:
+	if _shelter_geometry == null:
+		return Movement.best_cardinal_step(pixel,floor,target,flee)
+	var best := Vector2i.ZERO
+	var score: int = (pixel-target).length_squared()
+	for direction in [Vector2i.RIGHT,Vector2i.DOWN,Vector2i.LEFT,Vector2i.UP]:
+		var delta: Vector2i = direction
+		var candidate: int = (pixel+delta-target).length_squared()
+		if (flee and candidate <= score) or (not flee and candidate >= score):
+			continue
+		if not _step_open(pixel,delta,floor):
+			continue
+		best = delta
+		score = candidate
+	return best
