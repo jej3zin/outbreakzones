@@ -81,3 +81,27 @@ func build(supplies: RefCounted, cell: Variant, kind: String) -> bool:
 
 func snapshot() -> Dictionary:
 	return _site.snapshot()
+
+# Repair is an interaction with an existing structure, not new placement.
+func repair(supplies: RefCounted, cell: Variant) -> bool:
+	if _actors == null or not supplies is Containers or not supplies.owns_registry(_actors) or typeof(cell) != TYPE_VECTOR3I:
+		return false
+	if _site.kind_at(cell).is_empty():
+		return false
+	var owner: Dictionary = _actors.actor_view(_actors.player_id())
+	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE:
+		return false
+	if not Sense.can_sense(owner["pixel"],owner["floor"],center(cell),cell.z,REACH):
+		return false
+	return supplies.repair_structure(_actors.player_id(),_site,cell)
+
+# Trusted simulation only. Actor attack eligibility and day scheduler are
+# separate future integrations; these are not UI commands.
+func damage_structure(cell: Variant, amount: Variant) -> bool:
+	return _site.damage(cell,amount)
+
+func wear_days(days: Variant) -> bool:
+	return _site.wear_days(days)
+
+func durability_view() -> Dictionary:
+	return _site.durability_view()
