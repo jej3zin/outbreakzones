@@ -16,6 +16,7 @@ const REPAIR_HP: int = 25
 const DAILY_WEAR: int = 2
 const MAX_ELAPSED_DAYS: int = 365
 var _health: Dictionary = {}
+var _geometry_revision: int = 0
 var _open_gates: Dictionary = {}
 var _configured: bool = false
 var _allowed: Dictionary = {}
@@ -57,6 +58,7 @@ func build(inventory: RefCounted, cell: Variant, kind: String) -> bool:
 		return false
 	_structures[cell] = kind
 	_health[cell] = MAX_HP[kind]
+	_geometry_revision += 1
 	return true
 
 func kind_at(cell: Vector3i) -> String:
@@ -79,6 +81,7 @@ func damage(cell: Variant, amount: Variant) -> bool:
 		_structures.erase(cell)
 		_health.erase(cell)
 		_open_gates.erase(cell)
+		_geometry_revision += 1
 	else:
 		_health[cell] = remaining
 	return true
@@ -130,6 +133,7 @@ func set_gate(cell: Variant, opened: Variant) -> bool:
 		_open_gates[cell] = true
 	else:
 		_open_gates.erase(cell)
+	_geometry_revision += 1
 	return true
 
 func blocks(cell: Vector3i) -> bool:
@@ -167,4 +171,17 @@ func restore_durability(rows: Dictionary) -> bool:
 	_structures = kinds
 	_health = health
 	_open_gates = gates
+	_geometry_revision += 1
 	return true
+
+# Monotonic runtime cache token; never serialized or trusted as save data.
+func geometry_revision() -> int:
+	return _geometry_revision
+
+func structure_count() -> int:
+	return _structures.size()
+
+func structure_view(cell: Vector3i) -> Dictionary:
+	if not _structures.has(cell):
+		return {}
+	return {"kind":kind_at(cell),"hp":health_at(cell),"open":gate_is_open(cell)}
