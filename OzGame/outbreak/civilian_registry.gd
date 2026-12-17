@@ -458,3 +458,30 @@ func best_cardinal_step(pixel: Vector2i, floor: int, target: Vector2i, flee: boo
 		best = delta
 		score = candidate
 	return best
+
+# Trusted controller only. The same cooldown is used for actors and structures.
+# A candidate is recomputed from current geometry at resolution time.
+const NO_STRUCTURE := Vector3i(0,0,-1)
+
+func structural_target(id: int, remembered: Vector2i) -> Vector3i:
+	if _shelter_geometry == null or not combat_configured() or not active_ids().has(id):
+		return NO_STRUCTURE
+	var actor: Dictionary = _records[id]
+	if actor["state"] != State.TRANSFORMED:
+		return NO_STRUCTURE
+	var site: RefCounted = _shelter_geometry.get_ref()
+	if site == null:
+		return NO_STRUCTURE
+	return site.first_attackable_obstacle(actor["pixel"],actor["floor"],remembered,combat_reach())
+
+func attack_structure(id: int, cell: Vector3i, remembered: Vector2i) -> bool:
+	if cell == NO_STRUCTURE or structural_target(id,remembered) != cell:
+		return false
+	var actor: Dictionary = _records[id]
+	if actor["cooldown"] != 0:
+		return false
+	var site: RefCounted = _shelter_geometry.get_ref()
+	if site == null or not site.damage_structure(cell,_combat_policy[2]):
+		return false
+	actor["cooldown"] = _combat_policy[3]
+	return true
