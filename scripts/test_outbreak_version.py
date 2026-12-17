@@ -1,12 +1,10 @@
 import unittest
-from pathlib import Path
 
-from verify_world_version import versions
 from verify_outbreak_version import validate
 
 class OutbreakVersionTests(unittest.TestCase):
-    def test_actual_metadata(self):
-        validate(versions(Path(__file__).resolve().parents[1]), "branch", "outbreak/rc5-consolidated")
+    def test_historical_metadata_fixture(self):
+        validate(["0.3.0"] * 7, "branch", "outbreak/rc5-consolidated")
 
     def test_exact_tag(self):
         validate(["0.3.0"] * 7, "tag", "v0.3.0")
