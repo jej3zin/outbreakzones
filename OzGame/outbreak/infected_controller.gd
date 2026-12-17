@@ -30,7 +30,7 @@ func brain_count() -> int:
 	return _brains.size()
 
 func _approach(id: int, pixel: Vector2i, floor: int, target: Vector2i) -> void:
-	var best := _registry.best_cardinal_step(pixel, floor, target)
+	var best: Vector2i = _registry.best_cardinal_step(pixel, floor, target)
 	if best != Vector2i.ZERO:
 		_registry.move_infected_step(id, best)
 
