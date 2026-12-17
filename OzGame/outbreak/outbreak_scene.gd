@@ -1,5 +1,16 @@
 extends "res://world/world_scene.gd"
 ## Explicit opt-in preview. World geometry/player reused; Independent playable checkpoint profile.
+const ShelterPolicy = preload("res://shelter/supply_policy.gd")
+const ShelterPlacement = preload("res://shelter/placement.gd")
+const ShelterProjection = preload("res://shelter/projection.gd")
+const ShelterCheckpoint = preload("res://shelter/play_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/play_codec.gd")
+const ShelterStore = preload("res://shelter/play_store.gd")
+var _shelter: RefCounted
+var _shelter_projection: Node2D
+var _shelter_view: Dictionary = {}
+var _shelter_floor: int = -1
+var _shelter_pending: Dictionary = {}
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const SurvivalSession = preload("res://survival/session.gd")
 const SurvivalCheckpoint = preload("res://survival/play_checkpoint.gd")
@@ -84,6 +95,9 @@ func _ready() -> void:
 	_combat_feedback = CombatFeedback.new()
 	_combat_feedback.name = "CombatFeedback"
 	add_child(_combat_feedback)
+	if OS.get_cmdline_user_args().has("--oz-shelter") and not _enable_shelter():
+		_fail_preview()
+		return
 	if OS.get_cmdline_user_args().has("--oz-survival") and not _enable_survival():
 		_fail_preview()
 		return
@@ -113,11 +127,13 @@ func _physics_process(_delta: float) -> void:
 	if _simulation.clock == null:
 		return
 	if _pending_save_action == "load":
+		_shelter_pending.clear()
 		_pending_save_action = ""
 		_attack_pending = false
 		_handle_save_action("load")
 		return
 	if _player_dead:
+		_shelter_pending.clear()
 		_pending_save_action = ""
 		return
 	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
@@ -135,6 +151,11 @@ func _physics_process(_delta: float) -> void:
 	if not _simulation.registry.sync_player_position(Vector2i(_player.global_position.round()), _floor):
 		_fail_preview()
 		return
+	if not _shelter_pending.is_empty():
+		var command: Dictionary = _shelter_pending.duplicate()
+		_shelter_pending.clear()
+		if action.is_empty() and not _attack_pending:
+			_shelter_command(command["key"],command["cell"])
 	var after_sync: int = Time.get_ticks_usec() if measuring else 0
 	if action == "save":
 		_attack_pending = false
@@ -174,6 +195,8 @@ func _physics_process(_delta: float) -> void:
 		_finish_player_death()
 		return
 	var after_sim: int = Time.get_ticks_usec() if measuring else 0
+	if _shelter != null:
+		_refresh_shelter_projection()
 	if action == "save" and _survival != null:
 		_handle_save_action("save")
 	_refresh()
@@ -200,19 +223,23 @@ func phase_profile_report() -> Dictionary:
 
 func _refresh() -> void:
 	super._refresh()
-	_status.text = _status.text.replace("World DEV", "Outbreak DEV")
+	_status.text = _status.text.replace("World DEV", "Shelter DEV" if _shelter != null else "Outbreak DEV")
 
 func capture_play_state() -> Dictionary:
-	if _simulation.clock == null or _attack_pending:
+	if _simulation.clock == null or _attack_pending or not _shelter_pending.is_empty():
 		return {}
 	var camera = _player.get_node("FollowCamera")
+	if _shelter != null:
+		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
 
 func restore_play_state(state: Dictionary) -> bool:
 	var session: Dictionary
-	if _survival == null:
+	if _shelter != null:
+		session = ShelterCheckpoint.restore(state)
+	elif _survival == null:
 		if state.get("schema") != 3:
 			return false
 		session = Checkpoint.restore(state)
@@ -220,9 +247,13 @@ func restore_play_state(state: Dictionary) -> bool:
 		session = SurvivalCheckpoint.restore(state)
 	if session.is_empty():
 		return false
-	var replacement = Simulation.new()
-	if not replacement.configure(session["clock"], session["registry"], session["regions"], session["controller"]):
-		return false
+	var replacement: RefCounted
+	if _shelter != null:
+		replacement = session["simulation"]
+	else:
+		replacement = Simulation.new()
+		if not replacement.configure(session["clock"], session["registry"], session["regions"], session["controller"]):
+			return false
 	var view: Dictionary = session["player"]
 	var actor: Dictionary = session["registry"].entity(view["id"])
 	var world := {"seed": Terrain.SEED, "clock": session["clock"].snapshot(), "position": view["position"], "zoom": view["zoom"]}
@@ -231,11 +262,17 @@ func restore_play_state(state: Dictionary) -> bool:
 	# All data validated above before changing the live scene. Reuse World geometry restore only, not its storage.
 	_clock = session["clock"]
 	_simulation = replacement
+	if _shelter != null:
+		_shelter = session["site"]
+		_shelter_floor = -1
+		_shelter_pending.clear()
 	if _survival != null:
 		_survival = session["survival"]
 		_survival_sleeping = false
 		_player.set_survival_controls(_survival.can_sprint(),false)
 	super.restore_state(world)
+	if _shelter != null:
+		_refresh_shelter_projection()
 	_attack_pending = false
 	_pending_save_action = ""
 	_last_attack_result.clear()
@@ -253,6 +290,13 @@ func restore_play_state(state: Dictionary) -> bool:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark:
+		return
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T]:
+		var pixel := get_global_mouse_position()
+		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
+		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
+			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
+		get_viewport().set_input_as_handled()
 		return
 	if _survival != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_G,KEY_1,KEY_2,KEY_3,KEY_H]:
 		_survival_command(event.physical_keycode)
@@ -334,6 +378,9 @@ func _refresh_preview() -> void:
 		_outbreak_label.text += "\nTemperatura %.1f C | Sanidade %d%% | Sangramento %d" % [e["body"]/1000.0,int(e["sanity"]*100.0/108000),w["bleeding"]]
 		_outbreak_label.text += "\nComida %d | Água %d | Bandagem %d | %s" % [counts.get("food",0),counts.get("water",0),counts.get("bandage",0),"Dormindo" if _survival_sleeping else "Acordado"]
 		_outbreak_label.text += "\nG coletar | 1 comer | 2 beber | 3 bandagem | H dormir/acordar"
+		if _shelter != null:
+			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),_shelter_view.size()]
+			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T abrir/fechar"
 
 func _enable_survival() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
@@ -359,7 +406,7 @@ func _survival_threatened() -> bool:
 		return true
 	for id in registry.active_ids():
 		var other: Dictionary = registry.actor_view(id)
-		if other["state"] == Registry.State.TRANSFORMED and SurvivalSense.can_sense(player["pixel"],player["floor"],other["pixel"],other["floor"],80):
+		if other["state"] == Registry.State.TRANSFORMED and registry.can_sense(player["pixel"],player["floor"],other["pixel"],other["floor"],80):
 			return true
 	return false
 
@@ -377,7 +424,7 @@ func _survival_command(key: int) -> bool:
 	elif not _survival_sleeping:
 		if key == KEY_G:
 			# Individual conserved transfers from nearby fixed DEV sources.
-			for id in [1,2]:
+			for id in ([1,2,3] if _shelter != null else [1,2]):
 				for item in SurvivalCheckpoint.ITEM_IDS:
 					if _survival.take(id,item,1):
 						ok = true
@@ -402,7 +449,7 @@ func _ready_marker() -> String:
 	return "OZ_OUTBREAK_WORLD_BASE_READY"
 
 func queue_player_attack_at(cursor: Vector2i, directional: bool = false) -> bool:
-	if _benchmark or _survival_sleeping or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
+	if _benchmark or not _shelter_pending.is_empty() or _survival_sleeping or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
 		return false
 	if not Terrain.valid_chunk(Terrain.chunk_at(Vector2(cursor))):
 		return false
@@ -478,3 +525,53 @@ func _refresh_loot() -> void:
 			marker.get_parent().remove_child(marker)
 			marker.queue_free()
 			_loot_markers.erase(id)
+
+# H04c1 opt-in profile. All state is owned by the matching simulation.
+func _enable_shelter() -> bool:
+	if _benchmark or _survival != null or _simulation.clock == null:
+		return false
+	var site = ShelterPlacement.new()
+	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry)
+	if survival == null or not site.configure(_simulation.registry) or not _simulation.attach_shelter(site):
+		return false
+	_shelter = site
+	_survival = survival
+	_outbreak_store = OutbreakStore.new(ShelterStore.DIRECTORY,ShelterCodec)
+	_shelter_projection = ShelterProjection.new()
+	_shelter_projection.name = "ShelterStructures"
+	add_child(_shelter_projection)
+	_shelter_projection.z_index = 0
+	_player.set_survival_controls(_survival.can_sprint(),false)
+	_save_notice.text = "Shelter DEV | F5 salvar | F9 carregar"
+	_refresh_shelter_projection()
+	_refresh_loot()
+	print("OZ_SHELTER_READY")
+	return true
+
+func _refresh_shelter_projection() -> void:
+	var state: Dictionary = _shelter.projection_view()
+	if state == _shelter_view and _shelter_floor == _floor:
+		return
+	if not _shelter_projection.sync_view(state,_floor):
+		_fail_preview()
+		return
+	_shelter_view = state
+	_shelter_floor = _floor
+
+func _shelter_command(key: int, cell: Vector3i) -> bool:
+	if _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
+		return false
+	var ok: bool = false
+	match key:
+		KEY_4: ok = _survival.build_shelter(_shelter,cell,"barricade")
+		KEY_5: ok = _survival.build_shelter(_shelter,cell,"wall")
+		KEY_6: ok = _survival.build_shelter(_shelter,cell,"gate")
+		KEY_R: ok = _survival.repair_shelter(_shelter,cell)
+		KEY_T:
+			var row: Dictionary = _shelter.durability_view().get(cell,{})
+			if row.get("kind") == "gate":
+				ok = _survival.set_shelter_gate(_shelter,cell,not row["open"])
+	_save_notice.text = "Shelter: ação realizada" if ok else "Shelter: ação indisponível (alcance, materiais ou ocupação)"
+	_refresh_shelter_projection()
+	_refresh_preview()
+	return ok
