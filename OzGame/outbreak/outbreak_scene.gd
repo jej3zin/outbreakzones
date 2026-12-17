@@ -6,6 +6,8 @@ const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/play_checkpoint.gd")
 const ShelterCodec = preload("res://shelter/play_codec.gd")
 const ShelterStore = preload("res://shelter/play_store.gd")
+const ShelterFrameProbe = preload("res://performance/shelter_frame_probe.gd")
+var _shelter_perf: bool = false
 const ShelterCursor = preload("res://shelter/cursor.gd")
 var _shelter: RefCounted
 var _shelter_projection: Node2D
@@ -118,7 +120,16 @@ func _ready() -> void:
 			_player.set_physics_process(false)
 			call_deferred("_run_survival_native_fixture",arg.trim_prefix("--oz-survival-save-fixture="))
 			return
-	if _benchmark:
+	if OS.get_cmdline_user_args().has("--oz-shelter-perf"):
+		if _shelter == null or DisplayServer.get_name() == "headless":
+			_fail_preview()
+			return
+		_shelter_perf = true
+		if not ShelterFrameProbe.prepare(self):
+			_fail_preview()
+			return
+		add_child(ShelterFrameProbe.new())
+	elif _benchmark:
 		add_child(OutbreakProbe.new())
 
 func _fail_preview() -> void:
@@ -229,7 +240,7 @@ func _refresh() -> void:
 	_status.text = _status.text.replace("World DEV", "Shelter DEV" if _shelter != null else "Outbreak DEV")
 
 func capture_play_state() -> Dictionary:
-	if _simulation.clock == null or _attack_pending or not _shelter_pending.is_empty():
+	if _shelter_perf or _simulation.clock == null or _attack_pending or not _shelter_pending.is_empty():
 		return {}
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
@@ -293,7 +304,7 @@ func restore_play_state(state: Dictionary) -> bool:
 	return true
 
 func _unhandled_key_input(event: InputEvent) -> void:
-	if _benchmark:
+	if _benchmark or _shelter_perf:
 		return
 	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T]:
 		var pixel := get_global_mouse_position()
@@ -320,7 +331,7 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	super._unhandled_key_input(event)
 
 func _handle_save_action(action: String) -> void:
-	if _benchmark:
+	if _benchmark or _shelter_perf:
 		_save_notice.text = "Benchmark: saves desativados"
 		return
 	if action == "save":
@@ -415,7 +426,7 @@ func _survival_threatened() -> bool:
 	return false
 
 func _survival_command(key: int) -> bool:
-	if _survival == null or _player_dead or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or not _shelter_pending.is_empty():
+	if _shelter_perf or _survival == null or _player_dead or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or not _shelter_pending.is_empty():
 		return false
 	var ok: bool = false
 	if key == KEY_H:
@@ -453,7 +464,7 @@ func _ready_marker() -> String:
 	return "OZ_OUTBREAK_WORLD_BASE_READY"
 
 func queue_player_attack_at(cursor: Vector2i, directional: bool = false) -> bool:
-	if _benchmark or not _shelter_pending.is_empty() or _survival_sleeping or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
+	if _benchmark or _shelter_perf or not _shelter_pending.is_empty() or _survival_sleeping or _simulation.clock == null or _player_dead or _attack_pending or _simulation.clock.is_paused():
 		return false
 	if not Terrain.valid_chunk(Terrain.chunk_at(Vector2(cursor))):
 		return false
@@ -569,7 +580,7 @@ func _refresh_shelter_projection() -> void:
 	_shelter_revision = revision
 
 func _shelter_command(key: int, cell: Vector3i) -> bool:
-	if _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
+	if _shelter_perf or _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
 		return false
 	var ok: bool = false
 	match key:
