@@ -30,7 +30,7 @@ func brain_count() -> int:
 	return _brains.size()
 
 func _approach(id: int, pixel: Vector2i, floor: int, target: Vector2i) -> void:
-	var best := Movement.best_cardinal_step(pixel, floor, target)
+	var best := _registry.best_cardinal_step(pixel, floor, target)
 	if best != Vector2i.ZERO:
 		_registry.move_infected_step(id, best)
 
@@ -78,7 +78,7 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 			# Stable ascending IDs preserve tie resolution; no geometry change.
 			if selected != 0 and distance >= best_distance:
 				continue
-			if not Sense.can_sense(origin, floor, target, int(candidate["floor"]), _policy[0]):
+			if not _registry.can_sense(origin, floor, target, int(candidate["floor"]), _policy[0]):
 				continue
 			selected = candidate_id
 			best_distance = distance
