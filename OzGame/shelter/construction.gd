@@ -9,6 +9,13 @@ const RECIPES: Dictionary = {
 	"wall": {"wood": 3, "stone": 2},
 	"gate": {"wood": 3, "scrap": 2}
 }
+# Provisional DEV balance; no real-time clock or automatic repair here.
+const MAX_HP: Dictionary = {"barricade": 100, "wall": 200, "gate": 150}
+const REPAIR_ITEM: Dictionary = {"barricade": "wood", "wall": "stone", "gate": "scrap"}
+const REPAIR_HP: int = 25
+const DAILY_WEAR: int = 2
+const MAX_ELAPSED_DAYS: int = 365
+var _health: Dictionary = {}
 var _configured: bool = false
 var _allowed: Dictionary = {}
 var _structures: Dictionary = {}
@@ -48,6 +55,7 @@ func build(inventory: RefCounted, cell: Variant, kind: String) -> bool:
 	if not inventory.apply(delta):
 		return false
 	_structures[cell] = kind
+	_health[cell] = MAX_HP[kind]
 	return true
 
 func kind_at(cell: Vector3i) -> String:
@@ -55,3 +63,54 @@ func kind_at(cell: Vector3i) -> String:
 
 func snapshot() -> Dictionary:
 	return _structures.duplicate(true)
+
+func health_at(cell: Vector3i) -> int:
+	return int(_health.get(cell,0))
+
+# Trusted simulation command, never directly exposed as player input.
+func damage(cell: Variant, amount: Variant) -> bool:
+	if typeof(cell) != TYPE_VECTOR3I or not _structures.has(cell):
+		return false
+	if typeof(amount) != TYPE_INT or amount <= 0 or amount > 1000:
+		return false
+	var remaining: int = maxi(0,health_at(cell)-int(amount))
+	if remaining == 0:
+		_structures.erase(cell)
+		_health.erase(cell)
+	else:
+		_health[cell] = remaining
+	return true
+
+# The future scheduler must call once per elapsed game day, not per frame.
+# No implicit clock authority and no resources returned on destruction.
+func wear_days(days: Variant) -> bool:
+	if not _configured or typeof(days) != TYPE_INT or days <= 0 or days > MAX_ELAPSED_DAYS:
+		return false
+	for cell in _structures.keys():
+		damage(cell,int(days)*DAILY_WEAR)
+	return true
+
+func repair(inventory: RefCounted, cell: Variant) -> bool:
+	if typeof(cell) != TYPE_VECTOR3I or not _structures.has(cell):
+		return false
+	if inventory == null or inventory.get_script() != Inventory:
+		return false
+	var kind: String = _structures[cell]
+	var current: int = health_at(cell)
+	var maximum: int = MAX_HP[kind]
+	if current >= maximum:
+		return false
+	var delta: Dictionary = {}
+	delta[REPAIR_ITEM[kind]] = -1
+	if not inventory.apply(delta):
+		return false
+	_health[cell] = mini(maximum,current+REPAIR_HP)
+	return true
+
+# Detached durability state for future compound checkpoint. Legacy projection
+# snapshot remains a kind map; the UI is not a health authority.
+func durability_view() -> Dictionary:
+	var rows: Dictionary = {}
+	for cell in _structures:
+		rows[cell] = {"kind":_structures[cell],"hp":health_at(cell)}
+	return rows
