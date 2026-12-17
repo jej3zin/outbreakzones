@@ -160,3 +160,32 @@ func set_gate(cell: Variant, opened: Variant) -> bool:
 
 func projection_view() -> Dictionary:
 	return _site.projection_view()
+
+# H03c2: first closed obstacle on the line to a previously perceived target.
+# No new perception through walls. The ray is bounded by the existing sense range.
+const NO_OBSTACLE := Vector3i(0,0,-1)
+
+func first_attackable_obstacle(origin: Vector2i, floor: int, remembered: Vector2i, reach: int) -> Vector3i:
+	if floor != 0 or reach <= 0 or reach > Sense.MAX_RANGE:
+		return NO_OBSTACLE
+	if not Sense.can_sense(origin,floor,remembered,floor,Sense.MAX_RANGE):
+		return NO_OBSTACLE
+	var delta := remembered-origin
+	var steps: int = maxi(absi(delta.x),absi(delta.y))
+	if steps == 0:
+		return NO_OBSTACLE
+	for i in range(steps+1):
+		var point := origin + Vector2i(roundi(float(delta.x)*i/steps),roundi(float(delta.y)*i/steps))
+		var tile := Vector2i(floori(float(point.x)/Terrain.TILE_SIZE),floori(float(point.y)/Terrain.TILE_SIZE))
+		for y in range(tile.y-1,tile.y+2):
+			for x in range(tile.x-1,tile.x+2):
+				var cell := Vector3i(x,y,0)
+				if not _site.blocks(cell):
+					continue
+				var bounds := footprint(cell)
+				if not bounds.grow(Movement.RADIUS).has_point(Vector2(point)):
+					continue
+				# Measure melee reach to the physical face, not the center of the tile.
+				var face := Vector2(clampf(origin.x,bounds.position.x,bounds.end.x),clampf(origin.y,bounds.position.y,bounds.end.y))
+				return cell if Vector2(origin).distance_squared_to(face) <= reach*reach else NO_OBSTACLE
+	return NO_OBSTACLE
