@@ -3,9 +3,12 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/play_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/play_codec.gd")
-const ShelterStore = preload("res://shelter/play_store.gd")
+const ShelterCheckpoint = preload("res://shelter/base_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/base_codec.gd")
+const ShelterStore = preload("res://shelter/base_store.gd")
+const BaseRegistry = preload("res://shelter/base_registry.gd")
+var _bases: RefCounted
+const DEV_BASE_SIDE: int = 4
 const ShelterFrameProbe = preload("res://performance/shelter_frame_probe.gd")
 var _shelter_perf: bool = false
 const ShelterCursor = preload("res://shelter/cursor.gd")
@@ -244,7 +247,7 @@ func capture_play_state() -> Dictionary:
 		return {}
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
-		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -278,6 +281,7 @@ func restore_play_state(state: Dictionary) -> bool:
 	_simulation = replacement
 	if _shelter != null:
 		_shelter = session["site"]
+		_bases = session["bases"]
 		_shelter_floor = -1
 		_shelter_revision = -1
 		_shelter_pending.clear()
@@ -306,9 +310,11 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T]:
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N]:
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
+		if event.physical_keycode in [KEY_B,KEY_N]:
+			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
 			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
 		get_viewport().set_input_as_handled()
@@ -395,7 +401,8 @@ func _refresh_preview() -> void:
 		_outbreak_label.text += "\nG coletar | 1 comer | 2 beber | 3 bandagem | H dormir/acordar"
 		if _shelter != null:
 			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),_shelter_view.size()]
-			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T abrir/fechar"
+			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão"
+			_outbreak_label.text += "\nBase ativa: %d | Local: %s | B ocupar/criar | N abandonar" % [_bases.active_id(),_base_location_text()]
 
 func _enable_survival() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
@@ -479,6 +486,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 
 func _finish_player_death() -> void:
+	_shelter_pending.clear()
 	_player_dead = true
 	_survival_sleeping = false
 	_attack_pending = false
@@ -546,10 +554,14 @@ func _enable_shelter() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
 		return false
 	var site = ShelterPlacement.new()
+	var bases = BaseRegistry.new()
+	if not bases.configure(_simulation.registry):
+		return false
 	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry)
 	if survival == null or not site.configure(_simulation.registry) or not _simulation.attach_shelter(site):
 		return false
 	_shelter = site
+	_bases = bases
 	_survival = survival
 	_outbreak_store = OutbreakStore.new(ShelterStore.DIRECTORY,ShelterCodec)
 	_shelter_projection = ShelterProjection.new()
@@ -584,6 +596,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		return false
 	var ok: bool = false
 	match key:
+		KEY_B,KEY_N: ok = _base_command(key)
 		KEY_4: ok = _survival.build_shelter(_shelter,cell,"barricade")
 		KEY_5: ok = _survival.build_shelter(_shelter,cell,"wall")
 		KEY_6: ok = _survival.build_shelter(_shelter,cell,"gate")
@@ -606,3 +619,30 @@ func _process(_delta: float) -> void:
 	var active: bool = not _player_dead and not _survival_sleeping and not _clock.is_paused() and _floor == 0
 	var row: Dictionary = _shelter.structure_view(cell)
 	_shelter_cursor.show_cell(cell,row,active)
+
+# Base commands run after the physical sample is synchronized, not from a
+# remote cursor. DEV claims use a deterministic 4x4 grid, not a fixed world site.
+func _player_base_cell() -> Vector3i:
+	var actor: Dictionary = _simulation.registry.actor_view(_simulation.registry.player_id())
+	var pixel: Vector2i = actor["pixel"]
+	return Vector3i(floori(float(pixel.x)/Terrain.TILE_SIZE),floori(float(pixel.y)/Terrain.TILE_SIZE),actor["floor"])
+
+func _base_location_text() -> String:
+	var id: int = _bases.base_at(_player_base_cell())
+	if id == 0:
+		return "fora"
+	return "%d (%s)" % [id,"ocupada" if _bases.base_view(id)["claimed"] else "abandonada"]
+
+func _base_command(key: int) -> bool:
+	var cell := _player_base_cell()
+	if cell.z != 0 or _bases == null:
+		return false
+	var id: int = _bases.base_at(cell)
+	if key == KEY_N:
+		return id != 0 and _bases.abandon(id)
+	if key != KEY_B:
+		return false
+	if id != 0:
+		return _bases.occupy(id)
+	var origin := Vector2i(floori(float(cell.x)/DEV_BASE_SIDE)*DEV_BASE_SIDE,floori(float(cell.y)/DEV_BASE_SIDE)*DEV_BASE_SIDE)
+	return _bases.create_base(Rect2i(origin,Vector2i.ONE*DEV_BASE_SIDE)) != 0
