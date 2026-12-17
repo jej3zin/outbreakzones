@@ -494,3 +494,38 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_cache.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-cache.log"
           grep -Fx 'OZ_SHELTER_CACHE_PASS' "$RUNNER_TEMP/oz-shelter-cache.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-cache.log"; then exit 1; fi
+
+      - name: Shelter controlled graphics fixture and native X11 benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          timeout 90s "$engine" --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_graphics_fixture.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-graphics-fixture.log"
+          grep -Fx 'OZ_SHELTER_GRAPHICS_FIXTURE_PASS' "$RUNNER_TEMP/oz-shelter-graphics-fixture.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-graphics-fixture.log"; then exit 1; fi
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_DATA_HOME="$RUNNER_TEMP/oz-shelter-graphics-data"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/oz-shelter-graphics-config"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/oz-shelter-graphics-cache"
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' "$engine" --path OzGame --resolution 1920x1080 --fullscreen --max-fps 60 -- --oz-outbreak --oz-shelter --oz-shelter-perf 2>&1 | tee "$RUNNER_TEMP/oz-shelter-graphics.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-graphics.log"; then exit 1; fi
+          python3 - "$RUNNER_TEMP/oz-shelter-graphics.log" <<'PY'
+          import json, sys
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          def report(prefix):
+              rows = [json.loads(line.split(prefix, 1)[1]) for line in lines if line.startswith(prefix)]
+              assert len(rows) == 1, (prefix, len(rows))
+              return rows[0]
+          load = report("OZ_SHELTER_GRAPHICS_LOAD ")
+          frame = report("OZ_GRAPHICS_BASELINE ")
+          assert load["structures"] == 24 and 1 < load["peak_active"] <= 32 and load["sample_ticks"] > 0
+          assert frame["scenario"] == "shelter_24_structures" and frame["samples"] == 1800
+          assert frame["display"] != "headless" and frame["mean_fps"] > 0
+          assert frame["window_width"] == 1920 and frame["window_height"] == 1080
+          print("OZ_SHELTER_GRAPHICS_PASS")
+          PY
+          test ! -d "$XDG_DATA_HOME/godot/app_userdata/OzGame/shelter-play"
