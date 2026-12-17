@@ -194,3 +194,14 @@ func build_structure(actor_id: int, construction: RefCounted, cell: Vector3i, ki
 	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
 		return false
 	return construction.build(_pack, cell, kind)
+
+# Internal transaction: caller has already validated Shelter geometry and range.
+func repair_structure(actor_id: int, construction: RefCounted, cell: Vector3i) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
+		return false
+	return construction.repair(_pack,cell)
