@@ -19,6 +19,7 @@ var clock: RefCounted
 var registry: RefCounted
 var regions: RefCounted
 var controller: RefCounted
+var _shelter_site: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -52,7 +53,7 @@ func _civilian_cycle() -> void:
 			var distance: int = (pixel - Vector2i(target["pixel"])).length_squared()
 			if distance >= best:
 				continue
-			if Sense.can_sense(pixel, actor["floor"], target["pixel"], target["floor"], FLEE_RANGE):
+			if registry.can_sense(pixel, actor["floor"], target["pixel"], target["floor"], FLEE_RANGE):
 				best = distance
 				nearest = other
 		registry.set_threat(id, nearest != 0)
@@ -70,14 +71,18 @@ func tick(center: Vector2i) -> bool:
 		return false
 	if clock.is_paused():
 		return true
+	var previous_day: int = clock.day_index()
 	if not clock.advance_ticks():
 		return false
-	return _after_clock_tick(center)
+	return _shelter_day_boundary(previous_day) and _after_clock_tick(center)
 
 func tick_survival(center: Vector2i, survival: RefCounted, activity: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
 	if clock == null or clock.is_paused() or not Terrain.valid_chunk(center) or not survival is SurvivalSession or not survival.owns_session(clock,registry):
 		return false
+	var previous_day: int = clock.day_index()
 	if not survival.step_world(activity,Terrain.SEED,sheltered,wet,threatened):
+		return false
+	if not _shelter_day_boundary(previous_day):
 		return false
 	var actor: Dictionary = registry.actor_view(registry.player_id())
 	if actor["state"] == Registry.State.DEAD:
@@ -142,7 +147,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 				continue
 			if not delta.is_zero_approx() and aim.dot(delta.normalized()) < DIRECTIONAL_DOT:
 				continue
-			if not Sense.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.player_combat_reach()):
+			if not registry.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.player_combat_reach()):
 				continue
 			distance = (pixel-origin).length_squared()
 		else:
@@ -162,7 +167,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 		"distance": sqrt(float((pixel-origin).length_squared())), "reach": registry.player_combat_reach()}
 	if (pixel-origin).length_squared() > registry.player_combat_reach() * registry.player_combat_reach():
 		return result
-	if not Sense.can_sense(origin,actor["floor"],pixel,target["floor"],registry.player_combat_reach()):
+	if not registry.can_sense(origin,actor["floor"],pixel,target["floor"],registry.player_combat_reach()):
 		result["status"] = "blocked"
 		return result
 	if not registry.attack(id,selected):
@@ -188,3 +193,16 @@ func _push_infected(id: int, origin: Vector2i, pixel: Vector2i) -> int:
 		if registry.move_infected_step(id,direction*length):
 			return length
 	return 0
+
+# Opt-in runtime configuration; legacy modes keep the original geometry.
+func attach_shelter(site: RefCounted) -> bool:
+	if clock == null or _shelter_site != null or not registry.attach_shelter(site):
+		return false
+	_shelter_site = site
+	return true
+
+func _shelter_day_boundary(previous_day: int) -> bool:
+	if _shelter_site == null or clock.day_index() == previous_day:
+		return true
+	# Called only after the one authoritative tick; one day at midnight.
+	return clock.day_index() == previous_day+1 and _shelter_site.wear_days(1)
