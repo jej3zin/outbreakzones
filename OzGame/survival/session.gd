@@ -171,3 +171,10 @@ func repair_shelter(site: RefCounted, cell: Variant) -> bool:
 	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
 		return false
 	return site.repair(_supplies,cell)
+
+func set_shelter_gate(site: RefCounted, cell: Variant, opened: Variant) -> bool:
+	if not _aligned() or _clock.is_paused():
+		return false
+	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
+		return false
+	return site.set_gate(cell,opened)
