@@ -6,10 +6,13 @@ const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/play_checkpoint.gd")
 const ShelterCodec = preload("res://shelter/play_codec.gd")
 const ShelterStore = preload("res://shelter/play_store.gd")
+const ShelterCursor = preload("res://shelter/cursor.gd")
 var _shelter: RefCounted
 var _shelter_projection: Node2D
 var _shelter_view: Dictionary = {}
 var _shelter_floor: int = -1
+var _shelter_revision: int = -1
+var _shelter_cursor: Node2D
 var _shelter_pending: Dictionary = {}
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const SurvivalSession = preload("res://survival/session.gd")
@@ -265,6 +268,7 @@ func restore_play_state(state: Dictionary) -> bool:
 	if _shelter != null:
 		_shelter = session["site"]
 		_shelter_floor = -1
+		_shelter_revision = -1
 		_shelter_pending.clear()
 	if _survival != null:
 		_survival = session["survival"]
@@ -411,7 +415,7 @@ func _survival_threatened() -> bool:
 	return false
 
 func _survival_command(key: int) -> bool:
-	if _survival == null or _player_dead or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending:
+	if _survival == null or _player_dead or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or not _shelter_pending.is_empty():
 		return false
 	var ok: bool = false
 	if key == KEY_H:
@@ -541,6 +545,10 @@ func _enable_shelter() -> bool:
 	_shelter_projection.name = "ShelterStructures"
 	add_child(_shelter_projection)
 	_shelter_projection.z_index = 0
+	_shelter_cursor = ShelterCursor.new()
+	_shelter_cursor.name = "ShelterCursor"
+	_shelter_cursor.z_index = 5
+	add_child(_shelter_cursor)
 	_player.set_survival_controls(_survival.can_sprint(),false)
 	_save_notice.text = "Shelter DEV | F5 salvar | F9 carregar"
 	_refresh_shelter_projection()
@@ -549,14 +557,16 @@ func _enable_shelter() -> bool:
 	return true
 
 func _refresh_shelter_projection() -> void:
-	var state: Dictionary = _shelter.projection_view()
-	if state == _shelter_view and _shelter_floor == _floor:
+	var revision: int = _shelter.geometry_revision()
+	if revision == _shelter_revision and _shelter_floor == _floor:
 		return
+	var state: Dictionary = _shelter.projection_view()
 	if not _shelter_projection.sync_view(state,_floor):
 		_fail_preview()
 		return
 	_shelter_view = state
 	_shelter_floor = _floor
+	_shelter_revision = revision
 
 func _shelter_command(key: int, cell: Vector3i) -> bool:
 	if _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
@@ -568,10 +578,20 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		KEY_6: ok = _survival.build_shelter(_shelter,cell,"gate")
 		KEY_R: ok = _survival.repair_shelter(_shelter,cell)
 		KEY_T:
-			var row: Dictionary = _shelter.durability_view().get(cell,{})
+			var row: Dictionary = _shelter.structure_view(cell)
 			if row.get("kind") == "gate":
 				ok = _survival.set_shelter_gate(_shelter,cell,not row["open"])
 	_save_notice.text = "Shelter: ação realizada" if ok else "Shelter: ação indisponível (alcance, materiais ou ocupação)"
 	_refresh_shelter_projection()
 	_refresh_preview()
 	return ok
+
+# Cursor is presentation only; the queued command revalidates all authority.
+func _process(_delta: float) -> void:
+	if _shelter_cursor == null:
+		return
+	var pixel := get_global_mouse_position()
+	var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
+	var active: bool = not _player_dead and not _survival_sleeping and not _clock.is_paused() and _floor == 0
+	var row: Dictionary = _shelter.structure_view(cell)
+	_shelter_cursor.show_cell(cell,row,active)
