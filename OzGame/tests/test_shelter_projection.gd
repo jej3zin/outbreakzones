@@ -3,7 +3,7 @@ const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Policy = preload("res://shelter/supply_policy.gd")
 const Placement = preload("res://shelter/placement.gd")
-const Projection = preload("res://shelter/projection.gd")
+const ShelterProjection = preload("res://shelter/projection.gd")
 const Player = preload("res://entities/player.tscn")
 var checks: int = 0
 var failures: int = 0
@@ -42,7 +42,7 @@ func _run() -> void:
 	check(session.build_shelter(site,c,"barricade"), "barricade")
 	check(session.status_view()["pack"]["counts"].is_empty(), "exact material conservation")
 	var state: Dictionary = site.snapshot()
-	var view = Projection.new()
+	var view = ShelterProjection.new()
 	root.add_child(view)
 	check(view.sync_view(state,0) and view.visible_count() == 3, "three physical projections")
 	check(view.sync_view(state,0) and view.get_child_count() == 3, "idempotent projection")
