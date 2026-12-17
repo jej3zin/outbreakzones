@@ -156,3 +156,11 @@ func visual_sources(floor: int) -> Array[Dictionary]:
 	if _supplies == null:
 		return []
 	return _supplies.visual_sources(floor)
+
+# H02a internal command; not exposed by existing Survival scene or save codec.
+func build_shelter(site: RefCounted, cell: Variant, kind: String) -> bool:
+	if not _aligned() or _clock.is_paused():
+		return false
+	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
+		return false
+	return site.build(_supplies, cell, kind)
