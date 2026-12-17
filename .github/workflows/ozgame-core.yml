@@ -529,3 +529,12 @@ jobs:
           print("OZ_SHELTER_GRAPHICS_PASS")
           PY
           test ! -d "$XDG_DATA_HOME/godot/app_userdata/OzGame/shelter-play"
+
+      - name: Shelter multiple base claims and atomic restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_registry.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_bases.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-bases.log"
+          grep -Fx 'OZ_SHELTER_BASES_PASS' "$RUNNER_TEMP/oz-shelter-bases.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-bases.log"; then exit 1; fi
