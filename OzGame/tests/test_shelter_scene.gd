@@ -1,0 +1,108 @@
+extends SceneTree
+const Preview = preload("res://outbreak/outbreak.tscn")
+const Store = preload("res://outbreak/checkpoint_store.gd")
+const Codec = preload("res://shelter/play_codec.gd")
+const Placement = preload("res://shelter/placement.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+var checks: int = 0
+var failures: int = 0
+
+func check(ok: bool, label: String) -> void:
+	checks += 1
+	if not ok:
+		failures += 1
+		push_error("FAIL: " + label)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func walk_to(scene: Node, target: Vector2i) -> bool:
+	var actors: RefCounted = scene.simulation().registry
+	var body: CharacterBody2D = scene.get_node("Actors/Player")
+	var pixel: Vector2i = actors.actor_view(1)["pixel"]
+	for i in range(256):
+		if pixel == target:
+			return true
+		var delta := target-pixel
+		if delta.x != 0:
+			pixel.x += clampi(delta.x,-8,8)
+		else:
+			pixel.y += clampi(delta.y,-8,8)
+		if not actors.sync_player_position(pixel,0):
+			return false
+		body.position = Vector2(pixel)
+	return false
+
+func _run() -> void:
+	var scene = Preview.instantiate()
+	root.add_child(scene)
+	scene.set_physics_process(false)
+	var body: CharacterBody2D = scene.get_node("Actors/Player")
+	body.set_physics_process(false)
+	check(scene.capture_play_state().get("schema") == 3, "legacy default")
+	check(scene._enable_shelter() and not scene._enable_survival() and not scene._enable_shelter(), "isolated opt-in")
+	var directory := ProjectSettings.globalize_path("user://oz-shelter-scene-fixture-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var store = Store.new(directory,Codec)
+	scene.set("_outbreak_store",store)
+	var start: Dictionary = scene.capture_play_state()
+	check(start.get("schema") == 5 and start["structures"].is_empty(), "initial shelter state")
+	var survival: RefCounted = scene.get("_survival")
+	check(walk_to(scene,Vector2i(64,32)), "reach source")
+	check(survival.take(2,"wood",4) and survival.take(2,"scrap",2), "collect real construction supplies")
+	check(walk_to(scene,Vector2i(64,80)) and walk_to(scene,Vector2i(336,80)), "walk to site")
+	var cell := Vector3i(10,3,0)
+	var site: RefCounted = scene.get("_shelter")
+	var projection: Node2D = scene.get_node("ShelterStructures")
+	check(not scene._shelter_command(KEY_6,Vector3i(20,20,0)), "distant build rejected")
+	scene.set("_shelter_pending",{"key":KEY_6,"cell":cell})
+	check(scene.capture_play_state().is_empty(), "pending command not saved")
+	scene._physics_process(0.0)
+	check(site.durability_view().get(cell,{}).get("hp") == 150 and projection.visible_count() == 1, "queued gate construction")
+	check(survival.status_view()["pack"]["counts"] == {"wood":1}, "paid materials")
+	await physics_frame
+	await physics_frame
+	check(body.test_move(body.global_transform,Vector2(0,64)), "closed physical obstacle")
+	check(scene._shelter_command(KEY_T,cell), "open gate")
+	await physics_frame
+	await physics_frame
+	check(not body.test_move(body.global_transform,Vector2(0,64)), "open physical passage")
+	check(site.damage_structure(cell,35), "damage fixture")
+	check(not scene._shelter_command(KEY_R,cell), "repair requires scrap")
+	check(scene._shelter_command(KEY_T,cell), "close gate")
+	scene.set("_pending_save_action","save")
+	scene._physics_process(0.0)
+	var saved: Dictionary = scene.capture_play_state()
+	check(not saved.is_empty() and store.load_latest().get("state") == saved, "queued F5 schema 5")
+	check(scene._shelter_command(KEY_T,cell) and site.damage_structure(cell,115), "change world after save")
+	scene._physics_process(0.0)
+	check(projection.visible_count() == 0, "destroyed structure removed")
+	var before: Dictionary = scene.capture_play_state()
+	var bad: Dictionary = saved.duplicate(true)
+	bad["structures"][cell]["hp"] = 999
+	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before, "invalid load atomic")
+	scene.set("_pending_save_action","load")
+	scene._physics_process(0.0)
+	body.set_physics_process(false)
+	check(scene.capture_play_state() == saved and projection.visible_count() == 1, "queued F9 restores world and projection")
+	await physics_frame
+	await physics_frame
+	check(body.test_move(body.global_transform,Vector2(0,64)), "restored closed collider")
+	check(scene.get_node("HUD/OutbreakStatus").text.contains("6 portão"), "HUD commands")
+	check(scene.simulation().registry.mark_dead(1), "death fixture")
+	scene._physics_process(0.0)
+	scene._handle_save_action("save")
+	check(scene.player_dead() and store.load_latest().get("generation") == 1, "death cannot overwrite")
+	scene._handle_save_action("load")
+	body.set_physics_process(false)
+	check(not scene.player_dead() and scene.capture_play_state() == saved, "F9 from death")
+	scene.queue_free()
+	await process_frame
+	var dir := DirAccess.open(directory)
+	if dir != null:
+		for filename in dir.get_files():
+			dir.remove(filename)
+		DirAccess.remove_absolute(directory)
+	print("OZ_SHELTER_SCENE_TESTS: %d checks, %d failures" % [checks,failures])
+	if failures == 0:
+		print("OZ_SHELTER_SCENE_PASS")
+	quit(0 if failures == 0 else 1)
