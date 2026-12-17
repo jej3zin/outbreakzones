@@ -164,3 +164,10 @@ func build_shelter(site: RefCounted, cell: Variant, kind: String) -> bool:
 	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
 		return false
 	return site.build(_supplies, cell, kind)
+
+func repair_shelter(site: RefCounted, cell: Variant) -> bool:
+	if not _aligned() or _clock.is_paused():
+		return false
+	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
+		return false
+	return site.repair(_supplies,cell)
