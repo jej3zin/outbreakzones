@@ -1,5 +1,6 @@
 extends RefCounted
 ## S07a: single-threaded domain adapter, not a scene or disk-save implementation.
+const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -10,6 +11,7 @@ const Exposure = preload("res://survival/exposure.gd")
 const Climate = preload("res://world/climate.gd")
 enum Activity { REST, WALK, SPRINT, SLEEP }
 var _maintenance: RefCounted
+var _power: RefCounted
 var _clock: RefCounted
 var _actors: RefCounted
 var _supplies: RefCounted
@@ -206,3 +208,22 @@ func reinforce_shelter(site: RefCounted, bases: RefCounted, cell: Variant) -> bo
 	if id == 0 or not bases.can_access_stock(id):
 		return false
 	return site.reinforce(_supplies,cell)
+
+# One energy authority, using this session's existing base stock.
+func create_power(bases: RefCounted) -> RefCounted:
+	if _power != null or _maintenance == null or not _aligned() or _clock.is_paused():
+		return null
+	var candidate = Power.new()
+	if not candidate.configure(_clock,bases,_maintenance):
+		return null
+	_power = candidate
+	return _power
+
+func owns_power(grid: RefCounted) -> bool:
+	return _power != null and _power == grid
+
+func install_base_power(id: int, device: Variant) -> bool:
+	return _power != null and _aligned() and not _clock.is_paused() and _power.install(id,device)
+
+func set_base_lamp(id: int, requested: Variant) -> bool:
+	return _power != null and _aligned() and not _clock.is_paused() and _power.set_lamp(id,requested)

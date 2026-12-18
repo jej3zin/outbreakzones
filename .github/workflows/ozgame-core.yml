@@ -589,3 +589,22 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_power.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-base-power.log"
           grep -Fx 'OZ_SHELTER_BASE_POWER_PASS' "$RUNNER_TEMP/oz-shelter-base-power.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-base-power.log"; then exit 1; fi
+
+      - name: Shelter power runtime and schema 9 immutable migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/power_checkpoint.gd
+          test -s OzGame/shelter/power_codec.gd
+          test -s OzGame/shelter/power_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_power_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-power-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_POWER_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-power-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-power-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter playable power commands and F5 F9
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_power_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-power-scene.log"
+          grep -Fx 'OZ_SHELTER_POWER_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-power-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-power-scene.log"; then exit 1; fi

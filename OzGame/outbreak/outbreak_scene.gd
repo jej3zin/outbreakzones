@@ -3,12 +3,14 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/reinforcement_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/reinforcement_codec.gd")
-const ShelterStore = preload("res://shelter/reinforcement_store.gd")
+const ShelterCheckpoint = preload("res://shelter/power_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/power_codec.gd")
+const ShelterStore = preload("res://shelter/power_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
 var _maintenance: RefCounted
+const BasePower = preload("res://shelter/base_power.gd")
+var _power: RefCounted
 const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","bandage","cloth"]
 const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido"]
 var _stock_index: int = 0
@@ -251,7 +253,7 @@ func capture_play_state() -> Dictionary:
 		return {}
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
-		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -287,6 +289,7 @@ func restore_play_state(state: Dictionary) -> bool:
 		_shelter = session["site"]
 		_bases = session["bases"]
 		_maintenance = session["maintenance"]
+		_power = session["power"]
 		_stock_index = 0
 		_shelter_floor = -1
 		_shelter_revision = -1
@@ -316,10 +319,10 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U]:
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L]:
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
-		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9]:
+		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L]:
 			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
 			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
@@ -409,7 +412,7 @@ func _refresh_preview() -> void:
 			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),_shelter_view.size()]
 			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão | U reforçar"
 			_outbreak_label.text += "\nBase ativa: %d | Local: %s | B ocupar/criar | N abandonar" % [_bases.active_id(),_base_location_text()]
-			_outbreak_label.text += "\n"+_stock_text()
+			_outbreak_label.text += "\n"+_stock_text()+"\n"+_power_text()
 			_outbreak_label.reset_size()
 
 func _enable_survival() -> bool:
@@ -571,6 +574,10 @@ func _enable_shelter() -> bool:
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
 	if upkeep == null or not _simulation.attach_maintenance(upkeep,survival):
 		return false
+	var grid: RefCounted = survival.create_power(bases)
+	if grid == null or not _simulation.attach_power(grid,survival):
+		return false
+	_power = grid
 	_maintenance = upkeep
 	# Keep DEV status inside the 640x360 viewport above the location footer.
 	_outbreak_label.add_theme_font_size_override("font_size",12)
@@ -613,6 +620,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 	match key:
 		KEY_B,KEY_N: ok = _base_command(key)
 		KEY_7,KEY_8,KEY_9: ok = _stock_command(key)
+		KEY_I,KEY_O,KEY_P,KEY_L: ok = _power_command(key)
 		KEY_4: ok = _survival.build_shelter(_shelter,cell,"barricade")
 		KEY_5: ok = _survival.build_shelter(_shelter,cell,"wall")
 		KEY_6: ok = _survival.build_shelter(_shelter,cell,"gate")
@@ -623,6 +631,8 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 			if row.get("kind") == "gate":
 				ok = _survival.set_shelter_gate(_shelter,cell,not row["open"])
 	_save_notice.text = "Shelter: ação realizada" if ok else "Shelter: ação indisponível (alcance, materiais ou ocupação)"
+	if ok and key in [KEY_I,KEY_O,KEY_P,KEY_L]:
+		_save_notice.text = "Energia: mudança no próximo intervalo"
 	_refresh_shelter_projection()
 	_refresh_preview()
 	return ok
@@ -681,3 +691,30 @@ func _stock_text() -> String:
 	var counts: Dictionary = stock.get("counts",{})
 	var quantity: String = str(counts.get(STOCK_ITEMS[_stock_index],0)) if id != 0 else "-"
 	return "Estoque local: %s %s | 7 selecionar | 8 guardar | 9 retirar" % [STOCK_LABELS[_stock_index],quantity]
+
+# Commands only act on the base under the authoritative player sample.
+func _power_command(key: int) -> bool:
+	var id: int = _bases.base_at(_player_base_cell())
+	if id == 0:
+		return false
+	match key:
+		KEY_I: return _survival.install_base_power(id,BasePower.Device.SOLAR)
+		KEY_O: return _survival.install_base_power(id,BasePower.Device.BATTERY)
+		KEY_P: return _survival.install_base_power(id,BasePower.Device.LAMP)
+		KEY_L:
+			var grid: Dictionary = _power.grid_view(id)
+			return _survival.set_base_lamp(id,not grid.get("requested",false))
+	return false
+
+func _power_text() -> String:
+	var id: int = _bases.base_at(_player_base_cell())
+	var grid: Dictionary = _power.grid_view(id)
+	if grid.is_empty():
+		return "Energia: fora da base | I solar | O bateria | P lâmpada | L alternar"
+	var installed: int = grid["installed"]
+	var active: int = grid["active"]
+	var flags: Array[String] = []
+	for device in [BasePower.Device.SOLAR,BasePower.Device.BATTERY,BasePower.Device.LAMP]:
+		flags.append("+" if (active & device) != 0 else "~" if (installed & device) != 0 else "-")
+	# Last interval is historical, not a real-time visual lighting claim.
+	return "I solar%s O bat%s(%d/24) P lâmp%s L ped:%s | últ. +%d luz:%s" % [flags[0],flags[1],grid["charge"],flags[2],"on" if grid["requested"] else "off",grid["generated"],"sim" if grid["served"] else "não"]

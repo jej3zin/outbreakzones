@@ -1,5 +1,6 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
 const SurvivalSession = preload("res://survival/session.gd")
@@ -22,6 +23,7 @@ var regions: RefCounted
 var controller: RefCounted
 var _shelter_site: RefCounted
 var _maintenance: RefCounted
+var _power: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -85,10 +87,15 @@ func tick_survival(center: Vector2i, survival: RefCounted, activity: int, shelte
 		return false
 	if _maintenance != null and (not survival.owns_maintenance(_maintenance) or not _maintenance.synchronized_with_clock()):
 		return false
+	if _power != null and (not survival.owns_power(_power) or not _power.synchronized_with_clock()):
+		return false
 	var previous_day: int = clock.day_index()
 	if not survival.step_world(activity,Terrain.SEED,sheltered,wet,threatened):
 		return false
 	if not _shelter_day_boundary(previous_day):
+		return false
+	# Settle a completed energy interval after ordinary midnight maintenance.
+	if _power != null and not _power.synchronized_with_clock() and not _power.process_slot():
 		return false
 	var actor: Dictionary = registry.actor_view(registry.player_id())
 	if actor["state"] == Registry.State.DEAD:
@@ -231,3 +238,14 @@ func attach_maintenance(upkeep: RefCounted, survival: RefCounted) -> bool:
 
 func owns_maintenance(upkeep: RefCounted) -> bool:
 	return _maintenance != null and _maintenance == upkeep
+
+func attach_power(grid: RefCounted, survival: RefCounted) -> bool:
+	if _maintenance == null or _power != null or not grid is Power or not survival is SurvivalSession:
+		return false
+	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(_maintenance) or not survival.owns_power(grid) or not grid.owns_runtime(clock,_maintenance) or grid.snapshot().is_empty():
+		return false
+	_power = grid
+	return true
+
+func owns_power(grid: RefCounted) -> bool:
+	return _power != null and _power == grid

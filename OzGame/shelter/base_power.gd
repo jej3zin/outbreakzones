@@ -161,3 +161,13 @@ func restore(state: Dictionary) -> bool:
 	_grids = candidate
 	_last_slot = _slot()
 	return true
+
+# Identity/synchronization checks for one live runtime and composite save.
+func owns_runtime(clock: RefCounted, upkeep: RefCounted) -> bool:
+	return _clock != null and _clock == clock and _upkeep == upkeep
+
+func owns_territory(bases: RefCounted) -> bool:
+	return _bases != null and _bases == bases
+
+func synchronized_with_clock() -> bool:
+	return _clock != null and _slot() == _last_slot
