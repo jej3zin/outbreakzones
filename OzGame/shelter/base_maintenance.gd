@@ -20,8 +20,9 @@ var _site: RefCounted
 var _supplies: RefCounted
 var _stocks: Dictionary = {}
 var _last_day: int = -1
+var _seed_catalog: bool = false
 
-func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, supplies: RefCounted) -> bool:
+func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, supplies: RefCounted, seed_catalog: bool = false) -> bool:
 	if _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not supplies is Containers:
 		return false
 	if not bases.owns_registry(actors) or not site.owns_registry(actors) or not supplies.owns_registry(actors):
@@ -31,6 +32,7 @@ func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: R
 	_bases = bases
 	_site = site
 	_supplies = supplies
+	_seed_catalog = seed_catalog
 	_last_day = clock.day_index()
 	return true
 
@@ -50,7 +52,7 @@ func stock_view(id: int) -> Dictionary:
 	return _new_stock().snapshot()
 
 func transfer(id: int, item: String, amount: Variant, deposit_to_base: Variant) -> bool:
-	if not _aligned() or typeof(deposit_to_base) != TYPE_BOOL or not _bases.can_access_stock(id):
+	if (item == "seed" and not _seed_catalog) or not _aligned() or typeof(deposit_to_base) != TYPE_BOOL or not _bases.can_access_stock(id):
 		return false
 	var stock: RefCounted = _stocks.get(id)
 	if stock == null:
@@ -125,7 +127,7 @@ func restore(state: Dictionary) -> bool:
 		if id <= previous or _bases.base_view(id).is_empty():
 			return false
 		var stock = _new_stock()
-		if not stock.restore(row["inventory"]) or stock.snapshot()["counts"].is_empty():
+		if not stock.restore(row["inventory"]) or stock.snapshot()["counts"].is_empty() or (not _seed_catalog and stock.quantity("seed") > 0):
 			return false
 		candidate[id] = stock
 		previous = id
@@ -166,6 +168,7 @@ func owns_power_scope(clock: RefCounted, bases: RefCounted) -> bool:
 # Internal agriculture adapter. The live command layer must never expose
 # the production credit directly; only a validated mature plot can call it.
 const CROP_HARVEST_FOOD: int = 3
+const CROP_HARVEST_SEEDS: int = 2
 
 func crop_cell_available(cell: Variant) -> bool:
 	return _clock != null and _site.crop_cell_available(_supplies,cell)
@@ -179,7 +182,13 @@ func _store_crop_harvest(id: int, cell: Vector3i) -> bool:
 	var stock: RefCounted = _stocks.get(id)
 	if stock == null:
 		stock = _new_stock()
-	if not stock.apply({"food":CROP_HARVEST_FOOD}):
+	var yield_items: Dictionary = {"food":CROP_HARVEST_FOOD}
+	if _seed_catalog:
+		yield_items["seed"] = CROP_HARVEST_SEEDS
+	if not stock.apply(yield_items):
 		return false
 	_stocks[id] = stock
 	return true
+
+func uses_seed_catalog() -> bool:
+	return _seed_catalog

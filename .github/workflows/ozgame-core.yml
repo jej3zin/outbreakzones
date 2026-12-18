@@ -637,3 +637,14 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_agriculture_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-agriculture-scene.log"
           grep -Fx 'OZ_SHELTER_AGRICULTURE_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-agriculture-scene.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-agriculture-scene.log"; then exit 1; fi
+
+      - name: Shelter native seed catalog, legacy migrations and schema 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/seed_checkpoint.gd
+          test -s OzGame/shelter/seed_codec.gd
+          test -s OzGame/shelter/seed_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_seed_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-seed-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_SEED_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-seed-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-seed-checkpoint.log"; then exit 1; fi

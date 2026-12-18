@@ -7,7 +7,8 @@ const ITEMS: Dictionary = {
 	"bandage": {"mass_g": 50, "volume_ml": 100, "max_quantity": 30},
 	"wood": {"mass_g": 1000, "volume_ml": 1500, "max_quantity": 20},
 	"stone": {"mass_g": 750, "volume_ml": 400, "max_quantity": 20},
-	"scrap": {"mass_g": 250, "volume_ml": 150, "max_quantity": 40}
+	"scrap": {"mass_g": 250, "volume_ml": 150, "max_quantity": 40},
+	"seed": {"mass_g": 10, "volume_ml": 20, "max_quantity": 50}
 }
 
 static func has_item(id: String) -> bool:

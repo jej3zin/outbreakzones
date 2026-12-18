@@ -3,9 +3,9 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/agriculture_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/agriculture_codec.gd")
-const ShelterStore = preload("res://shelter/agriculture_store.gd")
+const ShelterCheckpoint = preload("res://shelter/seed_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/seed_codec.gd")
+const ShelterStore = preload("res://shelter/seed_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
 var _maintenance: RefCounted
@@ -17,8 +17,8 @@ var _agriculture: RefCounted
 var _crop_projection: Node2D
 var _crop_revision: int = -1
 var _crop_floor: int = -1
-const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","bandage","cloth"]
-const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido"]
+const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","bandage","cloth","seed"]
+const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido","Sementes"]
 var _stock_index: int = 0
 const DEV_BASE_SIDE: int = 4
 const ShelterFrameProbe = preload("res://performance/shelter_frame_probe.gd")
@@ -418,7 +418,7 @@ func _refresh_preview() -> void:
 		_outbreak_label.text += "\nComida %d | Água %d | Bandagem %d | %s" % [counts.get("food",0),counts.get("water",0),counts.get("bandage",0),"Dormindo" if _survival_sleeping else "Acordado"]
 		_outbreak_label.text += "\nG coletar | 1 comer | 2 beber | 3 bandagem | H dormir/acordar"
 		if _shelter != null:
-			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),_shelter_view.size()]
+			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Sementes %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),counts.get("seed",0),_shelter_view.size()]
 			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão | U reforçar"
 			_outbreak_label.text += "\nBase ativa: %d | Local: %s | B ocupar/criar | N abandonar" % [_bases.active_id(),_base_location_text()]
 			_outbreak_label.text += "\n"+_stock_text()+"\n"+_power_text()+"\n"+_crop_text()
@@ -466,10 +466,12 @@ func _survival_command(key: int) -> bool:
 	elif not _survival_sleeping:
 		if key == KEY_G:
 			# Individual conserved transfers from nearby fixed DEV sources.
-			for id in ([1,2,3] if _shelter != null else [1,2]):
+			for id in ([1,2,3,ShelterPolicy.SEED_SOURCE_ID] if _shelter != null else [1,2]):
 				for item in SurvivalCheckpoint.ITEM_IDS:
 					if _survival.take(id,item,1):
 						ok = true
+				if _shelter != null and _survival.take(id,"seed",1):
+					ok = true
 		elif key == KEY_1:
 			ok = _survival.consume("food")
 		elif key == KEY_2:
@@ -577,7 +579,7 @@ func _enable_shelter() -> bool:
 	var bases = BaseRegistry.new()
 	if not bases.configure(_simulation.registry):
 		return false
-	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry)
+	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry,ShelterPolicy.SEED_VERSION)
 	if survival == null or not site.configure(_simulation.registry) or not _simulation.attach_shelter(site):
 		return false
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
@@ -763,5 +765,5 @@ func _crop_text() -> String:
 	var pixel := get_global_mouse_position()
 	var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
 	var row: Dictionary = _agriculture.plot_view(cell)
-	var status: String = "1 comida + 1 água" if row.is_empty() else "Cresc. %d/3 | Umid. %d/4 | Secos %d" % [row["growth"],row["moisture"],row["dry_days"]]
+	var status: String = "1 semente + 1 água" if row.is_empty() else "Cresc. %d/3 | Umid. %d/4 | Secos %d" % [row["growth"],row["moisture"],row["dry_days"]]
 	return "J plantar | K regar | M colher | "+status

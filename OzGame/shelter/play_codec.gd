@@ -22,7 +22,7 @@ static func _cell_key(cell: Vector3i) -> int:
 	return (cell.y-Placement.MIN_CELL)*64+cell.x-Placement.MIN_CELL
 
 static func encode(state: Dictionary, generation: int) -> PackedByteArray:
-	if generation < 1 or generation > Legacy.MAX_GENERATION or Checkpoint.restore(state).is_empty():
+	if generation < 1 or generation > Legacy.MAX_GENERATION or state.get("topology") != Policy.VERSION or Checkpoint.restore(state).is_empty():
 		return PackedByteArray()
 	var legacy: PackedByteArray = Legacy.encode(state["play"],generation)
 	if legacy.is_empty():
@@ -36,6 +36,9 @@ static func encode(state: Dictionary, generation: int) -> PackedByteArray:
 	for row in s["supplies"]["containers"]:
 		inventories.append(row["inventory"])
 	for inventory in inventories:
+		for id in inventory["counts"]:
+			if id not in ITEM_IDS:
+				return PackedByteArray()
 		for id in ITEM_IDS:
 			words.append(inventory["counts"].get(id,0))
 	if words.size() != METER_WORDS+STOCK_WORDS:

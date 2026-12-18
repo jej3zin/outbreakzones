@@ -14,8 +14,9 @@ const MAX_PER_BASE: int = 16
 const MATURITY: int = 3
 const MAX_MOISTURE: int = 4
 const DRY_LIMIT: int = 3
-# Temporary seed proxy until the persistent item catalog supports seeds.
-const PLANT_COST: Dictionary = {"food":1,"water":1}
+# The old recipe is confined to legacy schema fixtures/candidate restoration.
+const LEGACY_PLANT_COST: Dictionary = {"food":1,"water":1}
+const PLANT_COST: Dictionary = {"seed":1,"water":1}
 var _clock: RefCounted
 var _bases: RefCounted
 var _upkeep: RefCounted
@@ -57,7 +58,7 @@ func _plot_count(id: int) -> int:
 func plant(id: int, cell: Variant) -> bool:
 	if not _aligned() or not _upkeep.can_work_crop(id,cell,true) or _plots.has(cell) or _plots.size() >= MAX_PLOTS or _plot_count(id) >= MAX_PER_BASE:
 		return false
-	if not _upkeep.consume_base_materials(id,PLANT_COST):
+	if not _upkeep.consume_base_materials(id,PLANT_COST if _upkeep.uses_seed_catalog() else LEGACY_PLANT_COST):
 		return false
 	_plots[cell] = {"cell":cell,"base_id":id,"growth":0,"moisture":2,"dry_days":0,"planted_day":_last_day}
 	_revision += 1

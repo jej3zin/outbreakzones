@@ -16,13 +16,13 @@ static func capture(sim: RefCounted, survival: RefCounted, site: RefCounted, pla
 	var supplies: Dictionary = survival.snapshot()
 	if play.get("schema") != 3 or supplies.is_empty():
 		return {}
-	var state := {"schema":SCHEMA,"topology":Policy.VERSION,"play":play,"survival":supplies,"structures":site.durability_view()}
+	var state := {"schema":SCHEMA,"topology":Policy.SEED_VERSION if survival.uses_seed_catalog() else Policy.VERSION,"play":play,"survival":supplies,"structures":site.durability_view()}
 	return state if not restore(state).is_empty() else {}
 
 static func restore(state: Dictionary) -> Dictionary:
 	if state.size() != 5 or typeof(state.get("schema")) != TYPE_INT or state["schema"] != SCHEMA:
 		return {}
-	if typeof(state.get("topology")) != TYPE_INT or state["topology"] != Policy.VERSION:
+	if typeof(state.get("topology")) != TYPE_INT or state["topology"] not in [Policy.VERSION,Policy.SEED_VERSION]:
 		return {}
 	for key in ["play","survival","structures"]:
 		if typeof(state.get(key)) != TYPE_DICTIONARY:
@@ -32,7 +32,7 @@ static func restore(state: Dictionary) -> Dictionary:
 	var world: Dictionary = Legacy.restore(state["play"])
 	if world.is_empty() or world["clock"].is_paused():
 		return {}
-	var survival: RefCounted = Policy.build(world["clock"],world["registry"])
+	var survival: RefCounted = Policy.build(world["clock"],world["registry"],state["topology"])
 	if survival == null or not survival.restore(state["survival"]) or survival.snapshot() != state["survival"]:
 		return {}
 	var site = Placement.new()
