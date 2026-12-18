@@ -3,11 +3,15 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/base_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/base_codec.gd")
-const ShelterStore = preload("res://shelter/base_store.gd")
+const ShelterCheckpoint = preload("res://shelter/maintenance_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/maintenance_codec.gd")
+const ShelterStore = preload("res://shelter/maintenance_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
+var _maintenance: RefCounted
+const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","bandage","cloth"]
+const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido"]
+var _stock_index: int = 0
 const DEV_BASE_SIDE: int = 4
 const ShelterFrameProbe = preload("res://performance/shelter_frame_probe.gd")
 var _shelter_perf: bool = false
@@ -247,7 +251,7 @@ func capture_play_state() -> Dictionary:
 		return {}
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
-		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -282,6 +286,8 @@ func restore_play_state(state: Dictionary) -> bool:
 	if _shelter != null:
 		_shelter = session["site"]
 		_bases = session["bases"]
+		_maintenance = session["maintenance"]
+		_stock_index = 0
 		_shelter_floor = -1
 		_shelter_revision = -1
 		_shelter_pending.clear()
@@ -310,10 +316,10 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N]:
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9]:
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
-		if event.physical_keycode in [KEY_B,KEY_N]:
+		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9]:
 			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
 			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
@@ -403,6 +409,7 @@ func _refresh_preview() -> void:
 			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),_shelter_view.size()]
 			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão"
 			_outbreak_label.text += "\nBase ativa: %d | Local: %s | B ocupar/criar | N abandonar" % [_bases.active_id(),_base_location_text()]
+			_outbreak_label.text += "\n"+_stock_text()
 
 func _enable_survival() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
@@ -560,6 +567,10 @@ func _enable_shelter() -> bool:
 	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry)
 	if survival == null or not site.configure(_simulation.registry) or not _simulation.attach_shelter(site):
 		return false
+	var upkeep: RefCounted = survival.create_maintenance(bases,site)
+	if upkeep == null or not _simulation.attach_maintenance(upkeep,survival):
+		return false
+	_maintenance = upkeep
 	_shelter = site
 	_bases = bases
 	_survival = survival
@@ -597,6 +608,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 	var ok: bool = false
 	match key:
 		KEY_B,KEY_N: ok = _base_command(key)
+		KEY_7,KEY_8,KEY_9: ok = _stock_command(key)
 		KEY_4: ok = _survival.build_shelter(_shelter,cell,"barricade")
 		KEY_5: ok = _survival.build_shelter(_shelter,cell,"wall")
 		KEY_6: ok = _survival.build_shelter(_shelter,cell,"gate")
@@ -646,3 +658,21 @@ func _base_command(key: int) -> bool:
 		return _bases.occupy(id)
 	var origin := Vector2i(floori(float(cell.x)/DEV_BASE_SIDE)*DEV_BASE_SIDE,floori(float(cell.y)/DEV_BASE_SIDE)*DEV_BASE_SIDE)
 	return _bases.create_base(Rect2i(origin,Vector2i.ONE*DEV_BASE_SIDE)) != 0
+
+# Selection is presentation only. Actual transfers revalidate local territory,
+# living owner, calendar and the exact authoritative pack at execution time.
+func _stock_command(key: int) -> bool:
+	if key == KEY_7:
+		_stock_index = (_stock_index+1)%STOCK_ITEMS.size()
+		return true
+	if key not in [KEY_8,KEY_9]:
+		return false
+	var id: int = _bases.base_at(_player_base_cell())
+	return id != 0 and _survival.transfer_base_stock(id,STOCK_ITEMS[_stock_index],1,key == KEY_8)
+
+func _stock_text() -> String:
+	var id: int = _bases.base_at(_player_base_cell())
+	var stock: Dictionary = _maintenance.stock_view(id)
+	var counts: Dictionary = stock.get("counts",{})
+	var quantity: String = str(counts.get(STOCK_ITEMS[_stock_index],0)) if id != 0 else "-"
+	return "Estoque local: %s %s | 7 selecionar | 8 guardar | 9 retirar" % [STOCK_LABELS[_stock_index],quantity]

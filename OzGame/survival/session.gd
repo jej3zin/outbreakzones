@@ -1,5 +1,6 @@
 extends RefCounted
 ## S07a: single-threaded domain adapter, not a scene or disk-save implementation.
+const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Containers = preload("res://survival/container_registry.gd")
@@ -8,6 +9,7 @@ const Injuries = preload("res://survival/injuries.gd")
 const Exposure = preload("res://survival/exposure.gd")
 const Climate = preload("res://world/climate.gd")
 enum Activity { REST, WALK, SPRINT, SLEEP }
+var _maintenance: RefCounted
 var _clock: RefCounted
 var _actors: RefCounted
 var _supplies: RefCounted
@@ -116,7 +118,7 @@ func restore(data: Dictionary) -> bool:
 	# Caller must stage the matching world clock and registry first, and provide
 	# a trusted container topology. Replace only this adapter's child domains
 	# after all have validated. Never independently rewind or change the world.
-	if _clock == null or _clock.is_paused() or data.size() != 8 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1:
+	if _maintenance != null or _clock == null or _clock.is_paused() or data.size() != 8 or typeof(data.get("schema")) != TYPE_INT or data["schema"] != 1:
 		return false
 	if typeof(data.get("owner")) != TYPE_INT or data["owner"] != _actors.player_id():
 		return false
@@ -178,3 +180,19 @@ func set_shelter_gate(site: RefCounted, cell: Variant, opened: Variant) -> bool:
 	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
 		return false
 	return site.set_gate(cell,opened)
+
+# Configure once after any legacy restore, against this exact pack/topology.
+func create_maintenance(bases: RefCounted, site: RefCounted) -> RefCounted:
+	if _maintenance != null or not _aligned() or _clock.is_paused():
+		return null
+	var candidate = Maintenance.new()
+	if not candidate.configure(_clock,_actors,bases,site,_supplies):
+		return null
+	_maintenance = candidate
+	return _maintenance
+
+func owns_maintenance(upkeep: RefCounted) -> bool:
+	return _maintenance != null and _maintenance == upkeep
+
+func transfer_base_stock(id: int, item: String, amount: Variant, deposit_to_base: Variant) -> bool:
+	return _maintenance != null and _aligned() and not _clock.is_paused() and _maintenance.transfer(id,item,amount,deposit_to_base)

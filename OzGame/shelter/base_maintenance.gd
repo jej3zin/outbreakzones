@@ -132,3 +132,13 @@ func restore(state: Dictionary) -> bool:
 	_stocks = candidate
 	_last_day = state["day"]
 	return true
+
+# Identity checks for the one live scheduler and composite checkpoint.
+func owns_runtime(clock: RefCounted, actors: RefCounted, site: RefCounted) -> bool:
+	return _clock != null and _clock == clock and _actors == actors and _site == site
+
+func owns_territory(bases: RefCounted) -> bool:
+	return _bases != null and _bases == bases
+
+func synchronized_with_clock() -> bool:
+	return _clock != null and _clock.day_index() == _last_day

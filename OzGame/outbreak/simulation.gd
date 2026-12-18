@@ -1,5 +1,6 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
 const SurvivalSession = preload("res://survival/session.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -20,6 +21,7 @@ var registry: RefCounted
 var regions: RefCounted
 var controller: RefCounted
 var _shelter_site: RefCounted
+var _maintenance: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -71,6 +73,8 @@ func tick(center: Vector2i) -> bool:
 		return false
 	if clock.is_paused():
 		return true
+	if _maintenance != null:
+		return false # Active Survival must advance through tick_survival.
 	var previous_day: int = clock.day_index()
 	if not clock.advance_ticks():
 		return false
@@ -78,6 +82,8 @@ func tick(center: Vector2i) -> bool:
 
 func tick_survival(center: Vector2i, survival: RefCounted, activity: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
 	if clock == null or clock.is_paused() or not Terrain.valid_chunk(center) or not survival is SurvivalSession or not survival.owns_session(clock,registry):
+		return false
+	if _maintenance != null and (not survival.owns_maintenance(_maintenance) or not _maintenance.synchronized_with_clock()):
 		return false
 	var previous_day: int = clock.day_index()
 	if not survival.step_world(activity,Terrain.SEED,sheltered,wet,threatened):
@@ -205,7 +211,23 @@ func _shelter_day_boundary(previous_day: int) -> bool:
 	if _shelter_site == null or clock.day_index() == previous_day:
 		return true
 	# Called only after the one authoritative tick; one day at midnight.
-	return clock.day_index() == previous_day+1 and _shelter_site.wear_days(1)
+	if clock.day_index() != previous_day+1:
+		return false
+	if _maintenance != null:
+		return _maintenance.process_day()
+	return _shelter_site.wear_days(1)
 
 func owns_shelter(site: RefCounted) -> bool:
 	return _shelter_site != null and _shelter_site == site
+
+# Replaces the ordinary daily wear path, never runs alongside it.
+func attach_maintenance(upkeep: RefCounted, survival: RefCounted) -> bool:
+	if _shelter_site == null or _maintenance != null or not upkeep is Maintenance or not survival is SurvivalSession:
+		return false
+	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(upkeep) or not upkeep.owns_runtime(clock,registry,_shelter_site) or upkeep.snapshot().is_empty():
+		return false
+	_maintenance = upkeep
+	return true
+
+func owns_maintenance(upkeep: RefCounted) -> bool:
+	return _maintenance != null and _maintenance == upkeep
