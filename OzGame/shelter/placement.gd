@@ -12,6 +12,7 @@ const MAX_CELL: int = 31
 const REACH: int = 64
 const CLEARANCE: int = 8
 var _actors: RefCounted
+var _crop_guard: WeakRef
 var _site = Construction.new()
 
 static func center(cell: Vector3i) -> Vector2i:
@@ -56,7 +57,7 @@ func owns_registry(actors: RefCounted) -> bool:
 func can_place(supplies: RefCounted, cell: Variant) -> bool:
 	if _actors == null or not supplies is Containers or not supplies.owns_registry(_actors) or typeof(cell) != TYPE_VECTOR3I:
 		return false
-	if not allowed_cell(cell) or not _site.kind_at(cell).is_empty():
+	if not allowed_cell(cell) or not _site.kind_at(cell).is_empty() or crop_occupied(cell):
 		return false
 	var owner: Dictionary = _actors.actor_view(_actors.player_id())
 	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE:
@@ -203,7 +204,7 @@ func restore_structures(rows: Dictionary, supplies_state: Dictionary) -> bool:
 	if typeof(supplies_state.get("containers")) != TYPE_ARRAY:
 		return false
 	for cell in rows:
-		if typeof(cell) != TYPE_VECTOR3I or not allowed_cell(cell):
+		if typeof(cell) != TYPE_VECTOR3I or not allowed_cell(cell) or crop_occupied(cell):
 			return false
 		var row: Variant = rows[cell]
 		if typeof(row) != TYPE_DICTIONARY or typeof(row.get("open")) != TYPE_BOOL:
@@ -276,3 +277,20 @@ func can_tend_crop(supplies: RefCounted, cell: Variant, planting: bool) -> bool:
 		return can_place(supplies,cell)
 	var owner: Dictionary = _actors.actor_view(_actors.player_id())
 	return not owner.is_empty() and owner["state"] == Registry.State.ROUTINE and _can_interact(owner,cell)
+
+# Bound by the trusted Session only. Weak reference avoids a RefCounted
+# cycle (farm -> upkeep/site -> farm); geometry remains non-blocking.
+func attach_crop_guard(farm: RefCounted) -> bool:
+	if _actors == null or _crop_guard != null or farm == null:
+		return false
+	var script: Script = farm.get_script()
+	if script == null or script.resource_path != "res://shelter/base_agriculture.gd" or not farm.owns_site(self):
+		return false
+	_crop_guard = weakref(farm)
+	return true
+
+func crop_occupied(cell: Variant) -> bool:
+	if _crop_guard == null:
+		return false
+	var farm: RefCounted = _crop_guard.get_ref()
+	return farm != null and farm.has_plot(cell)

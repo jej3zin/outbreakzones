@@ -19,6 +19,8 @@ const PLANT_COST: Dictionary = {"food":1,"water":1}
 var _clock: RefCounted
 var _bases: RefCounted
 var _upkeep: RefCounted
+var _site: RefCounted
+var _revision: int = 0
 var _last_day: int = -1
 var _plots: Dictionary = {}
 
@@ -30,6 +32,7 @@ func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: R
 	_clock = clock
 	_bases = bases
 	_upkeep = upkeep
+	_site = site
 	_last_day = clock.day_index()
 	return true
 
@@ -57,6 +60,7 @@ func plant(id: int, cell: Variant) -> bool:
 	if not _upkeep.consume_base_materials(id,PLANT_COST):
 		return false
 	_plots[cell] = {"cell":cell,"base_id":id,"growth":0,"moisture":2,"dry_days":0,"planted_day":_last_day}
+	_revision += 1
 	return true
 
 func water(id: int, cell: Variant) -> bool:
@@ -68,6 +72,7 @@ func water(id: int, cell: Variant) -> bool:
 	if not _upkeep.consume_base_materials(id,{"water":1}):
 		return false
 	row["moisture"] = mini(MAX_MOISTURE,row["moisture"]+2)
+	_revision += 1
 	return true
 
 func harvest(id: int, cell: Variant) -> bool:
@@ -79,6 +84,7 @@ func harvest(id: int, cell: Variant) -> bool:
 	if not _upkeep._store_crop_harvest(id,cell):
 		return false
 	_plots.erase(cell)
+	_revision += 1
 	return true
 
 # Only the trusted midnight scheduler can settle the previous complete day,
@@ -109,6 +115,7 @@ func process_day() -> bool:
 			row["growth"] = mini(MATURITY,row["growth"]+1)
 		row["moisture"] = maxi(0,moisture-(2 if temperature >= 25 else 1))
 	_last_day = _clock.day_index()
+	_revision += 1
 	return true
 
 static func _cell_before(a: Vector3i,b: Vector3i) -> bool:
@@ -160,5 +167,22 @@ func restore(state: Dictionary) -> bool:
 		candidate[cell] = row.duplicate(true)
 		previous = cell
 	_plots = candidate
+	_revision += 1
 	_last_day = state["day"]
 	return true
+
+# Derived presentation revision, intentionally excluded from persistence.
+func revision() -> int:
+	return _revision
+
+func owns_runtime(clock: RefCounted, upkeep: RefCounted, site: RefCounted) -> bool:
+	return _clock != null and _clock == clock and _upkeep == upkeep and _site == site
+
+func owns_territory(bases: RefCounted) -> bool:
+	return _bases != null and _bases == bases
+
+func owns_site(site: RefCounted) -> bool:
+	return _site != null and _site == site
+
+func has_plot(cell: Variant) -> bool:
+	return typeof(cell) == TYPE_VECTOR3I and _plots.has(cell)

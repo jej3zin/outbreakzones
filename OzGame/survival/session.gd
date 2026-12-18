@@ -1,5 +1,6 @@
 extends RefCounted
 ## S07a: single-threaded domain adapter, not a scene or disk-save implementation.
+const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
@@ -12,6 +13,7 @@ const Climate = preload("res://world/climate.gd")
 enum Activity { REST, WALK, SPRINT, SLEEP }
 var _maintenance: RefCounted
 var _power: RefCounted
+var _agriculture: RefCounted
 var _clock: RefCounted
 var _actors: RefCounted
 var _supplies: RefCounted
@@ -167,6 +169,8 @@ func build_shelter(site: RefCounted, cell: Variant, kind: String) -> bool:
 		return false
 	if site == null or site.get_script() != preload("res://shelter/placement.gd") or not site.owns_registry(_actors):
 		return false
+	if _agriculture != null and (not _agriculture.owns_site(site) or _agriculture.has_plot(cell)):
+		return false
 	return site.build(_supplies, cell, kind)
 
 func repair_shelter(site: RefCounted, cell: Variant) -> bool:
@@ -227,3 +231,25 @@ func install_base_power(id: int, device: Variant) -> bool:
 
 func set_base_lamp(id: int, requested: Variant) -> bool:
 	return _power != null and _aligned() and not _clock.is_paused() and _power.set_lamp(id,requested)
+
+# Only one farm authority may use the existing territorial stock.
+func create_agriculture(bases: RefCounted, site: RefCounted) -> RefCounted:
+	if _agriculture != null or _maintenance == null or not _aligned() or _clock.is_paused():
+		return null
+	var candidate = Agriculture.new()
+	if not candidate.configure(_clock,_actors,bases,site,_maintenance) or not site.attach_crop_guard(candidate):
+		return null
+	_agriculture = candidate
+	return _agriculture
+
+func owns_agriculture(farm: RefCounted) -> bool:
+	return _agriculture != null and _agriculture == farm
+
+func plant_crop(id: int, cell: Variant) -> bool:
+	return _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.plant(id,cell)
+
+func water_crop(id: int, cell: Variant) -> bool:
+	return _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.water(id,cell)
+
+func harvest_crop(id: int, cell: Variant) -> bool:
+	return _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.harvest(id,cell)

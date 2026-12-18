@@ -1,5 +1,6 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
@@ -24,6 +25,7 @@ var controller: RefCounted
 var _shelter_site: RefCounted
 var _maintenance: RefCounted
 var _power: RefCounted
+var _agriculture: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -89,10 +91,14 @@ func tick_survival(center: Vector2i, survival: RefCounted, activity: int, shelte
 		return false
 	if _power != null and (not survival.owns_power(_power) or not _power.synchronized_with_clock()):
 		return false
+	if _agriculture != null and (not survival.owns_agriculture(_agriculture) or not _agriculture.synchronized_with_clock()):
+		return false
 	var previous_day: int = clock.day_index()
 	if not survival.step_world(activity,Terrain.SEED,sheltered,wet,threatened):
 		return false
 	if not _shelter_day_boundary(previous_day):
+		return false
+	if _agriculture != null and not _agriculture.synchronized_with_clock() and not _agriculture.process_day():
 		return false
 	# Settle a completed energy interval after ordinary midnight maintenance.
 	if _power != null and not _power.synchronized_with_clock() and not _power.process_slot():
@@ -249,3 +255,14 @@ func attach_power(grid: RefCounted, survival: RefCounted) -> bool:
 
 func owns_power(grid: RefCounted) -> bool:
 	return _power != null and _power == grid
+
+func attach_agriculture(farm: RefCounted, survival: RefCounted) -> bool:
+	if _maintenance == null or _agriculture != null or not farm is Agriculture or not survival is SurvivalSession:
+		return false
+	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(_maintenance) or not survival.owns_agriculture(farm) or not farm.owns_runtime(clock,_maintenance,_shelter_site) or farm.snapshot().is_empty():
+		return false
+	_agriculture = farm
+	return true
+
+func owns_agriculture(farm: RefCounted) -> bool:
+	return _agriculture != null and _agriculture == farm
