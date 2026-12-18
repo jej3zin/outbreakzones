@@ -142,3 +142,23 @@ func owns_territory(bases: RefCounted) -> bool:
 
 func synchronized_with_clock() -> bool:
 	return _clock != null and _clock.day_index() == _last_day
+
+# Internal infrastructure transaction: costs are positive quantities from a
+# trusted recipe, never player-supplied credits. Same bounded base stock.
+func consume_base_materials(id: int, costs: Dictionary) -> bool:
+	if not _aligned() or not _bases.can_access_stock(id) or not _stocks.has(id) or costs.is_empty():
+		return false
+	var delta: Dictionary = {}
+	for item in costs:
+		if typeof(item) != TYPE_STRING or typeof(costs[item]) != TYPE_INT or costs[item] <= 0 or costs[item] > Inventory.MAX_DELTA:
+			return false
+		delta[item] = -int(costs[item])
+	var stock: RefCounted = _stocks[id]
+	if not stock.apply(delta):
+		return false
+	if stock.snapshot()["counts"].is_empty():
+		_stocks.erase(id)
+	return true
+
+func owns_power_scope(clock: RefCounted, bases: RefCounted) -> bool:
+	return _clock != null and _clock == clock and _bases == bases
