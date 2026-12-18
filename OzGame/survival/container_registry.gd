@@ -205,3 +205,15 @@ func repair_structure(actor_id: int, construction: RefCounted, cell: Vector3i) -
 	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
 		return false
 	return construction.repair(_pack,cell)
+
+# Internal maintenance adapter transaction, after territorial and clock checks.
+# No pack reference leaves this authority and neither side can mint quantities.
+func transfer_base_stock(actor_id: int, stock: RefCounted, item_id: String, amount: Variant, deposit_to_base: bool) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner or not stock is Inventory:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if deposit_to_base:
+		return _pack.transfer_to(stock,item_id,amount)
+	return stock.transfer_to(_pack,item_id,amount)

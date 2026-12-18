@@ -121,3 +121,7 @@ func restore(data: Dictionary) -> bool:
 	_next_id = expected
 	_active_id = active
 	return true
+
+# Stock interactions require a living player physically inside a claimed base.
+func can_access_stock(id: int) -> bool:
+	return _bases.has(id) and _bases[id]["claimed"] and _player_inside(_bases[id]["bounds"])

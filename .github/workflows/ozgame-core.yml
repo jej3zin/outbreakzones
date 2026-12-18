@@ -549,3 +549,12 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-base-checkpoint.log"
           grep -Fx 'OZ_SHELTER_BASE_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-base-checkpoint.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-base-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter territorial stock and material-funded daily maintenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_maintenance.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_maintenance.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-base-maintenance.log"
+          grep -Fx 'OZ_SHELTER_BASE_MAINTENANCE_PASS' "$RUNNER_TEMP/oz-shelter-base-maintenance.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-base-maintenance.log"; then exit 1; fi

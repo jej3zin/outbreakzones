@@ -228,3 +228,8 @@ func structure_count() -> int:
 
 func structure_view(cell: Vector3i) -> Dictionary:
 	return _site.structure_view(cell)
+
+# Internal daily upkeep, not a player interaction. Only the territorial
+# maintenance adapter selects cells and supplies the corresponding base stock.
+func maintain_structure(stock: RefCounted, cell: Vector3i) -> bool:
+	return _site.repair(stock,cell)

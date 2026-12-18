@@ -1,0 +1,134 @@
+extends RefCounted
+## H05c1: stock conservation and deterministic upkeep; no scene or disk activation.
+const Clock = preload("res://core/world_clock.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Bases = preload("res://shelter/base_registry.gd")
+const Placement = preload("res://shelter/placement.gd")
+const Construction = preload("res://shelter/construction.gd")
+const Inventory = preload("res://survival/inventory.gd")
+const Containers = preload("res://survival/container_registry.gd")
+
+# Provisional DEV policy, not final difficulty or simulated NPC labor.
+const SCHEMA: int = 1
+const STOCK_MASS: int = 75000
+const STOCK_VOLUME: int = 100000
+const ABANDONED_WEAR: int = 5
+var _clock: RefCounted
+var _actors: RefCounted
+var _bases: RefCounted
+var _site: RefCounted
+var _supplies: RefCounted
+var _stocks: Dictionary = {}
+var _last_day: int = -1
+
+func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, supplies: RefCounted) -> bool:
+	if _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not supplies is Containers:
+		return false
+	if not bases.owns_registry(actors) or not site.owns_registry(actors) or not supplies.owns_registry(actors):
+		return false
+	_clock = clock
+	_actors = actors
+	_bases = bases
+	_site = site
+	_supplies = supplies
+	_last_day = clock.day_index()
+	return true
+
+func _new_stock() -> RefCounted:
+	var stock = Inventory.new()
+	stock.configure(STOCK_MASS,STOCK_VOLUME)
+	return stock
+
+func _aligned() -> bool:
+	return _clock != null and not _clock.is_paused() and _clock.day_index() == _last_day
+
+func stock_view(id: int) -> Dictionary:
+	if _clock == null or _bases.base_view(id).is_empty():
+		return {}
+	if _stocks.has(id):
+		return _stocks[id].snapshot()
+	return _new_stock().snapshot()
+
+func transfer(id: int, item: String, amount: Variant, deposit_to_base: Variant) -> bool:
+	if not _aligned() or typeof(deposit_to_base) != TYPE_BOOL or not _bases.can_access_stock(id):
+		return false
+	var stock: RefCounted = _stocks.get(id)
+	if stock == null:
+		if not deposit_to_base:
+			return false
+		stock = _new_stock()
+	if not _supplies.transfer_base_stock(_actors.player_id(),stock,item,amount,deposit_to_base):
+		return false
+	if stock.snapshot()["counts"].is_empty():
+		_stocks.erase(id)
+	else:
+		_stocks[id] = stock
+	return true
+
+# Trusted day-boundary caller must use this INSTEAD of ordinary wear_days.
+# Apply regular wear to unclaimed/claimed land, accelerated wear to abandoned
+# claims. Repair only surviving claimed structures with >= one repair unit lost.
+# Stable cell order is required when the stock cannot repair every structure.
+func process_day() -> bool:
+	if _clock == null or _clock.is_paused() or _clock.day_index() != _last_day+1:
+		return false
+	var cells: Array = _site.snapshot().keys()
+	cells.sort_custom(func(a: Vector3i,b: Vector3i) -> bool:
+		if a.z != b.z:
+			return a.z < b.z
+		if a.y != b.y:
+			return a.y < b.y
+		return a.x < b.x)
+	for cell in cells:
+		var id: int = _bases.base_at(cell)
+		var base: Dictionary = _bases.base_view(id)
+		var claimed: bool = not base.is_empty() and base["claimed"]
+		var wear: int = ABANDONED_WEAR if not base.is_empty() and not claimed else Construction.DAILY_WEAR
+		_site.damage_structure(cell,wear)
+		if not claimed or not _stocks.has(id):
+			continue
+		var row: Dictionary = _site.structure_view(cell)
+		if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"] < Construction.REPAIR_HP:
+			continue
+		var stock: RefCounted = _stocks[id]
+		if _site.maintain_structure(stock,cell) and stock.snapshot()["counts"].is_empty():
+			_stocks.erase(id)
+	_last_day = _clock.day_index()
+	return true
+
+func snapshot() -> Dictionary:
+	if _clock == null or _clock.day_index() != _last_day:
+		return {}
+	var rows: Array = []
+	var ids: Array = _stocks.keys()
+	ids.sort()
+	for id in ids:
+		rows.append({"id":id,"inventory":_stocks[id].snapshot()})
+	return {"schema":SCHEMA,"day":_last_day,"stocks":rows}
+
+# Stage all stock inventories against restored territorial identities and clock.
+# Empty legacy state is supplied by the future composite checkpoint migration.
+func restore(state: Dictionary) -> bool:
+	if _clock == null or state.size() != 3 or typeof(state.get("schema")) != TYPE_INT or state["schema"] != SCHEMA:
+		return false
+	if typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("stocks")) != TYPE_ARRAY:
+		return false
+	var rows: Array = state["stocks"]
+	if rows.size() > Bases.MAX_BASES:
+		return false
+	var candidate: Dictionary = {}
+	var previous: int = 0
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 2 or typeof(row.get("id")) != TYPE_INT or typeof(row.get("inventory")) != TYPE_DICTIONARY:
+			return false
+		var id: int = row["id"]
+		if id <= previous or _bases.base_view(id).is_empty():
+			return false
+		var stock = _new_stock()
+		if not stock.restore(row["inventory"]) or stock.snapshot()["counts"].is_empty():
+			return false
+		candidate[id] = stock
+		previous = id
+	_stocks = candidate
+	_last_day = state["day"]
+	return true
