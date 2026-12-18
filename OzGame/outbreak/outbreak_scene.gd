@@ -3,9 +3,9 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/maintenance_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/maintenance_codec.gd")
-const ShelterStore = preload("res://shelter/maintenance_store.gd")
+const ShelterCheckpoint = preload("res://shelter/reinforcement_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/reinforcement_codec.gd")
+const ShelterStore = preload("res://shelter/reinforcement_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
 var _maintenance: RefCounted
@@ -316,7 +316,7 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9]:
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U]:
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
 		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9]:
@@ -407,9 +407,10 @@ func _refresh_preview() -> void:
 		_outbreak_label.text += "\nG coletar | 1 comer | 2 beber | 3 bandagem | H dormir/acordar"
 		if _shelter != null:
 			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),_shelter_view.size()]
-			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão"
+			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão | U reforçar"
 			_outbreak_label.text += "\nBase ativa: %d | Local: %s | B ocupar/criar | N abandonar" % [_bases.active_id(),_base_location_text()]
 			_outbreak_label.text += "\n"+_stock_text()
+			_outbreak_label.reset_size()
 
 func _enable_survival() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
@@ -571,6 +572,9 @@ func _enable_shelter() -> bool:
 	if upkeep == null or not _simulation.attach_maintenance(upkeep,survival):
 		return false
 	_maintenance = upkeep
+	# Keep DEV status inside the 640x360 viewport above the location footer.
+	_outbreak_label.add_theme_font_size_override("font_size",12)
+	_outbreak_label.add_theme_constant_override("line_spacing",0)
 	_shelter = site
 	_bases = bases
 	_survival = survival
@@ -613,6 +617,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		KEY_5: ok = _survival.build_shelter(_shelter,cell,"wall")
 		KEY_6: ok = _survival.build_shelter(_shelter,cell,"gate")
 		KEY_R: ok = _survival.repair_shelter(_shelter,cell)
+		KEY_U: ok = _survival.reinforce_shelter(_shelter,_bases,cell)
 		KEY_T:
 			var row: Dictionary = _shelter.structure_view(cell)
 			if row.get("kind") == "gate":

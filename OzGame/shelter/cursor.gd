@@ -21,7 +21,7 @@ func show_cell(cell: Vector3i, row: Dictionary, active: bool) -> void:
 func _draw() -> void:
 	var color := Color("#b6c6cc") if _allowed else Color("#d17869")
 	if not _row.is_empty():
-		color = Color("#e3c67c")
+		color = Color("#81bdd2") if _row.get("reinforced",false) else Color("#e3c67c")
 	draw_rect(Rect2(-16,-16,32,32),color,false,1.0)
 	if _row.is_empty():
 		return

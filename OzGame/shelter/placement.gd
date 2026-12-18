@@ -233,3 +233,23 @@ func structure_view(cell: Vector3i) -> Dictionary:
 # maintenance adapter selects cells and supplies the corresponding base stock.
 func maintain_structure(stock: RefCounted, cell: Vector3i) -> bool:
 	return _site.repair(stock,cell)
+
+# Territorial ownership has already been checked by the live Survival adapter.
+func reinforce(supplies: RefCounted, cell: Variant) -> bool:
+	if _actors == null or not supplies is Containers or not supplies.owns_registry(_actors) or typeof(cell) != TYPE_VECTOR3I:
+		return false
+	if _site.kind_at(cell).is_empty():
+		return false
+	var owner: Dictionary = _actors.actor_view(_actors.player_id())
+	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE or not _can_interact(owner,cell):
+		return false
+	return supplies.reinforce_structure(_actors.player_id(),_site,cell)
+
+func wear_structure(cell: Variant, amount: Variant) -> bool:
+	return _site.wear_structure(cell,amount)
+
+func reinforcement_snapshot() -> Array:
+	return _site.reinforcement_snapshot()
+
+func restore_reinforcements(cells: Array) -> bool:
+	return _site.restore_reinforcements(cells)

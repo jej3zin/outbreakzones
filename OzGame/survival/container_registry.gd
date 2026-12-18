@@ -217,3 +217,14 @@ func transfer_base_stock(actor_id: int, stock: RefCounted, item_id: String, amou
 	if deposit_to_base:
 		return _pack.transfer_to(stock,item_id,amount)
 	return stock.transfer_to(_pack,item_id,amount)
+
+# Internal transaction; caller has checked territory and physical reach.
+func reinforce_structure(actor_id: int, construction: RefCounted, cell: Vector3i) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
+		return false
+	return construction.reinforce(_pack,cell)

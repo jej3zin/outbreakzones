@@ -84,7 +84,7 @@ func process_day() -> bool:
 		var base: Dictionary = _bases.base_view(id)
 		var claimed: bool = not base.is_empty() and base["claimed"]
 		var wear: int = ABANDONED_WEAR if not base.is_empty() and not claimed else Construction.DAILY_WEAR
-		_site.damage_structure(cell,wear)
+		_site.wear_structure(cell,wear)
 		if not claimed or not _stocks.has(id):
 			continue
 		var row: Dictionary = _site.structure_view(cell)

@@ -13,9 +13,16 @@ const RECIPES: Dictionary = {
 const MAX_HP: Dictionary = {"barricade": 100, "wall": 200, "gate": 150}
 const REPAIR_ITEM: Dictionary = {"barricade": "wood", "wall": "stone", "gate": "scrap"}
 const REPAIR_HP: int = 25
+# One optional reinforcement per structure; provisional DEV recipes.
+const REINFORCE_COST: Dictionary = {
+	"barricade": {"scrap": 2},
+	"wall": {"stone": 2,"scrap": 1},
+	"gate": {"wood": 1,"scrap": 2}
+}
 const DAILY_WEAR: int = 2
 const MAX_ELAPSED_DAYS: int = 365
 var _health: Dictionary = {}
+var _reinforced: Dictionary = {}
 var _geometry_revision: int = 0
 var _open_gates: Dictionary = {}
 var _configured: bool = false
@@ -76,11 +83,20 @@ func damage(cell: Variant, amount: Variant) -> bool:
 		return false
 	if typeof(amount) != TYPE_INT or amount <= 0 or amount > 1000:
 		return false
-	var remaining: int = maxi(0,health_at(cell)-int(amount))
+	var effective: int = int(amount)
+	if _reinforced.has(cell):
+		# Round up so even a weak successful hit always causes damage.
+		@warning_ignore("integer_division")
+		effective = (effective*3+3)/4
+	return _apply_damage(cell,effective)
+
+func _apply_damage(cell: Vector3i, amount: int) -> bool:
+	var remaining: int = maxi(0,health_at(cell)-amount)
 	if remaining == 0:
 		_structures.erase(cell)
 		_health.erase(cell)
 		_open_gates.erase(cell)
+		_reinforced.erase(cell)
 		_geometry_revision += 1
 	else:
 		_health[cell] = remaining
@@ -92,7 +108,7 @@ func wear_days(days: Variant) -> bool:
 	if not _configured or typeof(days) != TYPE_INT or days <= 0 or days > MAX_ELAPSED_DAYS:
 		return false
 	for cell in _structures.keys():
-		damage(cell,int(days)*DAILY_WEAR)
+		wear_structure(cell,int(days)*DAILY_WEAR)
 	return true
 
 func repair(inventory: RefCounted, cell: Variant) -> bool:
@@ -171,6 +187,7 @@ func restore_durability(rows: Dictionary) -> bool:
 	_structures = kinds
 	_health = health
 	_open_gates = gates
+	_reinforced.clear()
 	_geometry_revision += 1
 	return true
 
@@ -184,4 +201,55 @@ func structure_count() -> int:
 func structure_view(cell: Vector3i) -> Dictionary:
 	if not _structures.has(cell):
 		return {}
-	return {"kind":kind_at(cell),"hp":health_at(cell),"open":gate_is_open(cell)}
+	var row := {"kind":kind_at(cell),"hp":health_at(cell),"open":gate_is_open(cell)}
+	if _reinforced.has(cell):
+		row["reinforced"] = true
+	return row
+
+# Environmental wear is independent of impact resistance.
+func wear_structure(cell: Variant, amount: Variant) -> bool:
+	if typeof(cell) != TYPE_VECTOR3I or not _structures.has(cell) or typeof(amount) != TYPE_INT or amount <= 0 or amount > 1000:
+		return false
+	return _apply_damage(cell,int(amount))
+
+func reinforce(inventory: RefCounted, cell: Variant) -> bool:
+	if typeof(cell) != TYPE_VECTOR3I or not _structures.has(cell) or _reinforced.has(cell):
+		return false
+	if not inventory is Inventory:
+		return false
+	var cost: Dictionary = REINFORCE_COST[_structures[cell]]
+	var delta: Dictionary = {}
+	for item in cost:
+		delta[item] = -int(cost[item])
+	if not inventory.apply(delta):
+		return false
+	# Only impact resistance changes; no healing or collider rebuild.
+	_reinforced[cell] = true
+	return true
+
+static func cell_before(a: Vector3i,b: Vector3i) -> bool:
+	if a.z != b.z:
+		return a.z < b.z
+	if a.y != b.y:
+		return a.y < b.y
+	return a.x < b.x
+
+func reinforcement_snapshot() -> Array:
+	var cells: Array = _reinforced.keys()
+	cells.sort_custom(cell_before)
+	return cells
+
+func restore_reinforcements(cells: Array) -> bool:
+	if not _configured or cells.size() > MAX_STRUCTURES:
+		return false
+	var staged: Dictionary = {}
+	var previous := Vector3i.ZERO
+	for cell in cells:
+		if typeof(cell) != TYPE_VECTOR3I or not _structures.has(cell):
+			return false
+		if not staged.is_empty() and not cell_before(previous,cell):
+			return false
+		staged[cell] = true
+		previous = cell
+	_reinforced = staged
+	return true

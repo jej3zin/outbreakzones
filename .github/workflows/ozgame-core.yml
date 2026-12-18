@@ -569,3 +569,14 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_maintenance_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-maintenance-checkpoint.log"
           grep -Fx 'OZ_SHELTER_MAINTENANCE_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-maintenance-checkpoint.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-maintenance-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter reinforcement resource conservation, structural attacks and schema 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/reinforcement_checkpoint.gd
+          test -s OzGame/shelter/reinforcement_codec.gd
+          test -s OzGame/shelter/reinforcement_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_reinforcement.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-reinforcement.log"
+          grep -Fx 'OZ_SHELTER_REINFORCEMENT_PASS' "$RUNNER_TEMP/oz-shelter-reinforcement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-reinforcement.log"; then exit 1; fi

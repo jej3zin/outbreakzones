@@ -196,3 +196,13 @@ func owns_maintenance(upkeep: RefCounted) -> bool:
 
 func transfer_base_stock(id: int, item: String, amount: Variant, deposit_to_base: Variant) -> bool:
 	return _maintenance != null and _aligned() and not _clock.is_paused() and _maintenance.transfer(id,item,amount,deposit_to_base)
+
+func reinforce_shelter(site: RefCounted, bases: RefCounted, cell: Variant) -> bool:
+	if _maintenance == null or not _aligned() or _clock.is_paused() or typeof(cell) != TYPE_VECTOR3I:
+		return false
+	if not _maintenance.owns_runtime(_clock,_actors,site) or not _maintenance.owns_territory(bases):
+		return false
+	var id: int = bases.base_at(cell)
+	if id == 0 or not bases.can_access_stock(id):
+		return false
+	return site.reinforce(_supplies,cell)
