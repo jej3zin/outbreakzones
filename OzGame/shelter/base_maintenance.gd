@@ -162,3 +162,24 @@ func consume_base_materials(id: int, costs: Dictionary) -> bool:
 
 func owns_power_scope(clock: RefCounted, bases: RefCounted) -> bool:
 	return _clock != null and _clock == clock and _bases == bases
+
+# Internal agriculture adapter. The live command layer must never expose
+# the production credit directly; only a validated mature plot can call it.
+const CROP_HARVEST_FOOD: int = 3
+
+func crop_cell_available(cell: Variant) -> bool:
+	return _clock != null and _site.crop_cell_available(_supplies,cell)
+
+func can_work_crop(id: int, cell: Variant, planting: bool) -> bool:
+	return _aligned() and typeof(cell) == TYPE_VECTOR3I and _bases.base_at(cell) == id and _bases.can_access_stock(id) and _site.can_tend_crop(_supplies,cell,planting)
+
+func _store_crop_harvest(id: int, cell: Vector3i) -> bool:
+	if not can_work_crop(id,cell,false):
+		return false
+	var stock: RefCounted = _stocks.get(id)
+	if stock == null:
+		stock = _new_stock()
+	if not stock.apply({"food":CROP_HARVEST_FOOD}):
+		return false
+	_stocks[id] = stock
+	return true

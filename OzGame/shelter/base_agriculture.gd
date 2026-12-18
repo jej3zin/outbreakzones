@@ -1,0 +1,164 @@
+extends RefCounted
+## H06c DEV domain: bounded crop plots and deterministic calendar growth.
+const Clock = preload("res://core/world_clock.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Bases = preload("res://shelter/base_registry.gd")
+const Placement = preload("res://shelter/placement.gd")
+const Maintenance = preload("res://shelter/base_maintenance.gd")
+const Climate = preload("res://world/climate.gd")
+const Terrain = preload("res://world/terrain.gd")
+
+const SCHEMA: int = 1
+const MAX_PLOTS: int = 128
+const MAX_PER_BASE: int = 16
+const MATURITY: int = 3
+const MAX_MOISTURE: int = 4
+const DRY_LIMIT: int = 3
+# Temporary seed proxy until the persistent item catalog supports seeds.
+const PLANT_COST: Dictionary = {"food":1,"water":1}
+var _clock: RefCounted
+var _bases: RefCounted
+var _upkeep: RefCounted
+var _last_day: int = -1
+var _plots: Dictionary = {}
+
+func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, upkeep: RefCounted) -> bool:
+	if _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not upkeep is Maintenance:
+		return false
+	if not upkeep.owns_runtime(clock,actors,site) or not upkeep.owns_territory(bases) or not upkeep.synchronized_with_clock():
+		return false
+	_clock = clock
+	_bases = bases
+	_upkeep = upkeep
+	_last_day = clock.day_index()
+	return true
+
+func synchronized_with_clock() -> bool:
+	return _clock != null and _clock.day_index() == _last_day and _upkeep.synchronized_with_clock()
+
+func _aligned() -> bool:
+	return synchronized_with_clock() and not _clock.is_paused()
+
+func plot_view(cell: Variant) -> Dictionary:
+	if typeof(cell) != TYPE_VECTOR3I:
+		return {}
+	return _plots.get(cell,{}).duplicate(true)
+
+func _plot_count(id: int) -> int:
+	var count: int = 0
+	for row in _plots.values():
+		if row["base_id"] == id:
+			count += 1
+	return count
+
+func plant(id: int, cell: Variant) -> bool:
+	if not _aligned() or not _upkeep.can_work_crop(id,cell,true) or _plots.has(cell) or _plots.size() >= MAX_PLOTS or _plot_count(id) >= MAX_PER_BASE:
+		return false
+	if not _upkeep.consume_base_materials(id,PLANT_COST):
+		return false
+	_plots[cell] = {"cell":cell,"base_id":id,"growth":0,"moisture":2,"dry_days":0,"planted_day":_last_day}
+	return true
+
+func water(id: int, cell: Variant) -> bool:
+	if not _aligned() or not _upkeep.can_work_crop(id,cell,false) or not _plots.has(cell):
+		return false
+	var row: Dictionary = _plots[cell]
+	if row["base_id"] != id or row["moisture"] >= MAX_MOISTURE:
+		return false
+	if not _upkeep.consume_base_materials(id,{"water":1}):
+		return false
+	row["moisture"] = mini(MAX_MOISTURE,row["moisture"]+2)
+	return true
+
+func harvest(id: int, cell: Variant) -> bool:
+	if not _aligned() or not _upkeep.can_work_crop(id,cell,false) or not _plots.has(cell):
+		return false
+	var row: Dictionary = _plots[cell]
+	if row["base_id"] != id or row["growth"] != MATURITY:
+		return false
+	if not _upkeep._store_crop_harvest(id,cell):
+		return false
+	_plots.erase(cell)
+	return true
+
+# Only the trusted midnight scheduler can settle the previous complete day,
+# after normal base maintenance. Planting day never awards retroactive growth.
+func process_day() -> bool:
+	if _clock == null or _clock.is_paused() or not _upkeep.synchronized_with_clock() or _clock.day_index() != _last_day+1 or _clock.tick_of_day() != 0:
+		return false
+	var rain: int = 0
+	for slot in range(Climate.SLOTS_PER_DAY):
+		if Climate.sample(_last_day,slot*Climate.SLOT_SECONDS,Terrain.SEED)["weather"] == Climate.Weather.RAIN:
+			rain += 1
+	var temperature: int = Climate.sample(_last_day,43200,Terrain.SEED)["temperature_c"]
+	for cell in _plots.keys():
+		var row: Dictionary = _plots[cell]
+		if not _upkeep.crop_cell_available(cell):
+			_plots.erase(cell)
+			continue
+		if row["planted_day"] == _last_day:
+			continue
+		var moisture: int = mini(MAX_MOISTURE,row["moisture"]+rain)
+		if moisture == 0:
+			row["dry_days"] += 1
+			if row["dry_days"] >= DRY_LIMIT:
+				_plots.erase(cell)
+			continue
+		row["dry_days"] = 0
+		if temperature >= 12 and temperature <= 30:
+			row["growth"] = mini(MATURITY,row["growth"]+1)
+		row["moisture"] = maxi(0,moisture-(2 if temperature >= 25 else 1))
+	_last_day = _clock.day_index()
+	return true
+
+static func _cell_before(a: Vector3i,b: Vector3i) -> bool:
+	if a.z != b.z:
+		return a.z < b.z
+	if a.y != b.y:
+		return a.y < b.y
+	return a.x < b.x
+
+func snapshot() -> Dictionary:
+	if not synchronized_with_clock():
+		return {}
+	var cells: Array = _plots.keys()
+	cells.sort_custom(_cell_before)
+	var rows: Array = []
+	for cell in cells:
+		rows.append(plot_view(cell))
+	return {"schema":SCHEMA,"day":_last_day,"plots":rows}
+
+# Independent candidate; no materials debited or refunded during restoration.
+func restore(state: Dictionary) -> bool:
+	if _clock == null or not _upkeep.synchronized_with_clock() or state.size() != 3 or typeof(state.get("schema")) != TYPE_INT or state["schema"] != SCHEMA or typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("plots")) != TYPE_ARRAY:
+		return false
+	if state["plots"].size() > MAX_PLOTS:
+		return false
+	var candidate: Dictionary = {}
+	var counts: Dictionary = {}
+	var previous := Vector3i(0,0,-1)
+	for row in state["plots"]:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 6 or typeof(row.get("cell")) != TYPE_VECTOR3I:
+			return false
+		for key in ["base_id","growth","moisture","dry_days","planted_day"]:
+			if typeof(row.get(key)) != TYPE_INT:
+				return false
+		var cell: Vector3i = row["cell"]
+		var id: int = row["base_id"]
+		if id <= 0 or not _cell_before(previous,cell) or _bases.base_at(cell) != id or not _upkeep.crop_cell_available(cell):
+			return false
+		var age: int = state["day"]-row["planted_day"]
+		if row["planted_day"] < 0 or age < 0 or row["growth"] < 0 or row["growth"] > mini(MATURITY,maxi(0,age-1)):
+			return false
+		if row["moisture"] < 0 or row["moisture"] > MAX_MOISTURE or row["dry_days"] < 0 or row["dry_days"] >= DRY_LIMIT or row["growth"]+row["dry_days"] > maxi(0,age-1):
+			return false
+		if age <= 1 and (row["moisture"] < 2 or row["dry_days"] != 0):
+			return false
+		counts[id] = counts.get(id,0)+1
+		if counts[id] > MAX_PER_BASE:
+			return false
+		candidate[cell] = row.duplicate(true)
+		previous = cell
+	_plots = candidate
+	_last_day = state["day"]
+	return true

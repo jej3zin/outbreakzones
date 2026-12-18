@@ -253,3 +253,26 @@ func reinforcement_snapshot() -> Array:
 
 func restore_reinforcements(cells: Array) -> bool:
 	return _site.restore_reinforcements(cells)
+
+# Agriculture uses natural, unobstructed terrain only. An existing plot can
+# contain a walking actor, but a new plot must also pass placement clearance.
+func crop_cell_available(supplies: RefCounted, cell: Variant) -> bool:
+	if _actors == null or not supplies is Containers or not supplies.owns_registry(_actors) or typeof(cell) != TYPE_VECTOR3I:
+		return false
+	if not allowed_cell(cell) or not _site.kind_at(cell).is_empty():
+		return false
+	if Terrain.tile_at(Vector2i(cell.x,cell.y)) not in [Terrain.Terrain.GRASS,Terrain.Terrain.GRASS_ALT,Terrain.Terrain.DIRT]:
+		return false
+	var area := footprint(cell).grow(CLEARANCE)
+	for row in supplies.snapshot()["containers"]:
+		if row["floor"] == cell.z and area.has_point(Vector2(row["pixel"])):
+			return false
+	return true
+
+func can_tend_crop(supplies: RefCounted, cell: Variant, planting: bool) -> bool:
+	if not crop_cell_available(supplies,cell):
+		return false
+	if planting:
+		return can_place(supplies,cell)
+	var owner: Dictionary = _actors.actor_view(_actors.player_id())
+	return not owner.is_empty() and owner["state"] == Registry.State.ROUTINE and _can_interact(owner,cell)

@@ -608,3 +608,12 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_power_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-power-scene.log"
           grep -Fx 'OZ_SHELTER_POWER_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-power-scene.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-power-scene.log"; then exit 1; fi
+
+      - name: Shelter crop plots, climate, irrigation and harvest conservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_agriculture.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_agriculture.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-agriculture.log"
+          grep -Fx 'OZ_SHELTER_BASE_AGRICULTURE_PASS' "$RUNNER_TEMP/oz-shelter-agriculture.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-agriculture.log"; then exit 1; fi
