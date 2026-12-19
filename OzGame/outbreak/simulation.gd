@@ -87,6 +87,11 @@ func tick(center: Vector2i) -> bool:
 func tick_survival(center: Vector2i, survival: RefCounted, activity: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
 	if clock == null or clock.is_paused() or not Terrain.valid_chunk(center) or not survival is SurvivalSession or not survival.owns_session(clock,registry):
 		return false
+	# Thermal profiles have a single cross-domain settlement contract. If
+	# setup is incomplete, a tick would age the pack but skip the base
+	# stock, energy or farm settlement. Reject before changing the clock.
+	if survival.uses_thermal_profile() and (_shelter_site == null or _maintenance == null or _power == null or _agriculture == null):
+		return false
 	if _maintenance != null and (not survival.owns_maintenance(_maintenance) or not _maintenance.synchronized_with_clock()):
 		return false
 	if _power != null and (not survival.owns_power(_power) or not _power.synchronized_with_clock()):

@@ -721,3 +721,11 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_treatment_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-treatment-scene.log"
           grep -Fx 'OZ_SHELTER_TREATMENT_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-treatment-scene.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-treatment-scene.log"; then exit 1; fi
+
+      - name: Shelter integrated autonomy, real elapsed time and schema 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 180s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_autonomy_integration.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-autonomy-integration.log"
+          grep -Fx 'OZ_SHELTER_AUTONOMY_INTEGRATION_PASS' "$RUNNER_TEMP/oz-shelter-autonomy-integration.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-autonomy-integration.log"; then exit 1; fi
