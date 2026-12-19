@@ -11,6 +11,9 @@ const Terrain = preload("res://world/terrain.gd")
 
 const SCHEMA: int = 1
 const VARIETY_SCHEMA: int = 2
+const WATER_SCHEMA: int = 3
+const RESERVOIR_CAPACITY: int = 12
+const COLLECTOR_COST: Dictionary = {"wood":2,"stone":1,"cloth":1}
 const MAX_PLOTS: int = 128
 const MAX_PER_BASE: int = 16
 const MATURITY: int = 3
@@ -26,16 +29,20 @@ var _site: RefCounted
 var _revision: int = 0
 var _last_day: int = -1
 var _plots: Dictionary = {}
+var _water_profile: bool = false
+# Non-potable abstract irrigation units, independent of the inventory.
+var _collectors: Dictionary = {}
 
-func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, upkeep: RefCounted) -> bool:
+func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, upkeep: RefCounted, water_profile: bool = false) -> bool:
 	if _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not upkeep is Maintenance:
 		return false
-	if not upkeep.owns_runtime(clock,actors,site) or not upkeep.owns_territory(bases) or not upkeep.synchronized_with_clock():
+	if (water_profile and not upkeep.uses_thermal_profile()) or not upkeep.owns_runtime(clock,actors,site) or not upkeep.owns_territory(bases) or not upkeep.synchronized_with_clock():
 		return false
 	_clock = clock
 	_bases = bases
 	_upkeep = upkeep
 	_site = site
+	_water_profile = water_profile
 	_last_day = clock.day_index()
 	return true
 
@@ -76,7 +83,10 @@ func water(id: int, cell: Variant) -> bool:
 	var row: Dictionary = _plots[cell]
 	if row["base_id"] != id or row["moisture"] >= MAX_MOISTURE:
 		return false
-	if not _upkeep.consume_base_materials(id,{"water":1}):
+	# Rainwater can irrigate but can never enter the potable inventory.
+	if _water_profile and _collectors.has(id) and _collectors[id]["reserve"] > 0:
+		_collectors[id]["reserve"] -= 1
+	elif not _upkeep.consume_base_materials(id,{"water":1}):
 		return false
 	row["moisture"] = mini(MAX_MOISTURE,row["moisture"]+2)
 	_revision += 1
@@ -100,12 +110,21 @@ func harvest(id: int, cell: Variant) -> bool:
 func process_day() -> bool:
 	if _clock == null or _clock.is_paused() or not _upkeep.synchronized_with_clock() or _clock.day_index() != _last_day+1 or _clock.tick_of_day() != 0:
 		return false
-	var rain: int = 0
-	for slot in range(Climate.SLOTS_PER_DAY):
-		if Climate.sample(_last_day,slot*Climate.SLOT_SECONDS,Terrain.SEED)["weather"] == Climate.Weather.RAIN:
-			rain += 1
+	var rain: int = _rain_slots(_last_day)
 	var temperature: int = Climate.sample(_last_day,43200,Terrain.SEED)["temperature_c"]
-	for cell in _plots.keys():
+	# Captures only complete days following installation. A passive collector
+	# also works while abandoned; automation only serves claimed land.
+	for collector in _collectors.values():
+		collector["last_used"] = 0
+		collector["last_collected"] = 0
+		if collector["installed_day"] < _last_day:
+			var collected: int = mini(rain,RESERVOIR_CAPACITY-collector["reserve"])
+			collector["reserve"] += collected
+			collector["last_collected"] = collected
+	var cells: Array = _plots.keys()
+	if _water_profile:
+		cells.sort_custom(_cell_before)
+	for cell in cells:
 		var row: Dictionary = _plots[cell]
 		if not _upkeep.crop_cell_available(cell):
 			_plots.erase(cell)
@@ -114,6 +133,12 @@ func process_day() -> bool:
 			continue
 		var moisture: int = mini(MAX_MOISTURE,row["moisture"]+rain)
 		var crop: Dictionary = Crops.definition(row.get("seed_id","seed"))
+		if moisture < crop["min_moisture"] and _water_profile:
+			var collector: Dictionary = _collectors.get(row["base_id"],{})
+			if not collector.is_empty() and collector["installed_day"] < _last_day and collector["enabled"] and collector["reserve"] > 0 and _bases.base_view(row["base_id"])["claimed"]:
+				collector["reserve"] -= 1
+				collector["last_used"] += 1
+				moisture = mini(MAX_MOISTURE,moisture+2)
 		if moisture < crop["min_moisture"]:
 			row["dry_days"] += 1
 			if row["dry_days"] >= crop["dry_limit"]:
@@ -125,7 +150,35 @@ func process_day() -> bool:
 		if temperature >= crop["min_temp"] and temperature <= crop["max_temp"]:
 			row["growth"] = mini(crop["maturity"],row["growth"]+1)
 		row["moisture"] = maxi(0,moisture-(2 if temperature >= 25 else 1))
+	for collector in _collectors.values():
+		collector["enabled"] = collector["requested"]
 	_last_day = _clock.day_index()
+	_revision += 1
+	return true
+
+static func _rain_slots(day: int) -> int:
+	var rain: int = 0
+	for slot in range(Climate.SLOTS_PER_DAY):
+		if Climate.sample(day,slot*Climate.SLOT_SECONDS,Terrain.SEED)["weather"] == Climate.Weather.RAIN:
+			rain += 1
+	return rain
+
+func collector_view(id: int) -> Dictionary:
+	return _collectors.get(id,{}).duplicate(true)
+
+func install_collector(id: int) -> bool:
+	if not _water_profile or not _aligned() or _collectors.has(id) or not _bases.can_access_stock(id):
+		return false
+	if not _upkeep.consume_base_materials(id,COLLECTOR_COST):
+		return false
+	_collectors[id] = {"id":id,"installed_day":_last_day,"reserve":0,"requested":false,"enabled":false,"last_collected":0,"last_used":0}
+	_revision += 1
+	return true
+
+func set_irrigation(id: int,requested: Variant) -> bool:
+	if not _water_profile or not _aligned() or typeof(requested) != TYPE_BOOL or not _bases.can_access_stock(id) or not _collectors.has(id) or _collectors[id]["requested"] == requested:
+		return false
+	_collectors[id]["requested"] = requested
 	_revision += 1
 	return true
 
@@ -144,11 +197,19 @@ func snapshot() -> Dictionary:
 	var rows: Array = []
 	for cell in cells:
 		rows.append(plot_view(cell))
-	return {"schema":VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA,"day":_last_day,"plots":rows}
+	var result := {"schema":WATER_SCHEMA if _water_profile else (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA),"day":_last_day,"plots":rows}
+	if _water_profile:
+		var ids: Array = _collectors.keys()
+		ids.sort()
+		var collectors: Array = []
+		for id in ids:
+			collectors.append(collector_view(id))
+		result["collectors"] = collectors
+	return result
 
 # Independent candidate; no materials debited or refunded during restoration.
 func restore(state: Dictionary) -> bool:
-	if _clock == null or not _upkeep.synchronized_with_clock() or state.size() != 3 or typeof(state.get("schema")) != TYPE_INT or state["schema"] != (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA) or typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("plots")) != TYPE_ARRAY:
+	if _clock == null or not _upkeep.synchronized_with_clock() or state.size() != (4 if _water_profile else 3) or typeof(state.get("schema")) != TYPE_INT or state["schema"] != (WATER_SCHEMA if _water_profile else (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA)) or typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("plots")) != TYPE_ARRAY:
 		return false
 	if state["plots"].size() > MAX_PLOTS:
 		return false
@@ -180,7 +241,32 @@ func restore(state: Dictionary) -> bool:
 			return false
 		candidate[cell] = row.duplicate(true)
 		previous = cell
+	var collectors: Dictionary = {}
+	if _water_profile:
+		if typeof(state.get("collectors")) != TYPE_ARRAY or state["collectors"].size() > Bases.MAX_BASES:
+			return false
+		var last_id: int = 0
+		for row in state["collectors"]:
+			if typeof(row) != TYPE_DICTIONARY or row.size() != 7:
+				return false
+			for field in ["id","installed_day","reserve","last_collected","last_used"]:
+				if typeof(row.get(field)) != TYPE_INT:
+					return false
+			for field in ["requested","enabled"]:
+				if typeof(row.get(field)) != TYPE_BOOL:
+					return false
+			var id: int = row["id"]
+			var age: int = state["day"]-row["installed_day"]
+			if id <= last_id or _bases.base_view(id).is_empty() or row["installed_day"] < 0 or age < 0:
+				return false
+			if row["reserve"] < 0 or row["reserve"] > RESERVOIR_CAPACITY or row["last_collected"] < 0 or row["last_collected"] > (_rain_slots(state["day"]-1) if age > 1 else 0) or row["last_used"] < 0 or row["last_used"] > RESERVOIR_CAPACITY:
+				return false
+			if (age == 0 and row["enabled"]) or (age <= 1 and (row["reserve"] != 0 or row["last_used"] != 0)):
+				return false
+			collectors[id] = row.duplicate(true)
+			last_id = id
 	_plots = candidate
+	_collectors = collectors
 	_revision += 1
 	_last_day = state["day"]
 	return true

@@ -1,7 +1,7 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
-const Codec = preload("res://shelter/thermal_codec.gd")
+const Codec = preload("res://shelter/water_codec.gd")
 const Power = preload("res://shelter/base_power.gd")
 var checks: int = 0
 var failures: int = 0
@@ -72,7 +72,7 @@ func _run() -> void:
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 14 and store.load_latest().get("state") == saved,"F5 persists actual device state")
+	check(saved.get("schema") == 15 and store.load_latest().get("state") == saved,"F5 persists actual device state")
 	check(scene._shelter_command(KEY_L,scene._player_base_cell()) and not grid.grid_view(1)["requested"],"switch changes")
 	check(scene._shelter_command(KEY_N,scene._player_base_cell()) and not scene._shelter_command(KEY_L,scene._player_base_cell()),"abandoned controls denied")
 	var before: Dictionary = scene.capture_play_state()

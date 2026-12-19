@@ -40,7 +40,7 @@ static func _enable(complete: Dictionary) -> void:
 			inv["freshness"][item] = thermal
 
 static func capture(sim: RefCounted,survival: RefCounted,site: RefCounted,bases: RefCounted,upkeep: RefCounted,grid: RefCounted,farm: RefCounted,player: Dictionary) -> Dictionary:
-	if not survival is Session or not survival.uses_thermal_profile():
+	if not survival is Session or not survival.uses_thermal_profile() or survival.uses_water_profile():
 		return {}
 	var complete: Dictionary = Full.capture(sim,survival,site,bases,upkeep,grid,farm,player)
 	var state := {"schema":SCHEMA,"agriculture_state":complete}
@@ -53,7 +53,7 @@ static func restore(state: Dictionary) -> Dictionary:
 		if state.size() != 2 or typeof(state.get("agriculture_state")) != TYPE_DICTIONARY or state["agriculture_state"].get("schema") != Full.SCHEMA:
 			return {}
 		var world: Dictionary = Full.restore(state["agriculture_state"])
-		return world if not world.is_empty() and world["survival"].uses_thermal_profile() else {}
+		return world if not world.is_empty() and world["survival"].uses_thermal_profile() and not world["survival"].uses_water_profile() else {}
 	var old: Dictionary = Previous.restore(state)
 	if old.is_empty():
 		return {}
