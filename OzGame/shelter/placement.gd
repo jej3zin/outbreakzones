@@ -126,9 +126,34 @@ func blocked_at(pixel: Vector2i, floor: int, radius: int = Movement.RADIUS, igno
 				return true
 	return false
 
+# Every rounded point on the swept line lies in the inclusive endpoint
+# envelope. A structure that can block one of those points must have its
+# tile in that envelope expanded by the existing foot clearance. If no
+# closed structure is present there, the exact pixel loop cannot block.
+# The authoritative live geometry is queried directly: no stale cache on
+# construction, gate changes, destruction or checkpoint restoration.
 func _clear_line(origin: Vector2i, target: Vector2i, floor: int, ignore: Vector3i) -> bool:
 	if floor != 0 or _site.structure_count() == 0:
 		return true
+	if not Movement.in_world(origin) or not Movement.in_world(target):
+		return false
+	var low := Vector2i(mini(origin.x,target.x),mini(origin.y,target.y)) - Vector2i.ONE * Movement.RADIUS
+	var high := Vector2i(maxi(origin.x,target.x),maxi(origin.y,target.y)) + Vector2i.ONE * Movement.RADIUS
+	var first := Vector2i(floori(float(low.x)/Terrain.TILE_SIZE),floori(float(low.y)/Terrain.TILE_SIZE))
+	var last := Vector2i(floori(float(high.x)/Terrain.TILE_SIZE),floori(float(high.y)/Terrain.TILE_SIZE))
+	var potential := false
+	for y in range(maxi(first.y,MIN_CELL),mini(last.y,MAX_CELL)+1):
+		for x in range(maxi(first.x,MIN_CELL),mini(last.x,MAX_CELL)+1):
+			var cell := Vector3i(x,y,0)
+			if cell != ignore and _site.blocks(cell):
+				potential = true
+				break
+		if potential:
+			break
+	if not potential:
+		return true
+	# Preserve the original conservative sampled intersection for every
+	# potentially obstructed line, including endpoint and corner cases.
 	var delta := target-origin
 	var steps: int = maxi(absi(delta.x),absi(delta.y))
 	for i in range(steps+1):
