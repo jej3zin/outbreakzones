@@ -1,5 +1,6 @@
 extends Node2D
 ## Visual only. Positions, stock and access originate from the sealed registry.
+const Crops = preload("res://shelter/crop_catalog.gd")
 const ICONS = {
 	"food":preload("res://assets/survival/food.png"),
 	"water":preload("res://assets/survival/water.png"),
@@ -22,8 +23,9 @@ func apply_view(row: Dictionary) -> void:
 	for id in ICONS:
 		if counts.get(id,0) > 0:
 			items.append(id)
-	if counts.get("seed",0) > 0:
-		items.append("seed")
+	for seed_id in Crops.SEED_IDS:
+		if counts.get(seed_id,0) > 0:
+			items.append(seed_id)
 	var accessible: bool = row["accessible"]
 	if items != _items or accessible != _accessible:
 		_items = items
@@ -47,17 +49,17 @@ func _draw() -> void:
 		var count: int = mini(3,_items.size()-row*3)
 		var x: float = (float(column)-(float(count)-1.0)/2.0)*11.0
 		var offset := Vector2(x,-10.0-float(row)*14.0)
-		if _items[i] == "seed":
-			_draw_seed_packet(offset)
+		if _items[i] in Crops.SEED_IDS:
+			_draw_seed_packet(offset,_items[i])
 		else:
 			draw_texture_rect(ICONS[_items[i]],Rect2(offset-Vector2(8,8),Vector2(16,16)),false)
 	if _accessible:
 		draw_rect(Rect2(-7,10,14,12),Color(0.08,0.09,0.10,0.92))
 		draw_string(ThemeDB.fallback_font,Vector2(-4,20),"G",HORIZONTAL_ALIGNMENT_LEFT,-1,10,Color("#f5e4a8"))
 
-func _draw_seed_packet(offset: Vector2) -> void:
+func _draw_seed_packet(offset: Vector2, seed_id: String) -> void:
 	draw_rect(Rect2(offset-Vector2(6,7),Vector2(12,14)),Color("#61513b"))
 	draw_rect(Rect2(offset-Vector2(5,6),Vector2(10,12)),Color("#c5af79"))
-	draw_rect(Rect2(offset-Vector2(5,6),Vector2(10,2)),Color("#71915b"))
+	draw_rect(Rect2(offset-Vector2(5,6),Vector2(10,2)),Color("#d97d42") if seed_id == "seed_carrot" else Color("#e4c34b") if seed_id == "seed_corn" else Color("#71915b"))
 	for point in [Vector2(-3,-1),Vector2(1,1),Vector2(-1,3)]:
 		draw_rect(Rect2(offset+point,Vector2(2,2)),Color("#705033"))

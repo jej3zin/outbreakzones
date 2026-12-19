@@ -16,7 +16,7 @@ static func _play_section(state: Dictionary) -> Dictionary:
 	return _maintenance_section(state)["bases"]["shelter"]
 
 static func capture(sim: RefCounted, survival: RefCounted, site: RefCounted, bases: RefCounted, upkeep: RefCounted, grid: RefCounted, farm: RefCounted, player: Dictionary) -> Dictionary:
-	if not survival is Session or not survival.uses_seed_catalog():
+	if not survival is Session or not survival.uses_seed_catalog() or survival.uses_crop_varieties():
 		return {}
 	var complete: Dictionary = Previous.capture(sim,survival,site,bases,upkeep,grid,farm,player)
 	if complete.is_empty():
@@ -31,7 +31,7 @@ static func restore(state: Dictionary) -> Dictionary:
 		if state.size() != 2 or typeof(state.get("agriculture_state")) != TYPE_DICTIONARY or state["agriculture_state"].get("schema") != Previous.SCHEMA:
 			return {}
 		var world: Dictionary = Previous.restore(state["agriculture_state"])
-		if world.is_empty() or not world["survival"].uses_seed_catalog():
+		if world.is_empty() or not world["survival"].uses_seed_catalog() or world["survival"].uses_crop_varieties():
 			return {}
 		return world
 	if state["schema"] not in [5,6,7,8,9,Previous.SCHEMA]:
@@ -99,7 +99,7 @@ static func combine(legacy: Dictionary, amounts: Array, source: Dictionary, base
 		if not _valid_seed_amount(amount,true):
 			return {}
 	for item in source:
-		if typeof(item) != TYPE_STRING or not Catalog.has_item(item) or typeof(source[item]) != TYPE_INT or source[item] <= 0 or source[item] > Catalog.definition(item)["max_quantity"]:
+		if typeof(item) != TYPE_STRING or not Catalog.has_item(item) or item in ["seed_carrot","seed_corn"] or typeof(source[item]) != TYPE_INT or source[item] <= 0 or source[item] > Catalog.definition(item)["max_quantity"]:
 			return {}
 	var complete: Dictionary = legacy.duplicate(true)
 	var play: Dictionary = _play_section(complete)

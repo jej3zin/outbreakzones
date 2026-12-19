@@ -1,5 +1,6 @@
 extends RefCounted
 ## H05c1: stock conservation and deterministic upkeep; no scene or disk activation.
+const Crops = preload("res://shelter/crop_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Bases = preload("res://shelter/base_registry.gd")
@@ -21,9 +22,10 @@ var _supplies: RefCounted
 var _stocks: Dictionary = {}
 var _last_day: int = -1
 var _seed_catalog: bool = false
+var _varieties: bool = false
 
-func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, supplies: RefCounted, seed_catalog: bool = false) -> bool:
-	if _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not supplies is Containers:
+func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, supplies: RefCounted, seed_catalog: bool = false, varieties: bool = false) -> bool:
+	if (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not supplies is Containers:
 		return false
 	if not bases.owns_registry(actors) or not site.owns_registry(actors) or not supplies.owns_registry(actors):
 		return false
@@ -33,6 +35,7 @@ func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: R
 	_site = site
 	_supplies = supplies
 	_seed_catalog = seed_catalog
+	_varieties = varieties
 	_last_day = clock.day_index()
 	return true
 
@@ -52,7 +55,7 @@ func stock_view(id: int) -> Dictionary:
 	return _new_stock().snapshot()
 
 func transfer(id: int, item: String, amount: Variant, deposit_to_base: Variant) -> bool:
-	if (item == "seed" and not _seed_catalog) or not _aligned() or typeof(deposit_to_base) != TYPE_BOOL or not _bases.can_access_stock(id):
+	if not Crops.supports_item(item,_seed_catalog,_varieties) or not _aligned() or typeof(deposit_to_base) != TYPE_BOOL or not _bases.can_access_stock(id):
 		return false
 	var stock: RefCounted = _stocks.get(id)
 	if stock == null:
@@ -127,8 +130,11 @@ func restore(state: Dictionary) -> bool:
 		if id <= previous or _bases.base_view(id).is_empty():
 			return false
 		var stock = _new_stock()
-		if not stock.restore(row["inventory"]) or stock.snapshot()["counts"].is_empty() or (not _seed_catalog and stock.quantity("seed") > 0):
+		if not stock.restore(row["inventory"]) or stock.snapshot()["counts"].is_empty():
 			return false
+		for item in stock.snapshot()["counts"]:
+			if not Crops.supports_item(item,_seed_catalog,_varieties):
+				return false
 		candidate[id] = stock
 		previous = id
 	_stocks = candidate
@@ -152,7 +158,7 @@ func consume_base_materials(id: int, costs: Dictionary) -> bool:
 		return false
 	var delta: Dictionary = {}
 	for item in costs:
-		if typeof(item) != TYPE_STRING or typeof(costs[item]) != TYPE_INT or costs[item] <= 0 or costs[item] > Inventory.MAX_DELTA:
+		if typeof(item) != TYPE_STRING or not Crops.supports_item(item,_seed_catalog,_varieties) or typeof(costs[item]) != TYPE_INT or costs[item] <= 0 or costs[item] > Inventory.MAX_DELTA:
 			return false
 		delta[item] = -int(costs[item])
 	var stock: RefCounted = _stocks[id]
@@ -176,15 +182,16 @@ func crop_cell_available(cell: Variant) -> bool:
 func can_work_crop(id: int, cell: Variant, planting: bool) -> bool:
 	return _aligned() and typeof(cell) == TYPE_VECTOR3I and _bases.base_at(cell) == id and _bases.can_access_stock(id) and _site.can_tend_crop(_supplies,cell,planting)
 
-func _store_crop_harvest(id: int, cell: Vector3i) -> bool:
-	if not can_work_crop(id,cell,false):
+func _store_crop_harvest(id: int, cell: Vector3i, seed_id: String = "seed") -> bool:
+	var crop: Dictionary = Crops.definition(seed_id)
+	if crop.is_empty() or (seed_id != "seed" and not _varieties) or not can_work_crop(id,cell,false):
 		return false
 	var stock: RefCounted = _stocks.get(id)
 	if stock == null:
 		stock = _new_stock()
-	var yield_items: Dictionary = {"food":CROP_HARVEST_FOOD}
+	var yield_items: Dictionary = {"food":crop["food"]}
 	if _seed_catalog:
-		yield_items["seed"] = CROP_HARVEST_SEEDS
+		yield_items[seed_id] = crop["seeds"]
 	if not stock.apply(yield_items):
 		return false
 	_stocks[id] = stock
@@ -192,3 +199,6 @@ func _store_crop_harvest(id: int, cell: Vector3i) -> bool:
 
 func uses_seed_catalog() -> bool:
 	return _seed_catalog
+
+func uses_crop_varieties() -> bool:
+	return _varieties

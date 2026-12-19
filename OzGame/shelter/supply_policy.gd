@@ -4,6 +4,11 @@ const Containers = preload("res://survival/container_registry.gd")
 const Session = preload("res://survival/session.gd")
 const VERSION: int = 1
 const SEED_VERSION: int = 2
+const VARIETY_VERSION: int = 3
+const VARIETY_SOURCE_ID: int = 5
+const VARIETY_SOURCE_PIXEL := Vector2i(32,128)
+const VARIETY_SOURCE_CAPACITY: int = 5000
+const STARTER_VARIETIES: Dictionary = {"seed_carrot":3,"seed_corn":3}
 const SEED_SOURCE_ID: int = 4
 const SEED_SOURCE_PIXEL := Vector2i(32,80)
 const SEED_SOURCE_CAPACITY: int = 5000
@@ -12,7 +17,7 @@ const MASS_LIMIT: int = 12000
 const VOLUME_LIMIT: int = 16000
 
 static func build(clock: RefCounted, actors: RefCounted, version: int = VERSION) -> RefCounted:
-	if version not in [VERSION,SEED_VERSION]:
+	if version not in [VERSION,SEED_VERSION,VARIETY_VERSION]:
 		return null
 	var supplies = Containers.new()
 	if not supplies.configure(actors,MASS_LIMIT,VOLUME_LIMIT):
@@ -23,14 +28,19 @@ static func build(clock: RefCounted, actors: RefCounted, version: int = VERSION)
 		return null
 	if supplies.seed_container(Vector2i(96,80),0,MASS_LIMIT,VOLUME_LIMIT,{"wood":6,"stone":4,"scrap":4}) != 3:
 		return null
-	if version == SEED_VERSION and supplies.seed_container(SEED_SOURCE_PIXEL,0,SEED_SOURCE_CAPACITY,SEED_SOURCE_CAPACITY,{"seed":STARTER_SEEDS}) != SEED_SOURCE_ID:
+	if version >= SEED_VERSION and supplies.seed_container(SEED_SOURCE_PIXEL,0,SEED_SOURCE_CAPACITY,SEED_SOURCE_CAPACITY,{"seed":STARTER_SEEDS}) != SEED_SOURCE_ID:
+		return null
+	if version == VARIETY_VERSION and supplies.seed_container(VARIETY_SOURCE_PIXEL,0,VARIETY_SOURCE_CAPACITY,VARIETY_SOURCE_CAPACITY,STARTER_VARIETIES) != VARIETY_SOURCE_ID:
 		return null
 	if not supplies.seal():
 		return null
 	var session = Session.new()
-	if not session.configure(clock,actors,supplies,version == SEED_VERSION):
+	if not session.configure(clock,actors,supplies,version >= SEED_VERSION,version == VARIETY_VERSION):
 		return null
 	return session
 
 static func seed_source_row(counts: Dictionary) -> Dictionary:
 	return {"id":SEED_SOURCE_ID,"pixel":SEED_SOURCE_PIXEL,"floor":0,"inventory":{"schema":1,"mass_limit_g":SEED_SOURCE_CAPACITY,"volume_limit_ml":SEED_SOURCE_CAPACITY,"counts":counts.duplicate()}}
+
+static func variety_source_row(counts: Dictionary) -> Dictionary:
+	return {"id":VARIETY_SOURCE_ID,"pixel":VARIETY_SOURCE_PIXEL,"floor":0,"inventory":{"schema":1,"mass_limit_g":VARIETY_SOURCE_CAPACITY,"volume_limit_ml":VARIETY_SOURCE_CAPACITY,"counts":counts.duplicate()}}

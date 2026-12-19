@@ -3,6 +3,7 @@ extends RefCounted
 const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
+const Crops = preload("res://shelter/crop_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Containers = preload("res://survival/container_registry.gd")
@@ -15,6 +16,7 @@ var _maintenance: RefCounted
 var _power: RefCounted
 var _agriculture: RefCounted
 var _seed_catalog: bool = false
+var _varieties: bool = false
 var _clock: RefCounted
 var _actors: RefCounted
 var _supplies: RefCounted
@@ -27,8 +29,8 @@ var _climate_seed: int = 0
 var _climate_ambient: int = 0
 var _climate_rain: bool = false
 
-func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed_catalog: bool = false) -> bool:
-	if _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors):
+func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed_catalog: bool = false, varieties: bool = false) -> bool:
+	if (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors):
 		return false
 	var needs = Needs.new()
 	var injuries = Injuries.new()
@@ -39,6 +41,7 @@ func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed
 	_actors = actors
 	_supplies = supplies
 	_seed_catalog = seed_catalog
+	_varieties = varieties
 	_needs = needs
 	_injuries = injuries
 	_exposure = exposure
@@ -101,10 +104,10 @@ func observe_hit() -> bool:
 	return _clock != null and _injuries.observe_hit()
 
 func take(container_id: int, item_id: String, amount: Variant) -> bool:
-	return (_seed_catalog or item_id != "seed") and _aligned() and not _clock.is_paused() and _supplies.take(_actors.player_id(),container_id,item_id,amount)
+	return Crops.supports_item(item_id,_seed_catalog,_varieties) and _aligned() and not _clock.is_paused() and _supplies.take(_actors.player_id(),container_id,item_id,amount)
 
 func deposit(container_id: int, item_id: String, amount: Variant) -> bool:
-	return (_seed_catalog or item_id != "seed") and _aligned() and not _clock.is_paused() and _supplies.deposit(_actors.player_id(),container_id,item_id,amount)
+	return Crops.supports_item(item_id,_seed_catalog,_varieties) and _aligned() and not _clock.is_paused() and _supplies.deposit(_actors.player_id(),container_id,item_id,amount)
 
 func consume(item_id: String) -> bool:
 	return _aligned() and _needs.consume(_actors.player_id(),_supplies,item_id)
@@ -139,12 +142,12 @@ func restore(data: Dictionary) -> bool:
 	var exposure = Exposure.new()
 	if supplies == null or not supplies.restore(data["supplies"]):
 		return false
-	if not _seed_catalog:
-		var inventories: Array = [supplies.snapshot()["pack"]]
-		for row in supplies.snapshot()["containers"]:
-			inventories.append(row["inventory"])
-		for inventory in inventories:
-			if inventory["counts"].has("seed"):
+	var inventories: Array = [supplies.snapshot()["pack"]]
+	for row in supplies.snapshot()["containers"]:
+		inventories.append(row["inventory"])
+	for inventory in inventories:
+		for item in inventory["counts"]:
+			if not Crops.supports_item(item,_seed_catalog,_varieties):
 				return false
 	if not needs.configure(_clock,_actors) or not needs.restore(data["needs"]):
 		return false
@@ -201,7 +204,7 @@ func create_maintenance(bases: RefCounted, site: RefCounted) -> RefCounted:
 	if _maintenance != null or not _aligned() or _clock.is_paused():
 		return null
 	var candidate = Maintenance.new()
-	if not candidate.configure(_clock,_actors,bases,site,_supplies,_seed_catalog):
+	if not candidate.configure(_clock,_actors,bases,site,_supplies,_seed_catalog,_varieties):
 		return null
 	_maintenance = candidate
 	return _maintenance
@@ -254,8 +257,8 @@ func create_agriculture(bases: RefCounted, site: RefCounted) -> RefCounted:
 func owns_agriculture(farm: RefCounted) -> bool:
 	return _agriculture != null and _agriculture == farm
 
-func plant_crop(id: int, cell: Variant) -> bool:
-	return _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.plant(id,cell)
+func plant_crop(id: int, cell: Variant, seed_id: Variant = "seed") -> bool:
+	return _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.plant(id,cell,seed_id)
 
 func water_crop(id: int, cell: Variant) -> bool:
 	return _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.water(id,cell)
@@ -265,3 +268,6 @@ func harvest_crop(id: int, cell: Variant) -> bool:
 
 func uses_seed_catalog() -> bool:
 	return _seed_catalog
+
+func uses_crop_varieties() -> bool:
+	return _varieties
