@@ -1,3 +1,11 @@
+# Estado do projeto — Shelter DEV (19/12/2026)
+
+Main: `11a7bc04937aef4af3b558393433f9c43bbfebfe` (PR #119 integrada); fonte R4 `49153363037a9619d14e2cf8279088534d6e6c15`. H01–H06, schema 16. CI pós-merge 5/5 workflows; Core 69 suítes / 102.748 verificações / zero falhas. Benchmark nativo RTX 2050 1920×1080 cap 60 FPS VSync off: 3/3 PASS, 1% low 46,187 / 46,111 / 46,019, zero stalls ≥100 ms; início/fechamento, movimento/colisões e F5/F9 confirmados. 29/29 heads e branches #90–#118 preservados; #90 merged, #91–#118 fechadas como incorporadas. [Auditoria PR #119](https://github.com/jej3zin/outbreakzones/pull/119#issuecomment-7867631884).
+
+Release mais recente: [v0.4.0 Survival DEV](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0), publicada; Windows gráfico experimental (OZ-D22). Shelter 0.5.0 não publicada: o pipeline ainda usa 0.4.0, Launcher tem quatro modos, sem modo Shelter/reparo; automação comunitária de NPCs e homologação física específica dos sistemas ainda não demonstradas. Próximo trabalho: H07 e complemento comunitário, conforme [matriz de saída e gates de distribuição](SHELTER_RELEASE_0_5_0.md). Não autoriza tag, assinatura, merge de nova candidata ou publicação.
+
+## Histórico anterior (preservado; afirmações de estado são da data original)
+
 # Estado do projeto — Survival 0.4.0 (17/12/2026)
 
 Candidata de distribuição DEV baseada na PR #88, head `99c2735d784ac9164b96897f6ce644347d139bae`, build homologado `fa17dedc2fcbc44263e2e16bef0a6e5f4a7ccf51`. Main de base `cb7c3ab14b10146a4236900176461cb9f8957d81`. 8/8 workflows, 4525 verificações Survival, 34/34 verificações funcionais locais acumuladas (R1/R2 na RC4 original, demais na R2.1). R5.3: 216 amostras de 60 FPS e uma de 61, sem erros, VSync desativado, limite 60, Linux RTX 2050. PASS condicionado à configuração testada; causa gráfica não comprovada. Metadados e pacote em preparação, novo CI e aceite da revisão final pendentes. Distribuição pública bloqueada por clearance, assinatura e aprovação exata. Veja [Survival release](SURVIVAL_RELEASE_0_4_0.md).
