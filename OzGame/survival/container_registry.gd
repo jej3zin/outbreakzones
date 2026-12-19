@@ -14,7 +14,7 @@ var _containers: Dictionary = {}
 var _sealed: bool = false
 var _next_id: int = 1
 
-func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant, food_profile: bool = false) -> bool:
+func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant, food_profile: bool = false, thermal: bool = false) -> bool:
 	if _registry != null or not actors is Registry:
 		return false
 	var owner: int = actors.player_id()
@@ -22,7 +22,7 @@ func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant, f
 	if owner <= 0 or player.is_empty() or player["state"] != Registry.State.ROUTINE:
 		return false
 	var pack = Inventory.new()
-	if not pack.configure(mass_limit, volume_limit,food_profile):
+	if not pack.configure(mass_limit, volume_limit,food_profile,thermal):
 		return false
 	_registry = actors
 	_owner = owner
@@ -33,7 +33,7 @@ func seed_container(pixel: Vector2i, floor: int, mass_limit: Variant, volume_lim
 	if _registry == null or _sealed or _containers.size() >= MAX_CONTAINERS or not Sense.valid_position(pixel, floor):
 		return 0
 	var inventory = Inventory.new()
-	if not inventory.configure(mass_limit, volume_limit,_pack.uses_food_profile()):
+	if not inventory.configure(mass_limit, volume_limit,_pack.uses_food_profile(),_pack.uses_thermal_profile()):
 		return 0
 	if not contents.is_empty():
 		for id in contents:
@@ -124,7 +124,7 @@ func restore(data: Dictionary) -> bool:
 		return false
 	var pack_policy: Dictionary = _pack.snapshot()
 	var staged_pack = Inventory.new()
-	if not staged_pack.configure(pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"],_pack.uses_food_profile()) or not staged_pack.restore(data["pack"]):
+	if not staged_pack.configure(pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"],_pack.uses_food_profile(),_pack.uses_thermal_profile()) or not staged_pack.restore(data["pack"]):
 		return false
 	var staged: Dictionary = {}
 	var ids: Array = _containers.keys()
@@ -141,7 +141,7 @@ func restore(data: Dictionary) -> bool:
 			return false
 		var policy: Dictionary = existing["inventory"].snapshot()
 		var inventory = Inventory.new()
-		if not inventory.configure(policy["mass_limit_g"],policy["volume_limit_ml"],_pack.uses_food_profile()) or not inventory.restore(row["inventory"]):
+		if not inventory.configure(policy["mass_limit_g"],policy["volume_limit_ml"],_pack.uses_food_profile(),_pack.uses_thermal_profile()) or not inventory.restore(row["inventory"]):
 			return false
 		staged[id] = {"pixel":existing["pixel"],"floor":existing["floor"],"inventory":inventory}
 	_pack = staged_pack
@@ -154,7 +154,7 @@ func empty_candidate() -> RefCounted:
 		return null
 	var result = get_script().new()
 	var pack_policy: Dictionary = _pack.snapshot()
-	if not result.configure(_registry,pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"],_pack.uses_food_profile()):
+	if not result.configure(_registry,pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"],_pack.uses_food_profile(),_pack.uses_thermal_profile()):
 		return null
 	var ids: Array = _containers.keys()
 	ids.sort()
@@ -237,3 +237,11 @@ func _settle_food_day() -> void:
 	_pack._settle_food_day()
 	for row in _containers.values():
 		row["inventory"]._settle_food_day()
+
+func uses_thermal_profile() -> bool:
+	return _pack != null and _pack.uses_thermal_profile()
+
+func _settle_food_slot() -> void:
+	_pack._settle_food_slot()
+	for row in _containers.values():
+		row["inventory"]._settle_food_slot()

@@ -81,7 +81,10 @@ func step(activity: Variant, ambient: Variant, sheltered: Variant, wet: Variant,
 		return false
 	if not _clock.advance_ticks(1):
 		return false
-	if _supplies.uses_food_profile() and _clock.tick_of_day() == 0:
+	if _supplies.uses_thermal_profile():
+		if _clock.tick_of_day()%Power.SLOT_TICKS == 0:
+			_supplies._settle_food_slot()
+	elif _supplies.uses_food_profile() and _clock.tick_of_day() == 0:
 		_supplies._settle_food_day()
 	# Needs and exposure first while actor is alive; sleeping requires injuries
 	# at the new tick and is only eligible with no active bleeding.
@@ -287,3 +290,9 @@ func eat_next_food() -> bool:
 
 func preserve_food(id: int,item: String) -> bool:
 	return uses_food_profile() and _maintenance != null and _aligned() and not _clock.is_paused() and _maintenance.preserve_food(id,item)
+
+func uses_thermal_profile() -> bool:
+	return _supplies != null and _supplies.uses_thermal_profile()
+
+func set_base_fridge(id: int,requested: Variant) -> bool:
+	return _power != null and _aligned() and not _clock.is_paused() and _power.set_fridge(id,requested)

@@ -3,9 +3,9 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/food_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/food_codec.gd")
-const ShelterStore = preload("res://shelter/food_store.gd")
+const ShelterCheckpoint = preload("res://shelter/thermal_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/thermal_codec.gd")
+const ShelterStore = preload("res://shelter/thermal_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
 var _maintenance: RefCounted
@@ -332,10 +332,10 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C,KEY_V]:
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C,KEY_V,KEY_F,KEY_Y]:
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
-		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L,KEY_C,KEY_V]:
+		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L,KEY_C,KEY_V,KEY_F,KEY_Y]:
 			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
 			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
@@ -588,7 +588,7 @@ func _enable_shelter() -> bool:
 	var bases = BaseRegistry.new()
 	if not bases.configure(_simulation.registry):
 		return false
-	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry,ShelterPolicy.FOOD_VERSION)
+	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry,ShelterPolicy.THERMAL_VERSION)
 	if survival == null or not site.configure(_simulation.registry) or not _simulation.attach_shelter(site):
 		return false
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
@@ -656,7 +656,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 	match key:
 		KEY_B,KEY_N: ok = _base_command(key)
 		KEY_7,KEY_8,KEY_9,KEY_V: ok = _stock_command(key)
-		KEY_I,KEY_O,KEY_P,KEY_L: ok = _power_command(key)
+		KEY_I,KEY_O,KEY_P,KEY_L,KEY_F,KEY_Y: ok = _power_command(key)
 		KEY_J,KEY_K,KEY_M,KEY_C: ok = _crop_command(key,cell)
 		KEY_4: ok = _survival.build_shelter(_shelter,cell,"barricade")
 		KEY_5: ok = _survival.build_shelter(_shelter,cell,"wall")
@@ -668,7 +668,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 			if row.get("kind") == "gate":
 				ok = _survival.set_shelter_gate(_shelter,cell,not row["open"])
 	_save_notice.text = "Shelter: ação realizada" if ok else "Shelter: ação indisponível (alcance, materiais ou ocupação)"
-	if ok and key in [KEY_I,KEY_O,KEY_P,KEY_L]:
+	if ok and key in [KEY_I,KEY_O,KEY_P,KEY_L,KEY_F,KEY_Y]:
 		_save_notice.text = "Energia: mudança no próximo intervalo"
 	if ok and key in [KEY_J,KEY_K,KEY_M]:
 		_save_notice.text = "Cultivo: "+("plantado" if key == KEY_J else "irrigado" if key == KEY_K else "colhido no estoque")
@@ -734,10 +734,10 @@ func _stock_text() -> String:
 	var item: String = STOCK_ITEMS[_stock_index]
 	var validity: String = ""
 	if item in Foods.IDS:
-		var stock_days: int = Foods.remaining_days(stock.get("freshness",{}),item)
+		var stock_days: int = Foods.remaining_hours(stock.get("freshness",{}),item)
 		var pack: Dictionary = _survival.status_view()["pack"]
-		var pack_days: int = Foods.remaining_days(pack.get("freshness",{}),item)
-		validity = " (%dd base/%dd inv.)" % [stock_days,pack_days]
+		var pack_days: int = Foods.remaining_hours(pack.get("freshness",{}),item)
+		validity = " (%dh base/%dh inv.)" % [stock_days,pack_days]
 	return "Estoque: %s %s%s | 7 sel. 8 guardar 9 retirar | V secar 2+1 mad." % [STOCK_LABELS[_stock_index],quantity,validity]
 
 # Commands only act on the base under the authoritative player sample.
@@ -749,6 +749,8 @@ func _power_command(key: int) -> bool:
 		KEY_I: return _survival.install_base_power(id,BasePower.Device.SOLAR)
 		KEY_O: return _survival.install_base_power(id,BasePower.Device.BATTERY)
 		KEY_P: return _survival.install_base_power(id,BasePower.Device.LAMP)
+		KEY_F: return _survival.install_base_power(id,BasePower.Device.FRIDGE)
+		KEY_Y: return _survival.set_base_fridge(id,not _power.grid_view(id).get("cold_requested",false))
 		KEY_L:
 			var grid: Dictionary = _power.grid_view(id)
 			return _survival.set_base_lamp(id,not grid.get("requested",false))
@@ -758,14 +760,14 @@ func _power_text() -> String:
 	var id: int = _bases.base_at(_player_base_cell())
 	var grid: Dictionary = _power.grid_view(id)
 	if grid.is_empty():
-		return "Energia: fora da base | I solar | O bateria | P lâmpada | L alternar"
+		return "Energia: fora da base | I solar O bat P lâmp L liga F frio Y liga"
 	var installed: int = grid["installed"]
 	var active: int = grid["active"]
 	var flags: Array[String] = []
-	for device in [BasePower.Device.SOLAR,BasePower.Device.BATTERY,BasePower.Device.LAMP]:
+	for device in [BasePower.Device.SOLAR,BasePower.Device.BATTERY,BasePower.Device.LAMP,BasePower.Device.FRIDGE]:
 		flags.append("+" if (active & device) != 0 else "~" if (installed & device) != 0 else "-")
 	# Last interval is historical, not a real-time visual lighting claim.
-	return "I solar%s O bat%s(%d/24) P lâmp%s L ped:%s | últ. +%d luz:%s" % [flags[0],flags[1],grid["charge"],flags[2],"on" if grid["requested"] else "off",grid["generated"],"sim" if grid["served"] else "não"]
+	return "I solar%s O bat%s(%d/24) P lâmp%s L:%s F frio%s Y:%s | últ. +%d L:%s F:%s" % [flags[0],flags[1],grid["charge"],flags[2],"on" if grid["requested"] else "off",flags[3],"on" if grid["cold_requested"] else "off",grid["generated"],"sim" if grid["served"] else "não","sim" if grid["cold_served"] else "não"]
 
 # Cursor cell is sampled at keypress; local ownership and reach revalidated
 # when the queued command runs after the physical player sample.

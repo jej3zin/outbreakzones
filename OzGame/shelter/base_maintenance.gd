@@ -42,7 +42,7 @@ func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: R
 
 func _new_stock() -> RefCounted:
 	var stock = Inventory.new()
-	stock.configure(STOCK_MASS,STOCK_VOLUME,_supplies.uses_food_profile())
+	stock.configure(STOCK_MASS,STOCK_VOLUME,_supplies.uses_food_profile(),_supplies.uses_thermal_profile(),_supplies.uses_thermal_profile())
 	return stock
 
 func _aligned() -> bool:
@@ -78,7 +78,7 @@ func transfer(id: int, item: String, amount: Variant, deposit_to_base: Variant) 
 func process_day() -> bool:
 	if _clock == null or _clock.is_paused() or _clock.day_index() != _last_day+1:
 		return false
-	if _supplies.uses_food_profile():
+	if _supplies.uses_food_profile() and not _supplies.uses_thermal_profile():
 		for id in _stocks.keys():
 			_stocks[id]._settle_food_day()
 			if _stocks[id].snapshot()["counts"].is_empty():
@@ -222,3 +222,16 @@ func preserve_food(id: int,item: String) -> bool:
 	if not _aligned() or not _supplies.uses_food_profile() or item not in Foods.FRESH or not _bases.can_access_stock(id) or not _stocks.has(id):
 		return false
 	return _stocks[id].apply({item:-2,"wood":-1,"food_dried":1})
+
+func uses_thermal_profile() -> bool:
+	return _supplies != null and _supplies.uses_thermal_profile()
+
+# Called once by the authoritative slot solver, after real power allocation.
+# Even food in unpowered and abandoned bases ages normally.
+func _settle_thermal_slot(cold_bases: Dictionary) -> void:
+	if not uses_thermal_profile():
+		return
+	for id in _stocks.keys():
+		_stocks[id]._settle_food_slot(cold_bases.has(id))
+		if _stocks[id].snapshot()["counts"].is_empty():
+			_stocks.erase(id)

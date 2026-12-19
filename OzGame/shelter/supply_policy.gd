@@ -6,6 +6,7 @@ const VERSION: int = 1
 const SEED_VERSION: int = 2
 const VARIETY_VERSION: int = 3
 const FOOD_VERSION: int = 4
+const THERMAL_VERSION: int = 5
 const VARIETY_SOURCE_ID: int = 5
 const VARIETY_SOURCE_PIXEL := Vector2i(32,128)
 const VARIETY_SOURCE_CAPACITY: int = 5000
@@ -18,10 +19,10 @@ const MASS_LIMIT: int = 12000
 const VOLUME_LIMIT: int = 16000
 
 static func build(clock: RefCounted, actors: RefCounted, version: int = VERSION) -> RefCounted:
-	if version not in [VERSION,SEED_VERSION,VARIETY_VERSION,FOOD_VERSION]:
+	if version not in [VERSION,SEED_VERSION,VARIETY_VERSION,FOOD_VERSION,THERMAL_VERSION]:
 		return null
 	var supplies = Containers.new()
-	if not supplies.configure(actors,MASS_LIMIT,VOLUME_LIMIT,version == FOOD_VERSION):
+	if not supplies.configure(actors,MASS_LIMIT,VOLUME_LIMIT,version >= FOOD_VERSION,version == THERMAL_VERSION):
 		return null
 	if supplies.seed_container(Vector2i(32,32),0,5000,5000,{"food":3,"water":3,"bandage":3}) != 1:
 		return null
