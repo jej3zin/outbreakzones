@@ -1,5 +1,6 @@
 extends RefCounted
 ## H05c1: stock conservation and deterministic upkeep; no scene or disk activation.
+const Foods = preload("res://survival/food_catalog.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -27,7 +28,7 @@ var _varieties: bool = false
 func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, supplies: RefCounted, seed_catalog: bool = false, varieties: bool = false) -> bool:
 	if (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not supplies is Containers:
 		return false
-	if not bases.owns_registry(actors) or not site.owns_registry(actors) or not supplies.owns_registry(actors):
+	if not bases.owns_registry(actors) or not site.owns_registry(actors) or not supplies.owns_registry(actors) or (supplies.uses_food_profile() and not varieties):
 		return false
 	_clock = clock
 	_actors = actors
@@ -41,7 +42,7 @@ func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: R
 
 func _new_stock() -> RefCounted:
 	var stock = Inventory.new()
-	stock.configure(STOCK_MASS,STOCK_VOLUME)
+	stock.configure(STOCK_MASS,STOCK_VOLUME,_supplies.uses_food_profile())
 	return stock
 
 func _aligned() -> bool:
@@ -77,6 +78,11 @@ func transfer(id: int, item: String, amount: Variant, deposit_to_base: Variant) 
 func process_day() -> bool:
 	if _clock == null or _clock.is_paused() or _clock.day_index() != _last_day+1:
 		return false
+	if _supplies.uses_food_profile():
+		for id in _stocks.keys():
+			_stocks[id]._settle_food_day()
+			if _stocks[id].snapshot()["counts"].is_empty():
+				_stocks.erase(id)
 	var cells: Array = _site.snapshot().keys()
 	cells.sort_custom(func(a: Vector3i,b: Vector3i) -> bool:
 		if a.z != b.z:
@@ -189,7 +195,14 @@ func _store_crop_harvest(id: int, cell: Vector3i, seed_id: String = "seed") -> b
 	var stock: RefCounted = _stocks.get(id)
 	if stock == null:
 		stock = _new_stock()
-	var yield_items: Dictionary = {"food":crop["food"]}
+	var food_id: String = "food"
+	if _supplies.uses_food_profile():
+		food_id = "food_fresh"
+		if seed_id == "seed_carrot":
+			food_id = "food_carrot"
+		elif seed_id == "seed_corn":
+			food_id = "food_corn"
+	var yield_items: Dictionary = {food_id:crop["food"]}
 	if _seed_catalog:
 		yield_items[seed_id] = crop["seeds"]
 	if not stock.apply(yield_items):
@@ -202,3 +215,10 @@ func uses_seed_catalog() -> bool:
 
 func uses_crop_varieties() -> bool:
 	return _varieties
+
+# Fictional DEV preservation recipe: consume two fresh portions and one
+# wood, create a single preserved portion in the same transaction.
+func preserve_food(id: int,item: String) -> bool:
+	if not _aligned() or not _supplies.uses_food_profile() or item not in Foods.FRESH or not _bases.can_access_stock(id) or not _stocks.has(id):
+		return false
+	return _stocks[id].apply({item:-2,"wood":-1,"food_dried":1})

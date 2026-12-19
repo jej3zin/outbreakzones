@@ -660,3 +660,15 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_variety_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-variety-checkpoint.log"
           grep -Fx 'OZ_SHELTER_VARIETY_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-variety-checkpoint.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-variety-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter individual food lots, spoilage, preservation and schema 13
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/survival/food_catalog.gd
+          test -s OzGame/shelter/food_checkpoint.gd
+          test -s OzGame/shelter/food_codec.gd
+          test -s OzGame/shelter/food_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_food_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-food-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_FOOD_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-food-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-food-checkpoint.log"; then exit 1; fi

@@ -3,6 +3,7 @@ extends RefCounted
 const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
+const Foods = preload("res://survival/food_catalog.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -30,7 +31,7 @@ var _climate_ambient: int = 0
 var _climate_rain: bool = false
 
 func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed_catalog: bool = false, varieties: bool = false) -> bool:
-	if (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors):
+	if (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors) or (supplies.uses_food_profile() and not varieties):
 		return false
 	var needs = Needs.new()
 	var injuries = Injuries.new()
@@ -80,6 +81,8 @@ func step(activity: Variant, ambient: Variant, sheltered: Variant, wet: Variant,
 		return false
 	if not _clock.advance_ticks(1):
 		return false
+	if _supplies.uses_food_profile() and _clock.tick_of_day() == 0:
+		_supplies._settle_food_day()
 	# Needs and exposure first while actor is alive; sleeping requires injuries
 	# at the new tick and is only eligible with no active bleeding.
 	if activity == Activity.SLEEP:
@@ -271,3 +274,16 @@ func uses_seed_catalog() -> bool:
 
 func uses_crop_varieties() -> bool:
 	return _varieties
+
+func uses_food_profile() -> bool:
+	return _supplies != null and _supplies.uses_food_profile()
+
+func eat_next_food() -> bool:
+	if not _aligned() or _clock.is_paused():
+		return false
+	var pack: Dictionary = _supplies.pack_view(_actors.player_id())
+	var id: String = Foods.earliest(pack.get("freshness",{}))
+	return consume("food" if id.is_empty() else id)
+
+func preserve_food(id: int,item: String) -> bool:
+	return uses_food_profile() and _maintenance != null and _aligned() and not _clock.is_paused() and _maintenance.preserve_food(id,item)

@@ -15,7 +15,7 @@ static func _full(world: Dictionary) -> Dictionary:
 	return Full.capture(world["simulation"],world["survival"],world["site"],world["bases"],world["maintenance"],world["power"],world["agriculture"],world["player"])
 
 static func capture(sim: RefCounted, survival: RefCounted, site: RefCounted, bases: RefCounted, upkeep: RefCounted, grid: RefCounted, farm: RefCounted, player: Dictionary) -> Dictionary:
-	if not survival is Session or not survival.uses_crop_varieties():
+	if not survival is Session or not survival.uses_crop_varieties() or survival.uses_food_profile():
 		return {}
 	var complete: Dictionary = Full.capture(sim,survival,site,bases,upkeep,grid,farm,player)
 	var state := {"schema":SCHEMA,"agriculture_state":complete}
@@ -34,7 +34,7 @@ static func restore(state: Dictionary) -> Dictionary:
 		if state.size() != 2 or typeof(state.get("agriculture_state")) != TYPE_DICTIONARY or state["agriculture_state"].get("schema") != Full.SCHEMA:
 			return {}
 		var world: Dictionary = Full.restore(state["agriculture_state"])
-		return world if not world.is_empty() and world["survival"].uses_crop_varieties() else {}
+		return world if not world.is_empty() and world["survival"].uses_crop_varieties() and not world["survival"].uses_food_profile() else {}
 	var old: Dictionary = Previous.restore(state)
 	if old.is_empty():
 		return {}

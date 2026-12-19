@@ -5,6 +5,7 @@ const Session = preload("res://survival/session.gd")
 const VERSION: int = 1
 const SEED_VERSION: int = 2
 const VARIETY_VERSION: int = 3
+const FOOD_VERSION: int = 4
 const VARIETY_SOURCE_ID: int = 5
 const VARIETY_SOURCE_PIXEL := Vector2i(32,128)
 const VARIETY_SOURCE_CAPACITY: int = 5000
@@ -17,10 +18,10 @@ const MASS_LIMIT: int = 12000
 const VOLUME_LIMIT: int = 16000
 
 static func build(clock: RefCounted, actors: RefCounted, version: int = VERSION) -> RefCounted:
-	if version not in [VERSION,SEED_VERSION,VARIETY_VERSION]:
+	if version not in [VERSION,SEED_VERSION,VARIETY_VERSION,FOOD_VERSION]:
 		return null
 	var supplies = Containers.new()
-	if not supplies.configure(actors,MASS_LIMIT,VOLUME_LIMIT):
+	if not supplies.configure(actors,MASS_LIMIT,VOLUME_LIMIT,version == FOOD_VERSION):
 		return null
 	if supplies.seed_container(Vector2i(32,32),0,5000,5000,{"food":3,"water":3,"bandage":3}) != 1:
 		return null
@@ -30,12 +31,12 @@ static func build(clock: RefCounted, actors: RefCounted, version: int = VERSION)
 		return null
 	if version >= SEED_VERSION and supplies.seed_container(SEED_SOURCE_PIXEL,0,SEED_SOURCE_CAPACITY,SEED_SOURCE_CAPACITY,{"seed":STARTER_SEEDS}) != SEED_SOURCE_ID:
 		return null
-	if version == VARIETY_VERSION and supplies.seed_container(VARIETY_SOURCE_PIXEL,0,VARIETY_SOURCE_CAPACITY,VARIETY_SOURCE_CAPACITY,STARTER_VARIETIES) != VARIETY_SOURCE_ID:
+	if version >= VARIETY_VERSION and supplies.seed_container(VARIETY_SOURCE_PIXEL,0,VARIETY_SOURCE_CAPACITY,VARIETY_SOURCE_CAPACITY,STARTER_VARIETIES) != VARIETY_SOURCE_ID:
 		return null
 	if not supplies.seal():
 		return null
 	var session = Session.new()
-	if not session.configure(clock,actors,supplies,version >= SEED_VERSION,version == VARIETY_VERSION):
+	if not session.configure(clock,actors,supplies,version >= SEED_VERSION,version >= VARIETY_VERSION):
 		return null
 	return session
 

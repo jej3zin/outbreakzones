@@ -16,13 +16,13 @@ static func capture(sim: RefCounted, survival: RefCounted, site: RefCounted, pla
 	var supplies: Dictionary = survival.snapshot()
 	if play.get("schema") != 3 or supplies.is_empty():
 		return {}
-	var state := {"schema":SCHEMA,"topology":Policy.VARIETY_VERSION if survival.uses_crop_varieties() else (Policy.SEED_VERSION if survival.uses_seed_catalog() else Policy.VERSION),"play":play,"survival":supplies,"structures":site.durability_view()}
+	var state := {"schema":SCHEMA,"topology":Policy.FOOD_VERSION if survival.uses_food_profile() else (Policy.VARIETY_VERSION if survival.uses_crop_varieties() else (Policy.SEED_VERSION if survival.uses_seed_catalog() else Policy.VERSION)),"play":play,"survival":supplies,"structures":site.durability_view()}
 	return state if not restore(state).is_empty() else {}
 
 static func restore(state: Dictionary) -> Dictionary:
 	if state.size() != 5 or typeof(state.get("schema")) != TYPE_INT or state["schema"] != SCHEMA:
 		return {}
-	if typeof(state.get("topology")) != TYPE_INT or state["topology"] not in [Policy.VERSION,Policy.SEED_VERSION,Policy.VARIETY_VERSION]:
+	if typeof(state.get("topology")) != TYPE_INT or state["topology"] not in [Policy.VERSION,Policy.SEED_VERSION,Policy.VARIETY_VERSION,Policy.FOOD_VERSION]:
 		return {}
 	for key in ["play","survival","structures"]:
 		if typeof(state.get(key)) != TYPE_DICTIONARY:

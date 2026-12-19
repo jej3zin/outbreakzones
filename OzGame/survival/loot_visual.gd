@@ -1,5 +1,6 @@
 extends Node2D
 ## Visual only. Positions, stock and access originate from the sealed registry.
+const Foods = preload("res://survival/food_catalog.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const ICONS = {
 	"food":preload("res://assets/survival/food.png"),
@@ -23,9 +24,9 @@ func apply_view(row: Dictionary) -> void:
 	for id in ICONS:
 		if counts.get(id,0) > 0:
 			items.append(id)
-	for seed_id in Crops.SEED_IDS:
-		if counts.get(seed_id,0) > 0:
-			items.append(seed_id)
+	for item in Crops.SEED_IDS+Foods.IDS:
+		if counts.get(item,0) > 0:
+			items.append(item)
 	var accessible: bool = row["accessible"]
 	if items != _items or accessible != _accessible:
 		_items = items
@@ -51,6 +52,8 @@ func _draw() -> void:
 		var offset := Vector2(x,-10.0-float(row)*14.0)
 		if _items[i] in Crops.SEED_IDS:
 			_draw_seed_packet(offset,_items[i])
+		elif _items[i] in Foods.IDS:
+			_draw_food(offset,_items[i])
 		else:
 			draw_texture_rect(ICONS[_items[i]],Rect2(offset-Vector2(8,8),Vector2(16,16)),false)
 	if _accessible:
@@ -63,3 +66,24 @@ func _draw_seed_packet(offset: Vector2, seed_id: String) -> void:
 	draw_rect(Rect2(offset-Vector2(5,6),Vector2(10,2)),Color("#d97d42") if seed_id == "seed_carrot" else Color("#e4c34b") if seed_id == "seed_corn" else Color("#71915b"))
 	for point in [Vector2(-3,-1),Vector2(1,1),Vector2(-1,3)]:
 		draw_rect(Rect2(offset+point,Vector2(2,2)),Color("#705033"))
+
+func _draw_food(offset: Vector2,item: String) -> void:
+	match item:
+		"food_fresh":
+			draw_rect(Rect2(offset+Vector2(-5,-4),Vector2(10,8)),Color("#597b44"))
+			draw_rect(Rect2(offset+Vector2(-3,-6),Vector2(6,12)),Color("#83a653"))
+			draw_rect(Rect2(offset+Vector2(-1,-4),Vector2(2,8)),Color("#c4c377"))
+		"food_carrot":
+			draw_rect(Rect2(offset+Vector2(-3,-6),Vector2(6,3)),Color("#61914a"))
+			draw_rect(Rect2(offset+Vector2(-3,-3),Vector2(6,5)),Color("#e78a42"))
+			draw_rect(Rect2(offset+Vector2(-2,2),Vector2(4,3)),Color("#bd6335"))
+			draw_rect(Rect2(offset+Vector2(-1,5),Vector2(2,2)),Color("#bd6335"))
+		"food_corn":
+			draw_rect(Rect2(offset+Vector2(-4,-6),Vector2(8,12)),Color("#638b45"))
+			draw_rect(Rect2(offset+Vector2(-3,-6),Vector2(6,9)),Color("#efcf5c"))
+			for y in [-4,-1,2]:
+				draw_rect(Rect2(offset+Vector2(-3,y),Vector2(6,1)),Color("#af8a3f"))
+		"food_dried":
+			draw_rect(Rect2(offset-Vector2(6,5),Vector2(12,10)),Color("#75533b"))
+			draw_rect(Rect2(offset-Vector2(5,4),Vector2(10,8)),Color("#bc9261"))
+			draw_rect(Rect2(offset+Vector2(-4,-1),Vector2(8,2)),Color("#805733"))

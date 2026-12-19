@@ -3,14 +3,15 @@ extends "res://world/world_scene.gd"
 const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
-const ShelterCheckpoint = preload("res://shelter/variety_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/variety_codec.gd")
-const ShelterStore = preload("res://shelter/variety_store.gd")
+const ShelterCheckpoint = preload("res://shelter/food_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/food_codec.gd")
+const ShelterStore = preload("res://shelter/food_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
 var _maintenance: RefCounted
 const BasePower = preload("res://shelter/base_power.gd")
 var _power: RefCounted
+const Foods = preload("res://survival/food_catalog.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const CropProjection = preload("res://shelter/agriculture_projection.gd")
 const BaseAgriculture = preload("res://shelter/base_agriculture.gd")
@@ -18,8 +19,8 @@ var _agriculture: RefCounted
 var _crop_projection: Node2D
 var _crop_revision: int = -1
 var _crop_floor: int = -1
-const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","bandage","cloth","seed","seed_carrot","seed_corn"]
-const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido","Sementes","Sem. cenoura","Sem. milho"]
+const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","bandage","cloth","seed","seed_carrot","seed_corn","food_fresh","food_carrot","food_corn","food_dried"]
+const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido","Sementes","Sem. cenoura","Sem. milho","Vegetal","Cenoura","Milho","Comida seca"]
 var _stock_index: int = 0
 var _crop_index: int = 0
 const DEV_BASE_SIDE: int = 4
@@ -331,10 +332,10 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C]:
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C,KEY_V]:
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
-		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L,KEY_C]:
+		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L,KEY_C,KEY_V]:
 			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
 			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
@@ -418,7 +419,10 @@ func _refresh_preview() -> void:
 		var counts: Dictionary = s["pack"].get("counts",{})
 		_outbreak_label.text += "\nFome %d%% | Sede %d%% | Energia %d%% | Resist. %d%%" % [int(n["hunger"]*100.0/108000),int(n["thirst"]*100.0/108000),int(n["energy"]*100.0/108000),int(n["stamina"]*100.0/108000)]
 		_outbreak_label.text += "\nTemperatura %.1f C | Sanidade %d%% | Sangramento %d" % [e["body"]/1000.0,int(e["sanity"]*100.0/108000),w["bleeding"]]
-		_outbreak_label.text += "\nComida %d | Água %d | Bandagem %d | %s" % [counts.get("food",0),counts.get("water",0),counts.get("bandage",0),"Dormindo" if _survival_sleeping else "Acordado"]
+		if _shelter != null:
+			_outbreak_label.text += "\nComida %d | Veg. %d | Cen. %d | Milho %d | Seca %d | Água %d | Band. %d%s" % [counts.get("food",0),counts.get("food_fresh",0),counts.get("food_carrot",0),counts.get("food_corn",0),counts.get("food_dried",0),counts.get("water",0),counts.get("bandage",0)," | Sono" if _survival_sleeping else ""]
+		else:
+			_outbreak_label.text += "\nComida %d | Água %d | Bandagem %d | %s" % [counts.get("food",0),counts.get("water",0),counts.get("bandage",0),"Dormindo" if _survival_sleeping else "Acordado"]
 		_outbreak_label.text += "\nG coletar | 1 comer | 2 beber | 3 bandagem | H dormir/acordar"
 		if _shelter != null:
 			_outbreak_label.text += "\nMadeira %d | Pedra %d | Sucata %d | Sementes G/C/M %d/%d/%d | Estruturas %d" % [counts.get("wood",0),counts.get("stone",0),counts.get("scrap",0),counts.get("seed",0),counts.get("seed_carrot",0),counts.get("seed_corn",0),_shelter_view.size()]
@@ -474,11 +478,11 @@ func _survival_command(key: int) -> bool:
 					if _survival.take(id,item,1):
 						ok = true
 				if _shelter != null:
-					for seed_id in Crops.SEED_IDS:
+					for seed_id in Crops.SEED_IDS+Foods.IDS:
 						if _survival.take(id,seed_id,1):
 							ok = true
 		elif key == KEY_1:
-			ok = _survival.consume("food")
+			ok = _survival.eat_next_food() if _shelter != null else _survival.consume("food")
 		elif key == KEY_2:
 			ok = _survival.consume("water")
 		elif key == KEY_3:
@@ -584,7 +588,7 @@ func _enable_shelter() -> bool:
 	var bases = BaseRegistry.new()
 	if not bases.configure(_simulation.registry):
 		return false
-	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry,ShelterPolicy.VARIETY_VERSION)
+	var survival: RefCounted = ShelterPolicy.build(_clock,_simulation.registry,ShelterPolicy.FOOD_VERSION)
 	if survival == null or not site.configure(_simulation.registry) or not _simulation.attach_shelter(site):
 		return false
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
@@ -651,7 +655,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 	var ok: bool = false
 	match key:
 		KEY_B,KEY_N: ok = _base_command(key)
-		KEY_7,KEY_8,KEY_9: ok = _stock_command(key)
+		KEY_7,KEY_8,KEY_9,KEY_V: ok = _stock_command(key)
 		KEY_I,KEY_O,KEY_P,KEY_L: ok = _power_command(key)
 		KEY_J,KEY_K,KEY_M,KEY_C: ok = _crop_command(key,cell)
 		KEY_4: ok = _survival.build_shelter(_shelter,cell,"barricade")
@@ -715,9 +719,11 @@ func _stock_command(key: int) -> bool:
 	if key == KEY_7:
 		_stock_index = (_stock_index+1)%STOCK_ITEMS.size()
 		return true
-	if key not in [KEY_8,KEY_9]:
+	if key not in [KEY_8,KEY_9,KEY_V]:
 		return false
 	var id: int = _bases.base_at(_player_base_cell())
+	if key == KEY_V:
+		return id != 0 and _survival.preserve_food(id,STOCK_ITEMS[_stock_index])
 	return id != 0 and _survival.transfer_base_stock(id,STOCK_ITEMS[_stock_index],1,key == KEY_8)
 
 func _stock_text() -> String:
@@ -725,7 +731,14 @@ func _stock_text() -> String:
 	var stock: Dictionary = _maintenance.stock_view(id)
 	var counts: Dictionary = stock.get("counts",{})
 	var quantity: String = str(counts.get(STOCK_ITEMS[_stock_index],0)) if id != 0 else "-"
-	return "Estoque local: %s %s | 7 selecionar | 8 guardar | 9 retirar" % [STOCK_LABELS[_stock_index],quantity]
+	var item: String = STOCK_ITEMS[_stock_index]
+	var validity: String = ""
+	if item in Foods.IDS:
+		var stock_days: int = Foods.remaining_days(stock.get("freshness",{}),item)
+		var pack: Dictionary = _survival.status_view()["pack"]
+		var pack_days: int = Foods.remaining_days(pack.get("freshness",{}),item)
+		validity = " (%dd base/%dd inv.)" % [stock_days,pack_days]
+	return "Estoque: %s %s%s | 7 sel. 8 guardar 9 retirar | V secar 2+1 mad." % [STOCK_LABELS[_stock_index],quantity,validity]
 
 # Commands only act on the base under the authoritative player sample.
 func _power_command(key: int) -> bool:

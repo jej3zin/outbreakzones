@@ -1,8 +1,8 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
-const Codec = preload("res://shelter/variety_codec.gd")
-const Checkpoint = preload("res://shelter/variety_checkpoint.gd")
+const Codec = preload("res://shelter/food_codec.gd")
+const Checkpoint = preload("res://shelter/food_checkpoint.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
@@ -53,7 +53,7 @@ func queue_crop(scene: Node,key: int,cell: Vector3i) -> bool:
 	scene.set("_shelter_pending",{"key":key,"cell":cell})
 	return true
 
-# Historical schema-12 fixture, with stock paid before staging the grown row.
+# Historical schema-13 fixture, with stock paid before staging the grown row.
 # No live scene time jump and no direct production credit.
 func ripe_state() -> Dictionary:
 	var clock = Clock.new()
@@ -67,7 +67,7 @@ func ripe_state() -> Dictionary:
 		return {}
 	if not regions.configure(actors,50,40,30,80) or not controller.configure(actors,120,120,12,120) or not sim.configure(clock,actors,regions,controller) or not site.configure(actors) or not sim.attach_shelter(site) or not bases.configure(actors):
 		return {}
-	var survival: RefCounted = Policy.build(clock,actors,Policy.VARIETY_VERSION)
+	var survival: RefCounted = Policy.build(clock,actors,Policy.FOOD_VERSION)
 	if survival == null or not survival.take(1,"water",1) or not walk_to(actors,Policy.SEED_SOURCE_PIXEL) or not survival.take(4,"seed",1) or not walk_to(actors,Vector2i(64,80)) or not walk_to(actors,Vector2i(64,80)) or not walk_to(actors,TARGET) or bases.create_base(Rect2i(8,0,4,4)) != 1:
 		return {}
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
@@ -129,7 +129,7 @@ func _run() -> void:
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 12 and store.load_latest().get("state") == saved,"queued F5 with plot")
+	check(saved.get("schema") == 13 and store.load_latest().get("state") == saved,"queued F5 with plot")
 	check(scene._shelter_command(KEY_N,CELL) and not scene._shelter_command(KEY_K,CELL),"abandoned plot controls")
 	var before: Dictionary = scene.capture_play_state()
 	var bad: Dictionary = saved.duplicate(true)
@@ -145,12 +145,12 @@ func _run() -> void:
 	body.set_physics_process(false)
 	check(queue_crop(scene,KEY_M,CELL),"mature harvest key")
 	scene._physics_process(0.0)
-	check(not scene.get("_agriculture").has_plot(CELL) and projection.visible_count() == 0 and scene.get("_maintenance").stock_view(1)["counts"] == {"food":3,"seed":2},"mature harvest updates stock and projection")
+	check(not scene.get("_agriculture").has_plot(CELL) and projection.visible_count() == 0 and scene.get("_maintenance").stock_view(1)["counts"] == {"food_fresh":3,"seed":2},"mature harvest updates stock and projection")
 	check(not scene._shelter_command(KEY_M,CELL),"no repeat")
 	actors = scene.simulation().registry
 	survival = scene.get("_survival")
 	check(scene.has_node("Actors/SurvivalLoot_5") and scene.get_node("Actors/SurvivalLoot_5").visible_items() == ["seed_carrot","seed_corn"],"separate variety cache visible")
-	check(walk_to(actors,Vector2i(32,80),body) and walk_to(actors,Policy.VARIETY_SOURCE_PIXEL,body) and scene._survival_command(KEY_G),"G collects both varieties")
+	check(walk_to(actors,Vector2i(96,80),body) and survival.take(3,"wood",1) and walk_to(actors,Vector2i(32,80),body) and walk_to(actors,Policy.VARIETY_SOURCE_PIXEL,body) and scene._survival_command(KEY_G),"fuel and G collects both varieties")
 	check(survival.status_view()["pack"]["counts"].get("seed_carrot",0) == 1 and survival.status_view()["pack"]["counts"].get("seed_corn",0) == 1,"both seeds collected")
 	check(walk_to(actors,Vector2i(32,32),body) and survival.take(1,"water",1) and walk_to(actors,Vector2i(64,32),body) and walk_to(actors,Vector2i(64,80),body) and walk_to(actors,TARGET,body),"return with water")
 	for i in range(8):
@@ -168,6 +168,19 @@ func _run() -> void:
 	check(scene.get("_agriculture").plot_view(CELL).get("seed_id") == "seed_carrot" and projection.visible_count() == 1,"species-aware plot and projection")
 	check(scene._shelter_command(KEY_C,CELL) and scene.get("_crop_index") == 2,"corn selected")
 	check(scene._shelter_command(KEY_C,CELL) and scene.get("_crop_index") == 0,"selection wraps")
+	check(survival.transfer_base_stock(1,"wood",1,true) and scene._shelter_command(KEY_7,CELL) and scene._shelter_command(KEY_7,CELL) and scene.get("_stock_index") == 10,"select harvest food and store fuel")
+	var drying := InputEventKey.new()
+	drying.physical_keycode = KEY_V
+	drying.pressed = true
+	scene._unhandled_key_input(drying)
+	check(scene.get("_shelter_pending").get("key") == KEY_V and scene.get("_shelter_pending").get("cell") == scene._player_base_cell(),"queued V uses local base")
+	scene._physics_process(0.0)
+	var stock: Dictionary = scene.get("_maintenance").stock_view(1)
+	check(stock["counts"].get("food_fresh",0) == 1 and stock["counts"].get("food_dried",0) == 1 and not stock["counts"].has("wood") and stock["freshness"]["food_dried"][19] == 1,"preservation paid through live command")
+	check(not scene._shelter_command(KEY_V,CELL) and scene._shelter_command(KEY_9,CELL),"no free repeat; withdraw fresh food")
+	check(scene._survival_command(KEY_1) and not survival.status_view()["pack"]["counts"].has("food_fresh"),"1 eats perishable food")
+	check(hud.text.contains("V secar") and hud.position.x+hud.get_minimum_size().x <= scene.get_viewport().get_visible_rect().size.x and hud.position.y+hud.get_minimum_size().y <= footer.position.y,"food controls and lot status fit HUD")
+
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var variety_save: Dictionary = scene.capture_play_state()
