@@ -702,3 +702,22 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_water_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-water-scene.log"
           grep -Fx 'OZ_SHELTER_WATER_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-water-scene.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-water-scene.log"; then exit 1; fi
+
+      - name: Shelter paid water treatment, exact deadlines and schema 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/treatment_checkpoint.gd
+          test -s OzGame/shelter/treatment_codec.gd
+          test -s OzGame/shelter/treatment_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_treatment_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-treatment-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_TREATMENT_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-treatment-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-treatment-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter water treatment playable controls and F5 F9
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_treatment_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-treatment-scene.log"
+          grep -Fx 'OZ_SHELTER_TREATMENT_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-treatment-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-treatment-scene.log"; then exit 1; fi

@@ -19,6 +19,7 @@ var _agriculture: RefCounted
 var _seed_catalog: bool = false
 var _varieties: bool = false
 var _water_profile: bool = false
+var _treatment_profile: bool = false
 var _clock: RefCounted
 var _actors: RefCounted
 var _supplies: RefCounted
@@ -31,8 +32,8 @@ var _climate_seed: int = 0
 var _climate_ambient: int = 0
 var _climate_rain: bool = false
 
-func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed_catalog: bool = false, varieties: bool = false, water_profile: bool = false) -> bool:
-	if (water_profile and (not varieties or not supplies is Containers or not supplies.uses_thermal_profile())) or (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors) or (supplies.uses_food_profile() and not varieties):
+func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed_catalog: bool = false, varieties: bool = false, water_profile: bool = false, treatment_profile: bool = false) -> bool:
+	if (treatment_profile and not water_profile) or (water_profile and (not varieties or not supplies is Containers or not supplies.uses_thermal_profile())) or (varieties and not seed_catalog) or _clock != null or not clock is Clock or not actors is Registry or not supplies is Containers or not supplies.owns_registry(actors) or (supplies.uses_food_profile() and not varieties):
 		return false
 	var needs = Needs.new()
 	var injuries = Injuries.new()
@@ -45,6 +46,7 @@ func configure(clock: RefCounted, actors: RefCounted, supplies: RefCounted, seed
 	_seed_catalog = seed_catalog
 	_varieties = varieties
 	_water_profile = water_profile
+	_treatment_profile = treatment_profile
 	_needs = needs
 	_injuries = injuries
 	_exposure = exposure
@@ -257,7 +259,7 @@ func create_agriculture(bases: RefCounted, site: RefCounted) -> RefCounted:
 	if _agriculture != null or _maintenance == null or not _aligned() or _clock.is_paused():
 		return null
 	var candidate = Agriculture.new()
-	if not candidate.configure(_clock,_actors,bases,site,_maintenance,_water_profile) or not site.attach_crop_guard(candidate):
+	if not candidate.configure(_clock,_actors,bases,site,_maintenance,_water_profile,_treatment_profile) or not site.attach_crop_guard(candidate):
 		return null
 	_agriculture = candidate
 	return _agriculture
@@ -307,3 +309,12 @@ func install_rain_collector(id: int) -> bool:
 
 func set_auto_irrigation(id: int,requested: Variant) -> bool:
 	return _water_profile and _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.set_irrigation(id,requested)
+
+func uses_treatment_profile() -> bool:
+	return _treatment_profile
+
+func install_water_treatment(id: int) -> bool:
+	return _treatment_profile and _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.install_treatment(id)
+
+func operate_water_treatment(id: int) -> bool:
+	return _treatment_profile and _agriculture != null and _aligned() and not _clock.is_paused() and _agriculture.operate_treatment(id)

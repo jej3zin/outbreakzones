@@ -1,8 +1,8 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
-const Codec = preload("res://shelter/water_codec.gd")
-const Checkpoint = preload("res://shelter/water_checkpoint.gd")
+const Codec = preload("res://shelter/treatment_codec.gd")
+const Checkpoint = preload("res://shelter/treatment_checkpoint.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Regions = preload("res://outbreak/regional_state.gd")
@@ -53,7 +53,7 @@ func queue_crop(scene: Node,key: int,cell: Vector3i) -> bool:
 	scene.set("_shelter_pending",{"key":key,"cell":cell})
 	return true
 
-# Historical schema-15 fixture, with stock paid before staging the grown row.
+# Historical schema-16 fixture, with stock paid before staging the grown row.
 # No live scene time jump and no direct production credit.
 func ripe_state() -> Dictionary:
 	var clock = Clock.new()
@@ -67,7 +67,7 @@ func ripe_state() -> Dictionary:
 		return {}
 	if not regions.configure(actors,50,40,30,80) or not controller.configure(actors,120,120,12,120) or not sim.configure(clock,actors,regions,controller) or not site.configure(actors) or not sim.attach_shelter(site) or not bases.configure(actors):
 		return {}
-	var survival: RefCounted = Policy.build(clock,actors,Policy.WATER_VERSION)
+	var survival: RefCounted = Policy.build(clock,actors,Policy.TREATMENT_VERSION)
 	if survival == null or not survival.take(1,"water",1) or not walk_to(actors,Policy.SEED_SOURCE_PIXEL) or not survival.take(4,"seed",1) or not walk_to(actors,Vector2i(64,80)) or not walk_to(actors,Vector2i(64,80)) or not walk_to(actors,TARGET) or bases.create_base(Rect2i(8,0,4,4)) != 1:
 		return {}
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
@@ -129,7 +129,7 @@ func _run() -> void:
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 15 and store.load_latest().get("state") == saved,"queued F5 with plot")
+	check(saved.get("schema") == 16 and store.load_latest().get("state") == saved,"queued F5 with plot")
 	check(scene._shelter_command(KEY_N,CELL) and not scene._shelter_command(KEY_K,CELL),"abandoned plot controls")
 	var before: Dictionary = scene.capture_play_state()
 	var bad: Dictionary = saved.duplicate(true)

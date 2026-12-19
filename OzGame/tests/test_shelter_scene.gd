@@ -1,7 +1,9 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
-const Codec = preload("res://shelter/water_codec.gd")
+const Codec = preload("res://shelter/treatment_codec.gd")
+const TreatmentCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
+const WaterCodec = preload("res://shelter/water_codec.gd")
 const WaterCheckpoint = preload("res://shelter/water_checkpoint.gd")
 const ThermalCodec = preload("res://shelter/thermal_codec.gd")
 const ThermalCheckpoint = preload("res://shelter/thermal_checkpoint.gd")
@@ -60,12 +62,13 @@ func _run() -> void:
 	var store = Store.new(directory,Codec)
 	scene.set("_outbreak_store",store)
 	var start: Dictionary = scene.capture_play_state()
-	var thermal_start: Dictionary = WaterCheckpoint.split(start)["legacy"]
+	var water_start: Dictionary = TreatmentCheckpoint.split(start)["legacy"]
+	var thermal_start: Dictionary = WaterCheckpoint.split(water_start)["legacy"]
 	var food_start: Dictionary = ThermalCheckpoint.split(thermal_start)["legacy"]
 	var variety_start: Dictionary = FoodCheckpoint.split(food_start)["legacy"]
 	var seed_start: Dictionary = VarietyCheckpoint.split(variety_start)["legacy"]
 	var old_start: Dictionary = SeedCheckpoint.split(seed_start)["legacy"]
-	check(start.get("schema") == 15 and old_start["agriculture"]["plots"].is_empty() and old_start["power_state"]["power"]["grids"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]["structures"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["territory"]["bases"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["maintenance"]["stocks"].is_empty() and old_start["power_state"]["reinforcement_state"]["reinforced"].is_empty(), "initial shelter state")
+	check(start.get("schema") == 16 and old_start["agriculture"]["plots"].is_empty() and old_start["power_state"]["power"]["grids"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]["structures"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["territory"]["bases"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["maintenance"]["stocks"].is_empty() and old_start["power_state"]["reinforcement_state"]["reinforced"].is_empty(), "initial shelter state")
 	var old_store = Store.new(directory,OldCodec)
 	check(old_store.save(old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]).get("generation") == 1, "legacy fixture save")
 	scene._handle_save_action("load")
@@ -116,6 +119,11 @@ func _run() -> void:
 	scene._handle_save_action("load")
 	body.set_physics_process(false)
 	check(scene.capture_play_state() == start,"scene migrates schema 14 without mutation")
+	var water_store = Store.new(directory,WaterCodec)
+	check(water_store.save(water_start).get("generation") == 11,"schema 15 fixture save")
+	scene._handle_save_action("load")
+	body.set_physics_process(false)
+	check(scene.capture_play_state() == start,"scene migrates schema 15 without mutation")
 	check(scene._shelter_command(KEY_B,Vector3i(0,0,0)), "first local base")
 	check(scene.get("_bases").active_id() == 1, "first base selected")
 	var survival: RefCounted = scene.get("_survival")
@@ -179,7 +187,7 @@ func _run() -> void:
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var saved: Dictionary = scene.capture_play_state()
-	check(not saved.is_empty() and store.load_latest().get("state") == saved, "queued F5 schema 15")
+	check(not saved.is_empty() and store.load_latest().get("state") == saved, "queued F5 schema 16")
 	check(scene._shelter_command(KEY_9,cell),"change stock after save")
 	check(scene._shelter_command(KEY_N,cell) and not scene._shelter_command(KEY_8,cell) and scene._shelter_command(KEY_T,cell) and site.damage_structure(cell,200), "change territory and world after save")
 	scene._physics_process(0.0)
@@ -216,7 +224,7 @@ func _run() -> void:
 	check(scene.simulation().registry.mark_dead(1), "death fixture")
 	scene._physics_process(0.0)
 	scene._handle_save_action("save")
-	check(scene.player_dead() and store.load_latest().get("generation") == 11, "death cannot overwrite")
+	check(scene.player_dead() and store.load_latest().get("generation") == 12, "death cannot overwrite")
 	scene._handle_save_action("load")
 	body.set_physics_process(false)
 	check(not scene.player_dead() and scene.capture_play_state() == saved, "F9 from death")

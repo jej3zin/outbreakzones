@@ -235,3 +235,16 @@ func _settle_thermal_slot(cold_bases: Dictionary) -> void:
 		_stocks[id]._settle_food_slot(cold_bases.has(id))
 		if _stocks[id].snapshot()["counts"].is_empty():
 			_stocks.erase(id)
+
+# Trusted completed-treatment adapter. The farm retains the pending batch
+# until this bounded local inventory transaction succeeds.
+func _store_treated_water(id: int) -> bool:
+	if not _aligned() or not uses_thermal_profile() or not _bases.can_access_stock(id):
+		return false
+	var stock: RefCounted = _stocks.get(id)
+	if stock == null:
+		stock = _new_stock()
+	if not stock.apply({"water":1}):
+		return false
+	_stocks[id] = stock
+	return true

@@ -12,6 +12,13 @@ const Terrain = preload("res://world/terrain.gd")
 const SCHEMA: int = 1
 const VARIETY_SCHEMA: int = 2
 const WATER_SCHEMA: int = 3
+const TREATMENT_SCHEMA: int = 4
+const TREATMENT_COST: Dictionary = {"wood":1,"stone":1}
+const TREATMENT_RAW: int = 2
+const TREATMENT_FUEL: Dictionary = {"wood":1}
+@warning_ignore("integer_division")
+const TREATMENT_TICKS: int = Clock.TICKS_PER_DAY/Climate.SLOTS_PER_DAY
+const MAX_TICK: int = (Clock.MAX_DAY_INDEX+1)*Clock.TICKS_PER_DAY-1
 const RESERVOIR_CAPACITY: int = 12
 const COLLECTOR_COST: Dictionary = {"wood":2,"stone":1,"cloth":1}
 const MAX_PLOTS: int = 128
@@ -32,17 +39,21 @@ var _plots: Dictionary = {}
 var _water_profile: bool = false
 # Non-potable abstract irrigation units, independent of the inventory.
 var _collectors: Dictionary = {}
+var _treatment_profile: bool = false
+# One paid batch may remain pending per installed station.
+var _treatments: Dictionary = {}
 
-func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, upkeep: RefCounted, water_profile: bool = false) -> bool:
+func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: RefCounted, upkeep: RefCounted, water_profile: bool = false, treatment_profile: bool = false) -> bool:
 	if _clock != null or not clock is Clock or not actors is Registry or not bases is Bases or not site is Placement or not upkeep is Maintenance:
 		return false
-	if (water_profile and not upkeep.uses_thermal_profile()) or not upkeep.owns_runtime(clock,actors,site) or not upkeep.owns_territory(bases) or not upkeep.synchronized_with_clock():
+	if (treatment_profile and not water_profile) or (water_profile and not upkeep.uses_thermal_profile()) or not upkeep.owns_runtime(clock,actors,site) or not upkeep.owns_territory(bases) or not upkeep.synchronized_with_clock():
 		return false
 	_clock = clock
 	_bases = bases
 	_upkeep = upkeep
 	_site = site
 	_water_profile = water_profile
+	_treatment_profile = treatment_profile
 	_last_day = clock.day_index()
 	return true
 
@@ -83,7 +94,7 @@ func water(id: int, cell: Variant) -> bool:
 	var row: Dictionary = _plots[cell]
 	if row["base_id"] != id or row["moisture"] >= MAX_MOISTURE:
 		return false
-	# Rainwater can irrigate but can never enter the potable inventory.
+	# Raw rainwater is never directly credited into the potable inventory.
 	if _water_profile and _collectors.has(id) and _collectors[id]["reserve"] > 0:
 		_collectors[id]["reserve"] -= 1
 	elif not _upkeep.consume_base_materials(id,{"water":1}):
@@ -182,6 +193,49 @@ func set_irrigation(id: int,requested: Variant) -> bool:
 	_revision += 1
 	return true
 
+func _now() -> int:
+	return _clock.day_index()*Clock.TICKS_PER_DAY+_clock.tick_of_day()
+
+func treatment_view(id: int) -> Dictionary:
+	return _treatments.get(id,{}).duplicate(true)
+
+func treatment_status(id: int) -> String:
+	var row: Dictionary = treatment_view(id)
+	if row.is_empty():
+		return "ausente"
+	if row["ready_tick"] == -1:
+		return "livre"
+	return "pronto" if _now() >= row["ready_tick"] else "tratando"
+
+func install_treatment(id: int) -> bool:
+	if not _treatment_profile or not _aligned() or not _collectors.has(id) or _treatments.has(id) or not _bases.can_access_stock(id):
+		return false
+	if not _upkeep.consume_base_materials(id,TREATMENT_COST):
+		return false
+	_treatments[id] = {"id":id,"installed_tick":_now(),"ready_tick":-1}
+	_revision += 1
+	return true
+
+# Starting and collecting are explicit player actions. No credit before
+# the exact clock deadline and no repeated credit when storage is full.
+func operate_treatment(id: int) -> bool:
+	if not _treatment_profile or not _aligned() or not _treatments.has(id) or not _collectors.has(id) or not _bases.can_access_stock(id):
+		return false
+	var row: Dictionary = _treatments[id]
+	if row["ready_tick"] != -1:
+		if _now() < row["ready_tick"] or not _upkeep._store_treated_water(id):
+			return false
+		row["ready_tick"] = -1
+	else:
+		var collector: Dictionary = _collectors[id]
+		if _now() > MAX_TICK-TREATMENT_TICKS or collector["reserve"] < TREATMENT_RAW or not _upkeep.consume_base_materials(id,TREATMENT_FUEL):
+			return false
+		# All checks have passed; same single-threaded authority.
+		collector["reserve"] -= TREATMENT_RAW
+		row["ready_tick"] = _now()+TREATMENT_TICKS
+	_revision += 1
+	return true
+
 static func _cell_before(a: Vector3i,b: Vector3i) -> bool:
 	if a.z != b.z:
 		return a.z < b.z
@@ -197,7 +251,7 @@ func snapshot() -> Dictionary:
 	var rows: Array = []
 	for cell in cells:
 		rows.append(plot_view(cell))
-	var result := {"schema":WATER_SCHEMA if _water_profile else (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA),"day":_last_day,"plots":rows}
+	var result := {"schema":TREATMENT_SCHEMA if _treatment_profile else (WATER_SCHEMA if _water_profile else (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA)),"day":_last_day,"plots":rows}
 	if _water_profile:
 		var ids: Array = _collectors.keys()
 		ids.sort()
@@ -205,11 +259,18 @@ func snapshot() -> Dictionary:
 		for id in ids:
 			collectors.append(collector_view(id))
 		result["collectors"] = collectors
+	if _treatment_profile:
+		var ids: Array = _treatments.keys()
+		ids.sort()
+		var treatments: Array = []
+		for id in ids:
+			treatments.append(treatment_view(id))
+		result["treatments"] = treatments
 	return result
 
 # Independent candidate; no materials debited or refunded during restoration.
 func restore(state: Dictionary) -> bool:
-	if _clock == null or not _upkeep.synchronized_with_clock() or state.size() != (4 if _water_profile else 3) or typeof(state.get("schema")) != TYPE_INT or state["schema"] != (WATER_SCHEMA if _water_profile else (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA)) or typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("plots")) != TYPE_ARRAY:
+	if _clock == null or not _upkeep.synchronized_with_clock() or state.size() != (5 if _treatment_profile else (4 if _water_profile else 3)) or typeof(state.get("schema")) != TYPE_INT or state["schema"] != (TREATMENT_SCHEMA if _treatment_profile else (WATER_SCHEMA if _water_profile else (VARIETY_SCHEMA if _upkeep.uses_crop_varieties() else SCHEMA))) or typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("plots")) != TYPE_ARRAY:
 		return false
 	if state["plots"].size() > MAX_PLOTS:
 		return false
@@ -265,8 +326,29 @@ func restore(state: Dictionary) -> bool:
 				return false
 			collectors[id] = row.duplicate(true)
 			last_id = id
+	var treatments: Dictionary = {}
+	if _treatment_profile:
+		if typeof(state.get("treatments")) != TYPE_ARRAY or state["treatments"].size() > Bases.MAX_BASES:
+			return false
+		var prior: int = 0
+		for row in state["treatments"]:
+			if typeof(row) != TYPE_DICTIONARY or row.size() != 3:
+				return false
+			for field in ["id","installed_tick","ready_tick"]:
+				if typeof(row.get(field)) != TYPE_INT:
+					return false
+			var id: int = row["id"]
+			var installed: int = row["installed_tick"]
+			var ready: int = row["ready_tick"]
+			if id <= prior or not collectors.has(id) or installed < collectors[id]["installed_day"]*Clock.TICKS_PER_DAY or installed > _now():
+				return false
+			if ready != -1 and (ready < installed+TREATMENT_TICKS or ready > MAX_TICK or ready-TREATMENT_TICKS > _now() or ready-TREATMENT_TICKS < (collectors[id]["installed_day"]+2)*Clock.TICKS_PER_DAY):
+				return false
+			treatments[id] = row.duplicate(true)
+			prior = id
 	_plots = candidate
 	_collectors = collectors
+	_treatments = treatments
 	_revision += 1
 	_last_day = state["day"]
 	return true
