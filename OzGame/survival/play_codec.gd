@@ -29,6 +29,9 @@ static func encode(state: Dictionary, generation: int) -> PackedByteArray:
 	for row in s["supplies"]["containers"]:
 		inventories.append(row["inventory"])
 	for inventory in inventories:
+		for id in inventory["counts"]:
+			if id not in Topology.ITEM_IDS:
+				return PackedByteArray()
 		for id in Topology.ITEM_IDS:
 			words.append(inventory["counts"].get(id,0))
 	if words.size() != METER_WORDS + STOCK_WORDS:

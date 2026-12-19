@@ -1,0 +1,5 @@
+# Shelter H03c1 — integração de runtime
+
+Base H03b PR #94 9d0e5acb50a75d84449c0b07dc2b1e4de724cd98: CI push 50062230162 e PR 50062270060 success, 661 verificações Shelter. H03c1 integra opcionalmente a geometria de Shelter ao Registry e Simulation reais. Registro usa referência fraca; Simulation mantém a propriedade forte; anexação exige identidade do registro e ausência de atores em obstáculos. Sem anexação, contratos estáticos anteriores permanecem. Movimento civil/infectado, seleção de passo, seleção de alvos, combate, recuo e acesso a recursos consultam obstáculos; portões abertos liberam passagem. Sem alteração de schema. Desgaste de 2 HP executado uma vez ao cruzar meia-noite pelo tick autoritativo, inclusive no caminho Survival; pause não avança calendário. Teste integra controlador, gate, dano ao jogador e calendário.
+
+Limites: navegação ainda é gulosa cardinal, não pathfinding global; infectados não atacam estruturas nesta revisão (H03c2). Scene e modo Shelter ainda não ativos, persistência composta H04 obrigatória antes de expor gameplay. Não declarar resultado dos testes até CI. Main/tag/release preservadas.

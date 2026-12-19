@@ -6,6 +6,20 @@ var _clock = WorldClock.new()
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	if "--oz-shelter-perf" in args and ("--oz-shelter" not in args or DisplayServer.get_name() == "headless"):
+		push_error("Shelter performance requires the graphical Shelter profile")
+		get_tree().quit(1)
+		return
+	if "--oz-shelter" in args:
+		if "--oz-outbreak" not in args or "--oz-survival" in args or "--oz-outbreak-perf" in args:
+			push_error("Shelter requires Outbreak, without Survival or benchmark flags")
+			get_tree().quit(1)
+			return
+		for arg in args:
+			if arg.begins_with("--oz-outbreak-save-fixture=") or arg.begins_with("--oz-survival-save-fixture="):
+				push_error("Shelter cannot use legacy save fixtures")
+				get_tree().quit(1)
+				return
 	if "--oz-survival" in args and ("--oz-outbreak" not in args or "--oz-outbreak-perf" in args):
 		push_error("Survival requires Outbreak without legacy benchmark mode")
 		get_tree().quit(1)

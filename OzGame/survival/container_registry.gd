@@ -1,6 +1,7 @@
 extends RefCounted
 ## DEV static resource containers and one player-owned pack.
 ## Setup is trusted and sealed before commands. Gameplay cannot mint resources.
+const Foods = preload("res://survival/food_catalog.gd")
 const Inventory = preload("res://survival/inventory.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Sense = preload("res://outbreak/infected_perception.gd")
@@ -13,7 +14,7 @@ var _containers: Dictionary = {}
 var _sealed: bool = false
 var _next_id: int = 1
 
-func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant) -> bool:
+func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant, food_profile: bool = false, thermal: bool = false) -> bool:
 	if _registry != null or not actors is Registry:
 		return false
 	var owner: int = actors.player_id()
@@ -21,7 +22,7 @@ func configure(actors: RefCounted, mass_limit: Variant, volume_limit: Variant) -
 	if owner <= 0 or player.is_empty() or player["state"] != Registry.State.ROUTINE:
 		return false
 	var pack = Inventory.new()
-	if not pack.configure(mass_limit, volume_limit):
+	if not pack.configure(mass_limit, volume_limit,food_profile,thermal):
 		return false
 	_registry = actors
 	_owner = owner
@@ -32,7 +33,7 @@ func seed_container(pixel: Vector2i, floor: int, mass_limit: Variant, volume_lim
 	if _registry == null or _sealed or _containers.size() >= MAX_CONTAINERS or not Sense.valid_position(pixel, floor):
 		return 0
 	var inventory = Inventory.new()
-	if not inventory.configure(mass_limit, volume_limit):
+	if not inventory.configure(mass_limit, volume_limit,_pack.uses_food_profile(),_pack.uses_thermal_profile()):
 		return 0
 	if not contents.is_empty():
 		for id in contents:
@@ -59,7 +60,7 @@ func can_access(actor_id: int, container_id: int) -> bool:
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
 		return false
 	var record: Dictionary = _containers[container_id]
-	return Sense.can_sense(actor["pixel"], actor["floor"], record["pixel"], record["floor"], ACCESS_RANGE)
+	return _registry.can_sense(actor["pixel"], actor["floor"], record["pixel"], record["floor"], ACCESS_RANGE)
 
 func take(actor_id: int, container_id: int, item_id: String, amount: Variant) -> bool:
 	if not can_access(actor_id, container_id):
@@ -103,7 +104,7 @@ func consume_supply(actor_id: int, item_id: String) -> bool:
 	var actor: Dictionary = _registry.actor_view(actor_id)
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
 		return false
-	if item_id != "food" and item_id != "water" and item_id != "bandage":
+	if not Foods.RELIEF.has(item_id) and item_id != "water" and item_id != "bandage":
 		return false
 	var changes: Dictionary = {}
 	changes[item_id] = -1
@@ -123,7 +124,7 @@ func restore(data: Dictionary) -> bool:
 		return false
 	var pack_policy: Dictionary = _pack.snapshot()
 	var staged_pack = Inventory.new()
-	if not staged_pack.configure(pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"]) or not staged_pack.restore(data["pack"]):
+	if not staged_pack.configure(pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"],_pack.uses_food_profile(),_pack.uses_thermal_profile()) or not staged_pack.restore(data["pack"]):
 		return false
 	var staged: Dictionary = {}
 	var ids: Array = _containers.keys()
@@ -140,7 +141,7 @@ func restore(data: Dictionary) -> bool:
 			return false
 		var policy: Dictionary = existing["inventory"].snapshot()
 		var inventory = Inventory.new()
-		if not inventory.configure(policy["mass_limit_g"],policy["volume_limit_ml"]) or not inventory.restore(row["inventory"]):
+		if not inventory.configure(policy["mass_limit_g"],policy["volume_limit_ml"],_pack.uses_food_profile(),_pack.uses_thermal_profile()) or not inventory.restore(row["inventory"]):
 			return false
 		staged[id] = {"pixel":existing["pixel"],"floor":existing["floor"],"inventory":inventory}
 	_pack = staged_pack
@@ -153,7 +154,7 @@ func empty_candidate() -> RefCounted:
 		return null
 	var result = get_script().new()
 	var pack_policy: Dictionary = _pack.snapshot()
-	if not result.configure(_registry,pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"]):
+	if not result.configure(_registry,pack_policy["mass_limit_g"],pack_policy["volume_limit_ml"],_pack.uses_food_profile(),_pack.uses_thermal_profile()):
 		return null
 	var ids: Array = _containers.keys()
 	ids.sort()
@@ -182,3 +183,65 @@ func visual_sources(floor: int) -> Array[Dictionary]:
 			continue
 		result.append({"id":id,"pixel":row["pixel"],"counts":counts,"accessible":can_access(_owner,id)})
 	return result
+
+# Internal Shelter transaction. Only the trusted placement adapter calls this
+# after checking geometry, range and occupancy; never expose to UI.
+func build_structure(actor_id: int, construction: RefCounted, cell: Vector3i, kind: String) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
+		return false
+	return construction.build(_pack, cell, kind)
+
+# Internal transaction: caller has already validated Shelter geometry and range.
+func repair_structure(actor_id: int, construction: RefCounted, cell: Vector3i) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
+		return false
+	return construction.repair(_pack,cell)
+
+# Internal maintenance adapter transaction, after territorial and clock checks.
+# No pack reference leaves this authority and neither side can mint quantities.
+func transfer_base_stock(actor_id: int, stock: RefCounted, item_id: String, amount: Variant, deposit_to_base: bool) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner or not stock is Inventory:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if deposit_to_base:
+		return _pack.transfer_to(stock,item_id,amount)
+	return stock.transfer_to(_pack,item_id,amount)
+
+# Internal transaction; caller has checked territory and physical reach.
+func reinforce_structure(actor_id: int, construction: RefCounted, cell: Vector3i) -> bool:
+	if not _sealed or actor_id != _owner or _registry.player_id() != _owner:
+		return false
+	var actor: Dictionary = _registry.actor_view(actor_id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	if construction == null or construction.get_script() != preload("res://shelter/construction.gd"):
+		return false
+	return construction.reinforce(_pack,cell)
+
+func uses_food_profile() -> bool:
+	return _pack != null and _pack.uses_food_profile()
+
+func _settle_food_day() -> void:
+	_pack._settle_food_day()
+	for row in _containers.values():
+		row["inventory"]._settle_food_day()
+
+func uses_thermal_profile() -> bool:
+	return _pack != null and _pack.uses_thermal_profile()
+
+func _settle_food_slot() -> void:
+	_pack._settle_food_slot()
+	for row in _containers.values():
+		row["inventory"]._settle_food_slot()

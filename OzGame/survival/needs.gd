@@ -1,6 +1,7 @@
 extends RefCounted
 ## DEV needs in integer units; one clock is the time authority.
 ## Hunger/thirst: 0 satisfied, LIMIT critical. Energy/stamina: LIMIT full, 0 depleted.
+const Foods = preload("res://survival/food_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Containers = preload("res://survival/container_registry.gd")
@@ -101,10 +102,10 @@ func consume(actor_id: int, supplies: RefCounted, item_id: String) -> bool:
 		return false
 	if not supplies is Containers or not supplies.owns_registry(_actors):
 		return false
-	if item_id == "food":
+	if Foods.RELIEF.has(item_id):
 		if _hunger == 0 or not supplies.consume_supply(actor_id, item_id):
 			return false
-		_hunger = maxi(0, _hunger - FOOD_RELIEF)
+		_hunger = maxi(0, _hunger - Foods.RELIEF[item_id])
 		return true
 	if item_id == "water":
 		if _thirst == 0 or not supplies.consume_supply(actor_id, item_id):

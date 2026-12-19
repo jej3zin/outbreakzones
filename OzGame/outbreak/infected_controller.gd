@@ -30,7 +30,7 @@ func brain_count() -> int:
 	return _brains.size()
 
 func _approach(id: int, pixel: Vector2i, floor: int, target: Vector2i) -> void:
-	var best := Movement.best_cardinal_step(pixel, floor, target)
+	var best: Vector2i = _registry.best_cardinal_step(pixel, floor, target)
 	if best != Vector2i.ZERO:
 		_registry.move_infected_step(id, best)
 
@@ -78,7 +78,7 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 			# Stable ascending IDs preserve tie resolution; no geometry change.
 			if selected != 0 and distance >= best_distance:
 				continue
-			if not Sense.can_sense(origin, floor, target, int(candidate["floor"]), _policy[0]):
+			if not _registry.can_sense(origin, floor, target, int(candidate["floor"]), _policy[0]):
 				continue
 			selected = candidate_id
 			best_distance = distance
@@ -89,10 +89,16 @@ func step(elapsed_ticks: Variant = 1) -> bool:
 			brain.lose_contact()
 			brain.advance_ticks(elapsed_ticks)
 		var intent: Dictionary = brain.intent()
-		# ATTACK is still only intent. Lost contact uses last known position.
-		if intent["has_target"] and intent["floor"] == floor and intent["state"] != Brain.State.ATTACK:
+		# Structural aggression requires memory of a previously sensed target.
+		# No fabricated target, no memory refresh, no attack on open gates.
+		var obstacle: Vector3i = Registry.NO_STRUCTURE
+		if selected == 0 and intent["state"] == Brain.State.LOST and intent["has_target"] and intent["floor"] == floor:
+			obstacle = _registry.structural_target(id,intent["target"])
+		if obstacle == Registry.NO_STRUCTURE and intent["has_target"] and intent["floor"] == floor and intent["state"] != Brain.State.ATTACK:
 			_approach(id, origin, floor, intent["target"])
 		_decisions[id] = {"target_id": selected, "intent": intent}
+		if obstacle != Registry.NO_STRUCTURE:
+			_decisions[id]["structure"] = obstacle
 	return true
 
 func resolve_attacks() -> Array[int]:
@@ -111,6 +117,9 @@ func resolve_attacks() -> Array[int]:
 		if d["target_id"] != 0 and d["intent"]["state"] == Brain.State.ATTACK:
 			if _registry.attack(int(id), int(d["target_id"])):
 				accepted.append(int(id))
+		elif d.has("structure") and d["target_id"] == 0 and d["intent"]["state"] == Brain.State.LOST:
+			# Keep the legacy accepted list restricted to actor hits.
+			_registry.attack_structure(int(id),d["structure"],d["intent"]["target"])
 	return accepted
 
 func owns_registry(registry: RefCounted) -> bool:

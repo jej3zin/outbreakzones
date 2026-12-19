@@ -2,9 +2,9 @@ name: OZ Game core tests
 on:
   workflow_call:
   pull_request:
-    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**"]
+    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**", "shelter/**"]
   push:
-    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**"]
+    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**", "shelter/**"]
 permissions:
   contents: read
 jobs:
@@ -385,3 +385,355 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_survival_loot_visual.gd 2>&1 | tee "$RUNNER_TEMP/oz-survival-loot-visual.log"
           grep -Fx 'OZ_SURVIVAL_LOOT_VISUAL_PASS' "$RUNNER_TEMP/oz-survival-loot-visual.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-survival-loot-visual.log"; then exit 1; fi
+
+      - name: Shelter bounded construction and resource conservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/construction.gd
+          test -s OzGame/tests/test_shelter_construction.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_construction.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-construction.log"
+          grep -Fx 'OZ_SHELTER_CONSTRUCTION_PASS' "$RUNNER_TEMP/oz-shelter-construction.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-construction.log"; then exit 1; fi
+
+      - name: Shelter trusted placement and live inventory contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/placement.gd
+          test -s OzGame/tests/test_shelter_placement.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_placement.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-placement.log"
+          grep -Fx 'OZ_SHELTER_PLACEMENT_PASS' "$RUNNER_TEMP/oz-shelter-placement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-placement.log"; then exit 1; fi
+
+      - name: Shelter supply topology and physical projection contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/supply_policy.gd
+          test -s OzGame/shelter/projection.gd
+          test -s OzGame/tests/test_shelter_projection.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_projection.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-projection.log"
+          grep -Fx 'OZ_SHELTER_PROJECTION_PASS' "$RUNNER_TEMP/oz-shelter-projection.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-projection.log"; then exit 1; fi
+
+      - name: Shelter durability damage and material repair
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_shelter_durability.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_durability.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-durability.log"
+          grep -Fx 'OZ_SHELTER_DURABILITY_PASS' "$RUNNER_TEMP/oz-shelter-durability.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-durability.log"; then exit 1; fi
+
+      - name: Shelter gates and dynamic obstacle contract
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_shelter_gates.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_gates.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-gates.log"
+          grep -Fx 'OZ_SHELTER_GATES_PASS' "$RUNNER_TEMP/oz-shelter-gates.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-gates.log"; then exit 1; fi
+
+      - name: Shelter actual NPC runtime and calendar integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_shelter_runtime.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_runtime.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-runtime.log"
+          grep -Fx 'OZ_SHELTER_RUNTIME_PASS' "$RUNNER_TEMP/oz-shelter-runtime.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-runtime.log"; then exit 1; fi
+
+      - name: Shelter infected structural attacks and breach
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_shelter_structural_attacks.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_structural_attacks.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-structural-attacks.log"
+          grep -Fx 'OZ_SHELTER_STRUCTURAL_ATTACKS_PASS' "$RUNNER_TEMP/oz-shelter-structural-attacks.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-structural-attacks.log"; then exit 1; fi
+
+      - name: Shelter composite checkpoint and deterministic restore
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/play_checkpoint.gd
+          test -s OzGame/tests/test_shelter_checkpoint.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter binary checkpoint and immutable disk recovery
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/play_codec.gd
+          test -s OzGame/shelter/play_store.gd
+          test -s OzGame/tests/test_shelter_disk.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_disk.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-disk.log"
+          grep -Fx 'OZ_SHELTER_DISK_PASS' "$RUNNER_TEMP/oz-shelter-disk.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-disk.log"; then exit 1; fi
+
+      - name: Shelter opt-in scene, commands and F5 F9
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_shelter_scene.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-scene.log"
+          grep -Fx 'OZ_SHELTER_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-scene.log"; then exit 1; fi
+          timeout 30s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --quit-after 120 -- --oz-outbreak --oz-shelter 2>&1 | tee "$RUNNER_TEMP/oz-shelter-smoke.log"
+          grep -Fx 'OZ_SHELTER_READY' "$RUNNER_TEMP/oz-shelter-smoke.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-smoke.log"; then exit 1; fi
+
+      - name: Shelter projection cache and empty geometry equivalence
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/tests/test_shelter_cache.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_cache.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-cache.log"
+          grep -Fx 'OZ_SHELTER_CACHE_PASS' "$RUNNER_TEMP/oz-shelter-cache.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-cache.log"; then exit 1; fi
+
+      - name: Shelter controlled graphics fixture and native X11 benchmark
+        shell: bash
+        run: |
+          set -euo pipefail
+          engine=Godot_v4.7.2-stable_linux.x86_64
+          timeout 90s "$engine" --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_graphics_fixture.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-graphics-fixture.log"
+          grep -Fx 'OZ_SHELTER_GRAPHICS_FIXTURE_PASS' "$RUNNER_TEMP/oz-shelter-graphics-fixture.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-graphics-fixture.log"; then exit 1; fi
+          if ! command -v xvfb-run >/dev/null || ! command -v xauth >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y xvfb xauth libgl1-mesa-dri
+          fi
+          export LIBGL_ALWAYS_SOFTWARE=1
+          export XDG_DATA_HOME="$RUNNER_TEMP/oz-shelter-graphics-data"
+          export XDG_CONFIG_HOME="$RUNNER_TEMP/oz-shelter-graphics-config"
+          export XDG_CACHE_HOME="$RUNNER_TEMP/oz-shelter-graphics-cache"
+          timeout 150s xvfb-run -a -s '-screen 0 1920x1080x24' "$engine" --audio-driver Dummy --path OzGame --resolution 1920x1080 --fullscreen --max-fps 60 -- --oz-outbreak --oz-shelter --oz-shelter-perf 2>&1 | tee "$RUNNER_TEMP/oz-shelter-graphics.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-graphics.log"; then exit 1; fi
+          python3 - "$RUNNER_TEMP/oz-shelter-graphics.log" <<'PY'
+          import json, sys
+          lines = open(sys.argv[1], encoding="utf-8").read().splitlines()
+          def report(prefix):
+              rows = [json.loads(line.split(prefix, 1)[1]) for line in lines if line.startswith(prefix)]
+              assert len(rows) == 1, (prefix, len(rows))
+              return rows[0]
+          load = report("OZ_SHELTER_GRAPHICS_LOAD ")
+          frame = report("OZ_GRAPHICS_BASELINE ")
+          assert load["structures"] == 24 and 1 < load["peak_active"] <= 32 and load["sample_ticks"] > 0
+          assert frame["scenario"] == "shelter_24_structures" and frame["samples"] == 1800
+          assert frame["display"] != "headless" and frame["mean_fps"] > 0
+          assert frame["window_width"] == 1920 and frame["window_height"] == 1080
+          print("OZ_SHELTER_GRAPHICS_PASS")
+          PY
+          test ! -d "$XDG_DATA_HOME/godot/app_userdata/OzGame/shelter-play"
+
+      - name: Shelter multiple base claims and atomic restoration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_registry.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_bases.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-bases.log"
+          grep -Fx 'OZ_SHELTER_BASES_PASS' "$RUNNER_TEMP/oz-shelter-bases.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-bases.log"; then exit 1; fi
+
+      - name: Shelter territory checkpoint schema 6 and legacy migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_checkpoint.gd
+          test -s OzGame/shelter/base_codec.gd
+          test -s OzGame/shelter/base_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-base-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_BASE_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-base-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-base-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter territorial stock and material-funded daily maintenance
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_maintenance.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_maintenance.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-base-maintenance.log"
+          grep -Fx 'OZ_SHELTER_BASE_MAINTENANCE_PASS' "$RUNNER_TEMP/oz-shelter-base-maintenance.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-base-maintenance.log"; then exit 1; fi
+
+      - name: Shelter maintenance scheduler and schema 7 immutable migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/maintenance_checkpoint.gd
+          test -s OzGame/shelter/maintenance_codec.gd
+          test -s OzGame/shelter/maintenance_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_maintenance_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-maintenance-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_MAINTENANCE_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-maintenance-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-maintenance-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter reinforcement resource conservation, structural attacks and schema 8
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/reinforcement_checkpoint.gd
+          test -s OzGame/shelter/reinforcement_codec.gd
+          test -s OzGame/shelter/reinforcement_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_reinforcement.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-reinforcement.log"
+          grep -Fx 'OZ_SHELTER_REINFORCEMENT_PASS' "$RUNNER_TEMP/oz-shelter-reinforcement.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-reinforcement.log"; then exit 1; fi
+
+      - name: Shelter independent base power, climate and resource conservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_power.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_power.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-base-power.log"
+          grep -Fx 'OZ_SHELTER_BASE_POWER_PASS' "$RUNNER_TEMP/oz-shelter-base-power.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-base-power.log"; then exit 1; fi
+
+      - name: Shelter power runtime and schema 9 immutable migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/power_checkpoint.gd
+          test -s OzGame/shelter/power_codec.gd
+          test -s OzGame/shelter/power_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_power_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-power-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_POWER_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-power-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-power-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter playable power commands and F5 F9
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_power_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-power-scene.log"
+          grep -Fx 'OZ_SHELTER_POWER_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-power-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-power-scene.log"; then exit 1; fi
+
+      - name: Shelter crop plots, climate, irrigation and harvest conservation
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/base_agriculture.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_base_agriculture.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-agriculture.log"
+          grep -Fx 'OZ_SHELTER_BASE_AGRICULTURE_PASS' "$RUNNER_TEMP/oz-shelter-agriculture.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-agriculture.log"; then exit 1; fi
+
+      - name: Shelter agriculture runtime and schema 10 immutable migration
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/agriculture_checkpoint.gd
+          test -s OzGame/shelter/agriculture_codec.gd
+          test -s OzGame/shelter/agriculture_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_shelter_agriculture_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-agriculture-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_AGRICULTURE_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-agriculture-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-agriculture-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter playable crops and F5 F9 projection
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/agriculture_projection.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_agriculture_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-agriculture-scene.log"
+          grep -Fx 'OZ_SHELTER_AGRICULTURE_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-agriculture-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-agriculture-scene.log"; then exit 1; fi
+
+      - name: Shelter native seed catalog, legacy migrations and schema 11
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/seed_checkpoint.gd
+          test -s OzGame/shelter/seed_codec.gd
+          test -s OzGame/shelter/seed_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_seed_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-seed-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_SEED_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-seed-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-seed-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter crop varieties, conservation and schema 12
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/crop_catalog.gd
+          test -s OzGame/shelter/variety_checkpoint.gd
+          test -s OzGame/shelter/variety_codec.gd
+          test -s OzGame/shelter/variety_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_variety_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-variety-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_VARIETY_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-variety-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-variety-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter individual food lots, spoilage, preservation and schema 13
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/survival/food_catalog.gd
+          test -s OzGame/shelter/food_checkpoint.gd
+          test -s OzGame/shelter/food_codec.gd
+          test -s OzGame/shelter/food_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_food_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-food-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_FOOD_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-food-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-food-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter powered refrigeration, thermal lots and schema 14
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/thermal_checkpoint.gd
+          test -s OzGame/shelter/thermal_codec.gd
+          test -s OzGame/shelter/thermal_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_thermal_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-thermal-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_THERMAL_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-thermal-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-thermal-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter rainwater conservation, irrigation and schema 15
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/water_checkpoint.gd
+          test -s OzGame/shelter/water_codec.gd
+          test -s OzGame/shelter/water_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_water_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-water-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_WATER_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-water-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-water-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter rain collector playable controls and F5 F9
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_water_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-water-scene.log"
+          grep -Fx 'OZ_SHELTER_WATER_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-water-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-water-scene.log"; then exit 1; fi
+
+      - name: Shelter paid water treatment, exact deadlines and schema 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s OzGame/shelter/treatment_checkpoint.gd
+          test -s OzGame/shelter/treatment_codec.gd
+          test -s OzGame/shelter/treatment_store.gd
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_treatment_checkpoint.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-treatment-checkpoint.log"
+          grep -Fx 'OZ_SHELTER_TREATMENT_CHECKPOINT_PASS' "$RUNNER_TEMP/oz-shelter-treatment-checkpoint.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-treatment-checkpoint.log"; then exit 1; fi
+
+      - name: Shelter water treatment playable controls and F5 F9
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_treatment_scene.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-treatment-scene.log"
+          grep -Fx 'OZ_SHELTER_TREATMENT_SCENE_PASS' "$RUNNER_TEMP/oz-shelter-treatment-scene.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-treatment-scene.log"; then exit 1; fi
+
+      - name: Shelter integrated autonomy, real elapsed time and schema 16
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 180s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_autonomy_integration.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-autonomy-integration.log"
+          grep -Fx 'OZ_SHELTER_AUTONOMY_INTEGRATION_PASS' "$RUNNER_TEMP/oz-shelter-autonomy-integration.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-autonomy-integration.log"; then exit 1; fi
+
+      - name: Shelter visibility broad phase equivalence
+        shell: bash
+        run: |
+          set -euo pipefail
+          timeout 180s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_visibility_broadphase.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"
+          grep -Fx 'OZ_SHELTER_VISIBILITY_BROADPHASE_PASS' "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"; then exit 1; fi

@@ -1,5 +1,8 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const Agriculture = preload("res://shelter/base_agriculture.gd")
+const Power = preload("res://shelter/base_power.gd")
+const Maintenance = preload("res://shelter/base_maintenance.gd")
 const Clock = preload("res://core/world_clock.gd")
 const SurvivalSession = preload("res://survival/session.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -19,6 +22,10 @@ var clock: RefCounted
 var registry: RefCounted
 var regions: RefCounted
 var controller: RefCounted
+var _shelter_site: RefCounted
+var _maintenance: RefCounted
+var _power: RefCounted
+var _agriculture: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -52,7 +59,7 @@ func _civilian_cycle() -> void:
 			var distance: int = (pixel - Vector2i(target["pixel"])).length_squared()
 			if distance >= best:
 				continue
-			if Sense.can_sense(pixel, actor["floor"], target["pixel"], target["floor"], FLEE_RANGE):
+			if registry.can_sense(pixel, actor["floor"], target["pixel"], target["floor"], FLEE_RANGE):
 				best = distance
 				nearest = other
 		registry.set_threat(id, nearest != 0)
@@ -70,14 +77,36 @@ func tick(center: Vector2i) -> bool:
 		return false
 	if clock.is_paused():
 		return true
+	if _maintenance != null:
+		return false # Active Survival must advance through tick_survival.
+	var previous_day: int = clock.day_index()
 	if not clock.advance_ticks():
 		return false
-	return _after_clock_tick(center)
+	return _shelter_day_boundary(previous_day) and _after_clock_tick(center)
 
 func tick_survival(center: Vector2i, survival: RefCounted, activity: int, sheltered: bool, wet: bool, threatened: bool) -> bool:
 	if clock == null or clock.is_paused() or not Terrain.valid_chunk(center) or not survival is SurvivalSession or not survival.owns_session(clock,registry):
 		return false
+	# Thermal profiles have a single cross-domain settlement contract. If
+	# setup is incomplete, a tick would age the pack but skip the base
+	# stock, energy or farm settlement. Reject before changing the clock.
+	if survival.uses_thermal_profile() and (_shelter_site == null or _maintenance == null or _power == null or _agriculture == null):
+		return false
+	if _maintenance != null and (not survival.owns_maintenance(_maintenance) or not _maintenance.synchronized_with_clock()):
+		return false
+	if _power != null and (not survival.owns_power(_power) or not _power.synchronized_with_clock()):
+		return false
+	if _agriculture != null and (not survival.owns_agriculture(_agriculture) or not _agriculture.synchronized_with_clock()):
+		return false
+	var previous_day: int = clock.day_index()
 	if not survival.step_world(activity,Terrain.SEED,sheltered,wet,threatened):
+		return false
+	if not _shelter_day_boundary(previous_day):
+		return false
+	if _agriculture != null and not _agriculture.synchronized_with_clock() and not _agriculture.process_day():
+		return false
+	# Settle a completed energy interval after ordinary midnight maintenance.
+	if _power != null and not _power.synchronized_with_clock() and not _power.process_slot():
 		return false
 	var actor: Dictionary = registry.actor_view(registry.player_id())
 	if actor["state"] == Registry.State.DEAD:
@@ -142,7 +171,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 				continue
 			if not delta.is_zero_approx() and aim.dot(delta.normalized()) < DIRECTIONAL_DOT:
 				continue
-			if not Sense.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.player_combat_reach()):
+			if not registry.can_sense(origin,actor["floor"],pixel,candidate["floor"],registry.player_combat_reach()):
 				continue
 			distance = (pixel-origin).length_squared()
 		else:
@@ -162,7 +191,7 @@ func player_attack_result(cursor: Vector2i, directional: bool = false, knockback
 		"distance": sqrt(float((pixel-origin).length_squared())), "reach": registry.player_combat_reach()}
 	if (pixel-origin).length_squared() > registry.player_combat_reach() * registry.player_combat_reach():
 		return result
-	if not Sense.can_sense(origin,actor["floor"],pixel,target["floor"],registry.player_combat_reach()):
+	if not registry.can_sense(origin,actor["floor"],pixel,target["floor"],registry.player_combat_reach()):
 		result["status"] = "blocked"
 		return result
 	if not registry.attack(id,selected):
@@ -188,3 +217,57 @@ func _push_infected(id: int, origin: Vector2i, pixel: Vector2i) -> int:
 		if registry.move_infected_step(id,direction*length):
 			return length
 	return 0
+
+# Opt-in runtime configuration; legacy modes keep the original geometry.
+func attach_shelter(site: RefCounted) -> bool:
+	if clock == null or _shelter_site != null or not registry.attach_shelter(site):
+		return false
+	_shelter_site = site
+	return true
+
+func _shelter_day_boundary(previous_day: int) -> bool:
+	if _shelter_site == null or clock.day_index() == previous_day:
+		return true
+	# Called only after the one authoritative tick; one day at midnight.
+	if clock.day_index() != previous_day+1:
+		return false
+	if _maintenance != null:
+		return _maintenance.process_day()
+	return _shelter_site.wear_days(1)
+
+func owns_shelter(site: RefCounted) -> bool:
+	return _shelter_site != null and _shelter_site == site
+
+# Replaces the ordinary daily wear path, never runs alongside it.
+func attach_maintenance(upkeep: RefCounted, survival: RefCounted) -> bool:
+	if _shelter_site == null or _maintenance != null or not upkeep is Maintenance or not survival is SurvivalSession:
+		return false
+	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(upkeep) or not upkeep.owns_runtime(clock,registry,_shelter_site) or upkeep.snapshot().is_empty():
+		return false
+	_maintenance = upkeep
+	return true
+
+func owns_maintenance(upkeep: RefCounted) -> bool:
+	return _maintenance != null and _maintenance == upkeep
+
+func attach_power(grid: RefCounted, survival: RefCounted) -> bool:
+	if _maintenance == null or _power != null or not grid is Power or not survival is SurvivalSession:
+		return false
+	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(_maintenance) or not survival.owns_power(grid) or not grid.owns_runtime(clock,_maintenance) or grid.snapshot().is_empty():
+		return false
+	_power = grid
+	return true
+
+func owns_power(grid: RefCounted) -> bool:
+	return _power != null and _power == grid
+
+func attach_agriculture(farm: RefCounted, survival: RefCounted) -> bool:
+	if _maintenance == null or _agriculture != null or not farm is Agriculture or not survival is SurvivalSession:
+		return false
+	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(_maintenance) or not survival.owns_agriculture(farm) or not farm.owns_runtime(clock,_maintenance,_shelter_site) or farm.snapshot().is_empty():
+		return false
+	_agriculture = farm
+	return true
+
+func owns_agriculture(farm: RefCounted) -> bool:
+	return _agriculture != null and _agriculture == farm
