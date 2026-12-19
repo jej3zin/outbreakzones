@@ -34,3 +34,11 @@ Instalação manual: baixe o preview World da revisão compatível, verifique SH
 ## R9 — integridade World DEV
 
 Copie os cinco arquivos do preview World verificado para o slot world-dev: executável, OzGame.pck, SHA256SUMS.txt, DEV-REVISION.txt e LEIA-ME.txt. Não gere um novo manifesto para contornar falha. O launcher exige inventário fechado de quatro entradas, valida a revisão e recalcula SHA-256 antes do spawn. O polling verifica apenas presença/caminhos; Foundation permanece compatível com sua instalação anterior. SHA-256 local detecta corrupção, não autentica o publicador; não protege contra substituição simultânea do manifesto e arquivos ou corrida por processo do mesmo usuário. A assinatura de produção continua obrigatória. CI R9 pendente.
+
+## H07a — Shelter DEV (candidata)
+
+Quinto modo explícito, slot fixo `versions/shelter-dev`, argumentos exclusivos `-- --oz-outbreak --oz-shelter` e save `user://shelter-play/v1` (schema 16). Os quatro slots anteriores e os marcadores compartilhados de processo continuam válidos. O Launcher não recebe caminhos ou argumentos arbitrários.
+
+Obtenha o artefato `OzGame-SHELTER-DEV-{linux|windows}-x86_64-<revisão>` e o Launcher do mesmo run aprovado. Confira a revisão do run e os checksums. O novo preview contém seis arquivos: o executável adequado, OzGame.pck, DEV-REVISION.txt, DEV-MODE.txt, LEIA-ME.txt e SHA256SUMS.txt. Copie-os manualmente para um slot Shelter vazio; no Linux mantenha/restaure a permissão de execução. Não reutilize o preview Survival nem modifique o manifesto para forçar o início. A identidade do modo e da revisão precisa coincidir e todos os cinco payloads são verificados antes do spawn. O polling continua leve, sem hash completo. Não copiar arquivos extras, não sobrescrever slots antigos ou saves.
+
+Hashes e identidade local não são assinatura de produção nem garantia contra substituição simultânea do pacote/manifesto. Não há reparo ou download automático nesta etapa. Windows gráfico permanece experimental. Veja [H07a e evidências](../docs/SHELTER_H07A.md); CI e homologação física da candidata ainda necessárias.

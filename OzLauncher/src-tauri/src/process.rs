@@ -12,10 +12,10 @@ pub enum Phase { Missing, Available, Running, Stopping, Exited, RecoveryRequired
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum GameMode { Foundation, World, Outbreak, Survival }
+pub enum GameMode { Foundation, World, Outbreak, Survival, Shelter }
 impl GameMode {
     fn slot(self) -> &'static str {
-        match self { Self::Foundation => "foundation", Self::World => "world-dev", Self::Outbreak => "outbreak-dev", Self::Survival => "survival-dev" }
+        match self { Self::Foundation => "foundation", Self::World => "world-dev", Self::Outbreak => "outbreak-dev", Self::Survival => "survival-dev", Self::Shelter => "shelter-dev" }
     }
 }
 
@@ -83,6 +83,9 @@ impl GameProcess {
             for name in ["SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt"] {
                 self.validated_file(&self.install_dir().join(name), &root)?;
             }
+            if self.mode == GameMode::Shelter {
+                self.validated_file(&self.install_dir().join("DEV-MODE.txt"), &root)?;
+            }
         }
         #[cfg(unix)]
         {
@@ -121,7 +124,23 @@ impl GameProcess {
     fn verify_preview_integrity(&self) -> Result<(), String> {
         let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
         let exe = if cfg!(windows) { "OzGame.exe" } else { "OzGame" };
-        let expected = [exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
+        let mut expected = vec![exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
+        if self.mode == GameMode::Shelter {
+            expected.push("DEV-MODE.txt");
+            // The dedicated DEV slot is a closed inventory. Never allow an older
+            // four-mode package or extra payloads to masquerade as Shelter.
+            let entries = fs::read_dir(self.install_dir()).map_err(|_| "Instalação indisponível.".to_string())?;
+            let mut names = std::collections::BTreeSet::new();
+            for entry in entries {
+                let entry = entry.map_err(|_| "Instalação indisponível.".to_string())?;
+                let name = entry.file_name().into_string().map_err(|_| "Nome de arquivo inválido.".to_string())?;
+                if name != "SHA256SUMS.txt" && !expected.contains(&name.as_str()) {
+                    return Err("Arquivo inesperado no slot Shelter.".into());
+                }
+                names.insert(name);
+            }
+            if names.len() != expected.len() + 1 { return Err("Inventário Shelter incompleto.".into()); }
+        }
         let manifest = self.validated_file(&self.install_dir().join("SHA256SUMS.txt"), &root)?;
         let content = Self::read_small(&manifest, 4096)?;
         let mut seen = std::collections::BTreeSet::new();
@@ -142,6 +161,13 @@ impl GameProcess {
         let revision = revision.strip_suffix('\n').unwrap_or(&revision).strip_suffix('\r').unwrap_or(revision.strip_suffix('\n').unwrap_or(&revision));
         if revision.len() != 40 || !revision.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)) {
             return Err("Revisão DEV inválida.".into());
+        }
+        if self.mode == GameMode::Shelter {
+            let mode_file = self.validated_file(&self.install_dir().join("DEV-MODE.txt"), &root)?;
+            let mode_text = Self::read_small(&mode_file, 128)?;
+            if mode_text != format!("shelter-dev\n{revision}\n") {
+                return Err("Identidade ou revisão do preview Shelter incompatível.".into());
+            }
         }
         Ok(())
     }
@@ -248,6 +274,7 @@ impl GameProcess {
             GameMode::World => { command.args(["--", "--oz-world"]); },
             GameMode::Outbreak => { command.args(["--", "--oz-outbreak"]); },
             GameMode::Survival => { command.args(["--", "--oz-outbreak", "--oz-survival"]); },
+            GameMode::Shelter => { command.args(["--", "--oz-outbreak", "--oz-shelter"]); },
         }
         Ok(command)
     }
@@ -336,17 +363,27 @@ mod tests {
             fs::write(folder.join("LEIA-ME.txt"), b"fixture readme").unwrap();
             let exe = game.executable();
             let exe = exe.file_name().unwrap().to_str().unwrap();
-            let mut manifest = String::new();
-            for name in [exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"] {
-                manifest.push_str(&format!("{}  {name}\n", GameProcess::digest_file(&folder.join(name)).unwrap()));
+            if game.mode == GameMode::Shelter {
+                fs::write(folder.join("DEV-MODE.txt"), format!("shelter-dev\n{}\n", "a".repeat(40))).unwrap();
             }
-            fs::write(folder.join("SHA256SUMS.txt"), manifest).unwrap();
+            fixture_manifest(game, exe);
         }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
             fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
         }
+    }
+
+    fn fixture_manifest(game: &GameProcess, exe: &str) {
+        let folder = game.install_dir();
+        let mut names = vec![exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
+        if game.mode == GameMode::Shelter { names.push("DEV-MODE.txt"); }
+        let mut manifest = String::new();
+        for name in names {
+            manifest.push_str(&format!("{}  {name}\n", GameProcess::digest_file(&folder.join(name)).unwrap()));
+        }
+        fs::write(folder.join("SHA256SUMS.txt"), manifest).unwrap();
     }
 
     #[test]
@@ -433,7 +470,7 @@ mod tests {
         assert!(!lifecycle::pending(&temp.0).unwrap());
         install_fixture(&game);
         game.spawn_command(fixture("long")).unwrap();
-        for mode in [GameMode::Foundation, GameMode::World, GameMode::Outbreak, GameMode::Survival] {
+        for mode in [GameMode::Foundation, GameMode::World, GameMode::Outbreak, GameMode::Survival, GameMode::Shelter] {
             assert!(game.select_mode(mode).is_err());
         }
         assert!(game.start().is_err());
@@ -447,6 +484,88 @@ mod tests {
         assert_eq!(game.select_mode(GameMode::Outbreak).unwrap().phase, Phase::Available);
         assert_eq!(game.executable(), outbreak);
         assert_eq!(game.select_mode(GameMode::Survival).unwrap().mode, GameMode::Survival);
+    }
+
+    #[test]
+    fn shelter_slot_identity_and_integrity() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        let mut original = Vec::new();
+        for mode in [GameMode::Foundation, GameMode::World, GameMode::Outbreak, GameMode::Survival] {
+            game.select_mode(mode).unwrap();
+            install_fixture(&game);
+            original.push((mode, game.executable(), fs::read(game.executable()).unwrap()));
+        }
+        assert_eq!(game.select_mode(GameMode::Shelter).unwrap().phase, Phase::Missing);
+        assert_eq!(game.install_dir(), temp.0.join("versions/shelter-dev"));
+        assert!(game.start().is_err());
+        install_fixture(&game);
+        let command = game.game_command(&[]).unwrap();
+        assert_eq!(command.get_args().map(|a| a.to_str().unwrap()).collect::<Vec<_>>(),
+                   vec!["--", "--oz-outbreak", "--oz-shelter"]);
+        let folder = game.install_dir();
+        let executable = game.executable();
+        let exe = executable.file_name().unwrap().to_str().unwrap();
+        let mode_file = folder.join("DEV-MODE.txt");
+        let sums = folder.join("SHA256SUMS.txt");
+        // Negative tests also recompute checksums to exercise identity separately.
+        fs::write(&mode_file, format!("survival-dev\n{}\n", "a".repeat(40))).unwrap();
+        fixture_manifest(&game, exe);
+        assert!(game.game_command(&[]).unwrap_err().contains("Identidade"));
+        fs::write(&mode_file, format!("shelter-dev\n{}\n", "b".repeat(40))).unwrap();
+        fixture_manifest(&game, exe);
+        assert!(game.start().is_err());
+        install_fixture(&game);
+        fs::write(folder.join("OzGame.pck"), b"tampered").unwrap();
+        assert!(game.start().is_err());
+        install_fixture(&game);
+        let original_sums = fs::read_to_string(&sums).unwrap();
+        fs::write(&sums, format!("{original_sums}{}\n", original_sums.lines().next().unwrap())).unwrap();
+        assert!(game.start().is_err());
+        install_fixture(&game);
+        fs::write(folder.join("unexpected.dll"), b"unexpected").unwrap();
+        assert!(game.start().is_err());
+        fs::remove_file(folder.join("unexpected.dll")).unwrap();
+        fs::remove_file(&mode_file).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        // Copy the complete, internally valid Survival package into the wrong slot.
+        for item in fs::read_dir(temp.0.join("versions/survival-dev")).unwrap() {
+            let item = item.unwrap();
+            fs::copy(item.path(), folder.join(item.file_name())).unwrap();
+        }
+        assert!(game.start().is_err());
+        assert!(!lifecycle::pending(&temp.0).unwrap());
+        install_fixture(&game);
+        game.spawn_command(fixture("long")).unwrap();
+        assert!(game.select_mode(GameMode::Survival).is_err());
+        assert!(game.select_mode(GameMode::Shelter).is_err());
+        let token = game.status().unwrap().run_id.unwrap();
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.select_mode(GameMode::Shelter).is_err());
+        lifecycle::release(&temp.0).unwrap();
+        for (mode, path, bytes) in original {
+            assert_eq!(game.select_mode(mode).unwrap().phase, Phase::Available);
+            assert_eq!(game.executable(), path);
+            assert_eq!(fs::read(&path).unwrap(), bytes);
+            assert!(game.game_command(&[]).is_ok());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn shelter_identity_symlink_is_rejected() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.select_mode(GameMode::Shelter).unwrap();
+        install_fixture(&game);
+        let mode = game.install_dir().join("DEV-MODE.txt");
+        let outside = temp.0.join("outside-mode.txt");
+        fs::rename(&mode, &outside).unwrap();
+        std::os::unix::fs::symlink(&outside, &mode).unwrap();
+        assert_eq!(game.status().unwrap().phase, Phase::Missing);
+        assert!(game.start().is_err());
     }
 
     #[test]
@@ -546,6 +665,18 @@ mod tests {
         ]);
     }
 
+    #[test]
+    #[ignore = "requires verified legacy and dedicated Shelter exports"]
+    fn real_shelter_mode_lifecycle() {
+        real_modes(&[
+            (GameMode::Foundation, "OZ_CORE_READY", "foundation"),
+            (GameMode::World, "OZ_WORLD_READY", "world"),
+            (GameMode::Outbreak, "OZ_OUTBREAK_READY", "outbreak"),
+            (GameMode::Survival, "OZ_SURVIVAL_READY", "survival"),
+            (GameMode::Shelter, "OZ_SHELTER_READY", "shelter"),
+        ]);
+    }
+
     fn real_modes(modes: &[(GameMode, &str, &str)]) {
         struct Owned(GameProcess);
         impl Drop for Owned {
@@ -563,6 +694,12 @@ mod tests {
         let mut owned = Owned(GameProcess::new(temp.0.clone()));
         let game = &mut owned.0;
         for &(mode, marker, name) in modes {
+            let shelter_source;
+            let source = if mode == GameMode::Shelter {
+                shelter_source = PathBuf::from(env::var_os("OZ_TEST_SHELTER_DIR").expect("verified Shelter export directory required"));
+                assert!(shelter_source.is_absolute());
+                &shelter_source
+            } else { &source };
             game.select_mode(mode).unwrap();
             fs::create_dir_all(game.install_dir()).unwrap();
             let filename = game.executable().file_name().unwrap().to_owned();
@@ -571,6 +708,9 @@ mod tests {
             if mode != GameMode::Foundation {
                 for name in ["SHA256SUMS.txt", "DEV-REVISION.txt", "LEIA-ME.txt"] {
                     fs::copy(source.join(name), game.install_dir().join(name)).unwrap();
+                }
+                if mode == GameMode::Shelter {
+                    fs::copy(source.join("DEV-MODE.txt"), game.install_dir().join("DEV-MODE.txt")).unwrap();
                 }
             }
             #[cfg(unix)]
@@ -596,6 +736,8 @@ mod tests {
             assert!(!lifecycle::pending(&temp.0).unwrap());
             let content = fs::read_to_string(log).unwrap();
             assert!(content.lines().any(|line| line.trim() == marker), "{name}: {content}");
+            assert_eq!(content.lines().any(|line| line.trim() == "OZ_SHELTER_READY"), mode == GameMode::Shelter);
+            assert_eq!(content.lines().any(|line| line.trim() == "OZ_SURVIVAL_READY"), mode == GameMode::Survival);
             assert!(!content.contains("SCRIPT ERROR:") && !content.lines().any(|line| line.starts_with("ERROR:")));
             println!("OZ_REAL_MODE_PASS {name}");
         }
