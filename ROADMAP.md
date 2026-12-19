@@ -43,6 +43,6 @@ Cada fase percorre Planejamento → Implementação → Validação → Auditori
 
 OZ-F01 não bloqueia criação limpa caso os arquivos antigos não sejam recuperados; não apagar originais. O backlog pode ser refinado sem alterar escopo homologado. Cada issue deve possuir responsável, dependências, critérios de aceitação, riscos, testes e status.
 
-## Estado atual
+## Estado atual (19/12/2026)
 
-A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation e World v0.2.0 integradas à main. Distribuição pública ainda pendente. Outbreak v0.3.0 integrada à main. Survival 0.4.0 candidata DEV com núcleo de sobrevivência e recursos visuais homologados; preparação de distribuição em andamento. Equipamentos, crafting e demais critérios não demonstrados permanecem pendentes, sem alteração dos critérios de saída. Consulte [SURVIVAL_RELEASE_0_4_0.md](docs/SURVIVAL_RELEASE_0_4_0.md). Para evidências, pendências e reconciliação de PRs, consulte [PROJECT_STATUS.md](docs/PROJECT_STATUS.md). Os critérios de saída acima não foram alterados.
+A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation, World e Outbreak estão integradas à main. Survival 0.4.0 DEV foi [publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter H01–H06 foi integrado pela PR #119; benchmark Linux RTX 2050 3/3, CI pós-merge 5/5. A distribuição 0.5.0 não está liberada: H07 (Launcher, verificação/reparo, empacotamento e homologação), automação comunitária básica de NPCs e demais critérios não demonstrados seguem pendentes. Consulte [auditoria Shelter e preparação H07](docs/SHELTER_RELEASE_0_5_0.md), [histórico Survival](docs/SURVIVAL_RELEASE_0_4_0.md) e [estado do projeto](docs/PROJECT_STATUS.md). Os critérios de saída acima não foram alterados.
