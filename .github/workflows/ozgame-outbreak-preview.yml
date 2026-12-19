@@ -94,6 +94,14 @@ jobs:
           file dev-build/linux/OzGame | grep -E 'ELF.*x86-64'
           file dev-build/windows/OzGame.exe | grep -E 'PE32\+.*x86-64'
           chmod +x dev-build/linux/OzGame
+      - name: Stage dedicated Shelter DEV previews
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m unittest discover -s scripts -p test_stage_shelter_preview.py -v
+          for target in linux windows; do
+            python3 scripts/stage_shelter_preview.py stage "$target" "$GITHUB_SHA" "dev-build/$target" "dev-build/shelter-$target"
+          done
       - name: Install virtual display and software GL
         run: |
           sudo apt-get update
@@ -183,6 +191,37 @@ jobs:
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/survival-graphics.log"; then exit 1; fi
       - name: Native Linux Survival save across processes
         run: python3 scripts/verify_survival_native_play.py dev-build/linux/OzGame "$RUNNER_TEMP"
+      - name: Native Linux Shelter graphical smoke (dedicated package)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 scripts/stage_shelter_preview.py verify linux "$GITHUB_SHA" dev-build/shelter-linux
+          test_root="$(mktemp -d)"
+          trap 'rm -rf "$test_root"' EXIT
+          export XDG_DATA_HOME="$test_root/data"
+          export XDG_CONFIG_HOME="$test_root/config"
+          export XDG_CACHE_HOME="$test_root/cache"
+          export LIBGL_ALWAYS_SOFTWARE=1
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          cd dev-build/shelter-linux
+          timeout 60s xvfb-run -a -s '-screen 0 1280x720x24' ./OzGame --audio-driver Dummy --resolution 1280x720 --max-fps 60 --quit-after 120 -- --oz-outbreak --oz-shelter 2>&1 | tee "$RUNNER_TEMP/shelter-graphics.log"
+          grep -Fx 'OZ_SHELTER_READY' "$RUNNER_TEMP/shelter-graphics.log"
+          grep -Fx 'OZ_OUTBREAK_READY' "$RUNNER_TEMP/shelter-graphics.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:|^OZ_SURVIVAL_READY$' "$RUNNER_TEMP/shelter-graphics.log"; then exit 1; fi
+      - name: Upload Shelter Linux DEV preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzGame-SHELTER-DEV-linux-x86_64-${{ github.sha }}
+          path: dev-build/shelter-linux/
+          if-no-files-found: error
+          retention-days: 14
+      - name: Upload Shelter Windows DEV preview
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: OzGame-SHELTER-DEV-windows-x86_64-${{ github.sha }}
+          path: dev-build/shelter-windows/
+          if-no-files-found: error
+          retention-days: 14
       - name: Stage Outbreak development instructions and checksums
         run: python3 scripts/stage_outbreak_preview.py
       - name: Upload Outbreak Linux DEV preview
@@ -210,6 +249,7 @@ jobs:
             ${{ runner.temp }}/outbreak-*.log
             ${{ runner.temp }}/outbreak-graphics.json
             ${{ runner.temp }}/survival-*.log
+            ${{ runner.temp }}/shelter-*.log
           if-no-files-found: warn
           retention-days: 14
   windows-headless:
@@ -244,6 +284,23 @@ jobs:
         run: python scripts/verify_outbreak_native_play.py "${{ runner.temp }}/world-preview/OzGame.exe" "${{ runner.temp }}"
       - name: Native Windows Survival save across processes
         run: python scripts/verify_survival_native_play.py "${{ runner.temp }}/world-preview/OzGame.exe" "${{ runner.temp }}"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-SHELTER-DEV-windows-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/shelter-preview
+      - name: Verify native Windows Shelter preview (headless)
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/stage_shelter_preview.py verify windows "$GITHUB_SHA" "$RUNNER_TEMP/shelter-preview"
+          cd "$RUNNER_TEMP/shelter-preview"
+          export APPDATA="$RUNNER_TEMP/shelter-appdata"
+          export LOCALAPPDATA="$RUNNER_TEMP/shelter-localappdata"
+          mkdir -p "$APPDATA" "$LOCALAPPDATA"
+          timeout 60s ./OzGame.exe --headless --log-file "$RUNNER_TEMP/shelter-windows.log" --quit-after 120 -- --oz-outbreak --oz-shelter
+          grep -F 'OZ_SHELTER_READY' "$RUNNER_TEMP/shelter-windows.log"
+          grep -F 'OZ_OUTBREAK_READY' "$RUNNER_TEMP/shelter-windows.log"
+          if grep -E 'SCRIPT ERROR:|^ERROR:|^OZ_SURVIVAL_READY' "$RUNNER_TEMP/shelter-windows.log"; then exit 1; fi
       - name: Preserve Windows smoke evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -254,6 +311,7 @@ jobs:
             ${{ runner.temp }}/world-native-save-*.log
             ${{ runner.temp }}/outbreak-native-play-*.log
             ${{ runner.temp }}/survival-native-*.log
+            ${{ runner.temp }}/shelter-windows.log
           if-no-files-found: warn
           retention-days: 14
 
@@ -277,6 +335,15 @@ jobs:
         with:
           name: OzGame-OUTBREAK-DEV-${{ matrix.target }}-x86_64-${{ github.sha }}
           path: ${{ runner.temp }}/world-launcher-preview
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-SHELTER-DEV-${{ matrix.target }}-x86_64-${{ github.sha }}
+          path: ${{ runner.temp }}/shelter-launcher-preview
+      - name: Verify dedicated Shelter preview checksums and identity
+        shell: bash
+        run: |
+          set -euo pipefail
+          python scripts/stage_shelter_preview.py verify "${{ matrix.target }}" "$GITHUB_SHA" "$RUNNER_TEMP/shelter-launcher-preview"
       - name: Verify exact preview checksums
         shell: bash
         run: |
@@ -298,18 +365,20 @@ jobs:
           npm ci --no-audit
           npm run build
           rustup toolchain install 1.100.1 --profile minimal
-      - name: Verify real Foundation, World, Outbreak and Survival launch modes
+      - name: Verify all five real launch modes (including dedicated Shelter)
         working-directory: OzLauncher/src-tauri
         shell: bash
         env:
           OZ_TEST_GAME_DIR: ${{ runner.temp }}/world-launcher-preview
+          OZ_TEST_SHELTER_DIR: ${{ runner.temp }}/shelter-launcher-preview
         run: |
           set -euo pipefail
-          cargo +1.100.1 test --locked process::tests::real_survival_mode_lifecycle -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          cargo +1.100.1 test --locked process::tests::real_shelter_mode_lifecycle -- --ignored --exact --nocapture 2>&1 | tee "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS foundation' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS world' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS outbreak' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           grep -Fx 'OZ_REAL_MODE_PASS survival' "$RUNNER_TEMP/world-launcher-lifecycle.log"
+          grep -Fx 'OZ_REAL_MODE_PASS shelter' "$RUNNER_TEMP/world-launcher-lifecycle.log"
           git diff --exit-code -- Cargo.lock ../package-lock.json
       - name: Preserve native mode evidence
         if: always()
