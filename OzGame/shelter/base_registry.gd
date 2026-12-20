@@ -51,17 +51,20 @@ func create_base(bounds: Variant) -> int:
 	_active_id = id
 	return id
 
-# Expand in place so references, stock, orders and saves keep the same ID.
+# The upper/right half-open boundary is excluded. Even sizes use the
+# same anchor cell on creation and expansion, including negative coordinates.
+static func centered(anchor: Vector2i, size: Vector2i) -> Rect2i:
+	var half := Vector2i(size.x >> 1,size.y >> 1)
+	return Rect2i(anchor-half,size)
+
+static func expansion(old: Rect2i) -> Rect2i:
+	return centered(old.get_center(),Vector2i(MAX_SIDE,MAX_SIDE))
+
 func expand_community(id: int) -> bool:
 	if not can_access_stock(id):
 		return false
 	var old: Rect2i = _bases[id]["bounds"]
-	var side := Vector2i(MAX_SIDE,MAX_SIDE)
-	# Prefer the local block. Claims crossing a seam must still fit entirely.
-	var origin := Vector2i(floori(float(old.position.x)/MAX_SIDE),floori(float(old.position.y)/MAX_SIDE))*MAX_SIDE
-	origin.x = maxi(origin.x,old.end.x-MAX_SIDE)
-	origin.y = maxi(origin.y,old.end.y-MAX_SIDE)
-	var next := Rect2i(origin,side)
+	var next := expansion(old)
 	if next == old or not next.encloses(old) or not valid_bounds(next):
 		return false
 	for other in _bases:

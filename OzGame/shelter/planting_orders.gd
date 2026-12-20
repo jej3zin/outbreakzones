@@ -31,8 +31,11 @@ func latest(worker: int) -> Dictionary:
 func next_id() -> int:
 	return _orders.size()+1
 
-func suppress_road_routine(worker: int) -> bool:
-	return busy(worker) or (_members.has(worker) and _bases.worker_inside(_members[worker],worker))
+func member_bounds(worker: int) -> Rect2i:
+	if not _members.has(worker):
+		return Rect2i()
+	var base: Dictionary = _bases.base_view(_members[worker])
+	return base["bounds"] if base.get("claimed",false) else Rect2i()
 
 func busy(worker: int) -> bool:
 	return _latest.get(worker,0) in _pending

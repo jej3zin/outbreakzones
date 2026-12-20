@@ -771,7 +771,7 @@ func _process(_delta: float) -> void:
 	_shelter_cursor.show_cell(cell,row,active)
 
 # Base commands run after the physical sample is synchronized, not from a
-# remote cursor. DEV claims use a deterministic 4x4 grid, not a fixed world site.
+# remote cursor. Only traditional 4x4 bases snap to the grid.
 func _player_base_cell() -> Vector3i:
 	var actor: Dictionary = _simulation.registry.actor_view(_simulation.registry.player_id())
 	var pixel: Vector2i = actor["pixel"]
@@ -794,10 +794,10 @@ func _base_command(key: int) -> bool:
 		return false
 	if id != 0:
 		return _bases.occupy(id)
+	if _community_open:
+		return _bases.create_base(BaseRegistry.centered(Vector2i(cell.x,cell.y),Vector2i(8,4))) != 0
 	var origin := Vector2i(floori(float(cell.x)/DEV_BASE_SIDE)*DEV_BASE_SIDE,floori(float(cell.y)/DEV_BASE_SIDE)*DEV_BASE_SIDE)
-	# Community claims include the adjacent eastern block for farmland.
-	var size := Vector2i(2 if _community_open else 1,1)*DEV_BASE_SIDE
-	return _bases.create_base(Rect2i(origin,size)) != 0
+	return _bases.create_base(Rect2i(origin,Vector2i.ONE*DEV_BASE_SIDE)) != 0
 
 # Selection is presentation only. Actual transfers revalidate local territory,
 # living owner, calendar and the exact authoritative pack at execution time.
@@ -1029,13 +1029,18 @@ func _community_text() -> String:
 	var selected := "%s (%s)   |   Mochila %d" % [STOCK_LABELS[_stock_index],item,pack.get(item,0)]
 	if not _bases.can_access_stock(base):
 		lines.append(selected)
-		lines.append("Entre na sua base ou use B para criar uma base 8×4.")
+		lines.append("B criar 8×4 centrada aqui • Shift+B ampliar depois")
+		var preview := BaseRegistry.centered(Vector2i(here.x,here.y),Vector2i(16,16))
+		lines.append("Previsão 16×16   X %d a %d   Y %d a %d" % [preview.position.x,preview.end.x-1,preview.position.y,preview.end.y-1])
 		return "\n".join(lines)
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
 	var bounds: Rect2i = _bases.base_view(base)["bounds"]
 	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
 	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
+	if bounds.size != Vector2i(16,16):
+		var future := BaseRegistry.expansion(bounds)
+		lines.append("Após expansão   X %d a %d   Y %d a %d" % [future.position.x,future.end.x-1,future.position.y,future.end.y-1])
 	var seed: String = Crops.SEED_IDS[_crop_index]
 	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
 	var valid: bool = _agriculture._worker_target(base,Vector3i(int(cursor.x),int(cursor.y),_floor))

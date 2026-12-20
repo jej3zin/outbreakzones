@@ -31,6 +31,28 @@ func _goal(site: RefCounted, pixel: Vector2i, cell: Vector3i) -> bool:
 		return false
 	return site.can_sense(pixel,0,Placement.center(cell),0,Placement.REACH)
 
+# Try a clear cardinal route first. Never commit a partial route. Blocked
+# shortcuts retain the original bounded flood search and gate invalidation.
+func _direct(site: RefCounted, cell: Vector3i) -> void:
+	var point := _expected
+	var center := Placement.center(cell)
+	var steps: Array[Vector2i] = []
+	for i in range(64):
+		var d := center-point
+		var delta := Vector2i(clampi(d.x,-Movement.MAX_STEP,Movement.MAX_STEP),0)
+		if delta.x == 0:
+			delta.y = clampi(d.y,-Movement.MAX_STEP,Movement.MAX_STEP)
+		if delta == Vector2i.ZERO or not _bounds.has_point(point+delta) or not site.can_step(point,delta,0):
+			return
+		point += delta
+		steps.append(point)
+		if _goal(site,point,cell):
+			steps.reverse()
+			_path = steps
+			_queue.clear()
+			_parent.clear()
+			return
+
 func _search(site: RefCounted, cell: Vector3i) -> void:
 	for _i in range(EXPANSIONS):
 		if _cursor >= _queue.size():
@@ -67,6 +89,7 @@ func approach(actors: RefCounted, site: RefCounted, territory: Rect2i, worker: i
 	var revision: int = site.geometry_revision()
 	if origin != _expected or revision != _revision or bounds != _bounds:
 		_reset(origin,bounds,revision)
+		_direct(site,cell)
 	if _path.is_empty() and not _blocked:
 		_search(site,cell)
 	if _blocked:

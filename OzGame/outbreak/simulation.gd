@@ -12,6 +12,7 @@ const Sense = preload("res://outbreak/infected_perception.gd")
 const Movement = preload("res://outbreak/civilian_movement.gd")
 const Terrain = preload("res://world/terrain.gd")
 const Hordes = preload("res://outbreak/horde_groups.gd")
+const Layout = preload("res://world/building_layout.gd")
 const AI_INTERVAL: int = 6
 const REGION_INTERVAL: int = 60
 const FLEE_RANGE: int = 80
@@ -65,14 +66,62 @@ func _civilian_cycle() -> void:
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
 			registry.steer(id, views[nearest]["pixel"])
-		else:
-			# Provisional road waypoint on ground; upstairs actors idle.
-			if _agriculture != null and _agriculture.has_community_board() and _agriculture.planting_orders().suppress_road_routine(id):
-				continue
-			if actor["floor"] == 0:
-				var chunk: Vector2i = actor["chunk"]
+		elif actor["floor"] == 0:
+			var chunk: Vector2i = actor["chunk"]
+			if _agriculture != null:
+				_shelter_routine(id,pixel,chunk)
+			else:
 				var offset := Vector2i(80 + (int(id) % 4) * 40, 32)
 				registry.steer(id, chunk * Terrain.CHUNK_SIZE + offset)
+
+# Ground routines derive their phase from the saved clock and actor ID.
+# Every step still goes through the registry, including gate and wall checks.
+func _shelter_routine(id: int, pixel: Vector2i, chunk: Vector2i) -> void:
+	var phase := floori(float(clock.tick_of_day()+id*137)/480.0)
+	if _agriculture != null and _agriculture.has_community_board():
+		var orders: RefCounted = _agriculture.planting_orders()
+		if orders.busy(id):
+			return
+		var bounds: Rect2i = orders.member_bounds(id)
+		if bounds.has_area():
+			var center := bounds.position*Terrain.TILE_SIZE + bounds.size*16
+			var offset := Vector2i(mini(bounds.size.x*8,72),mini(bounds.size.y*8,48))
+			var direction: Vector2i = [Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN][phase%4]
+			_walk_toward(id,pixel,center+direction*offset,2)
+			return
+	var origin := chunk*Terrain.CHUNK_SIZE
+	var local := pixel-origin
+	# Some civilians scout between sidewalks; others seek the ground-floor door.
+	if id%3 == 0 or Layout.descriptor(chunk).is_empty():
+		var waypoint := Vector2i(80+posmod(id*37+phase*96,336),80 if phase%2 == 0 else 64)
+		_walk_toward(id,pixel,origin+waypoint,3)
+	else:
+		_walk_toward(id,pixel,origin+_shelter_waypoint(local,id,phase),4)
+
+static func _shelter_waypoint(local: Vector2i, id: int, phase: int) -> Vector2i:
+	var door := Layout.OFFSET + Vector2i((Layout.DOOR_LEFT+Layout.DOOR_RIGHT)>>1,Layout.SIZE.y)
+	var approach := door+Vector2i(0,16)
+	if Layout.inside(Vector2(local-Layout.OFFSET)):
+		return door+Vector2i(32 if (phase+id)%2 == 0 else -32,-32-id%3*8)
+	if absi(local.x-door.x) <= 8 and local.y >= door.y:
+		return door-Vector2i(0,32)
+	var left := Layout.OFFSET.x-16
+	var right := Layout.OFFSET.x+Layout.SIZE.x+16
+	if local.y < door.y and local.x > left and local.x < right:
+		return Vector2i(left if local.x < door.x else right,local.y)
+	if local.y < approach.y and (local.x <= left or local.x >= right):
+		return Vector2i(local.x,approach.y)
+	return approach
+
+func _walk_toward(id: int, pixel: Vector2i, target: Vector2i, speed: int) -> void:
+	var diff := target-pixel
+	var x := Vector2i(clampi(diff.x,-speed,speed),0)
+	var y := Vector2i(0,clampi(diff.y,-speed,speed))
+	var horizontal := absi(diff.x) >= absi(diff.y)
+	var first := x if horizontal else y
+	var second := y if horizontal else x
+	if first != Vector2i.ZERO and not registry.move_step(id,first) and second != Vector2i.ZERO:
+		registry.move_step(id,second)
 
 func tick(center: Vector2i) -> bool:
 	if clock == null or not Terrain.valid_chunk(center):

@@ -89,7 +89,38 @@ func wet_state() -> Dictionary:
 		return {}
 	return Checkpoint.capture(sim,survival,site,bases,upkeep,grid,farm,{"id":1,"position":Vector2(96,80),"zoom":2})
 
+func centered_routine_checks() -> void:
+	var actors = Registry.new()
+	var bases = Bases.new()
+	var sim = Simulation.new()
+	var start := Vector2i(5,-3)
+	var compact := Bases.centered(start,Vector2i(8,4))
+	check(actors.configure([120,120,120,120],10000,2701) and actors.spawn_at(start*32) == 1 and actors.bind_player(1) and actors.sync_active(Vector2i.ZERO),"negative quadrant setup")
+	check(bases.configure(actors) and bases.create_base(compact) == 1 and bases.expand_community(1),"expand at screenshot position")
+	check(bases.base_view(1)["bounds"] == Rect2i(-3,-11,16,16) and bases.base_at(Vector3i(5,1,0)) == 1,"expand across street in both directions")
+	var edge := Bases.centered(Vector2i(28,0),Vector2i(8,4))
+	check(Bases.valid_bounds(edge) and not Bases.valid_bounds(Bases.expansion(edge)),"no silent shift at world edge")
+	sim.registry = actors
+	sim.clock = Clock.new()
+	var walker: int = actors.spawn_at(Vector2i(64,32))
+	var scout: int = actors.spawn_at(Vector2i(112,32))
+	var entered := false
+	for tick in range(180):
+		var old: Vector2i = actors.actor_view(walker)["pixel"]
+		sim._shelter_routine(walker,old,Vector2i.ZERO)
+		sim._shelter_routine(scout,actors.actor_view(scout)["pixel"],Vector2i.ZERO)
+		var now: Vector2i = actors.actor_view(walker)["pixel"]
+		if not Simulation.Movement.can_step(old,now-old,0):
+			check(false,"no shortcut through walls")
+			break
+		if Simulation.Layout.inside(Vector2(now-Simulation.Layout.OFFSET)):
+			entered = true
+			break
+	check(entered,"shelter seeker enters through south door")
+	check(actors.actor_view(scout)["pixel"] != Vector2i(112,32),"scout leaves fixed road waypoint")
+
 func _run() -> void:
+	centered_routine_checks()
 	var scene = Preview.instantiate()
 	root.add_child(scene)
 	scene.set_physics_process(false)
@@ -101,16 +132,16 @@ func _run() -> void:
 	scene.set("_outbreak_store",store)
 	# Check an unmodified spawn and a community 8x4 claim, without injecting a worker.
 	check(walk_to(scene,Vector2i(160,80)) and scene._shelter_command(KEY_F6,Vector3i.ZERO) and scene._base_command(KEY_B),"community claim")
-	check(scene.get("_bases").base_view(1)["bounds"] == Rect2i(4,0,8,4),"community default stays compact")
+	check(scene.get("_bases").base_view(1)["bounds"] == Rect2i(1,0,8,4),"community default stays compact")
 	var event := InputEventKey.new()
 	event.physical_keycode = KEY_B
 	event.shift_pressed = true
 	event.pressed = true
 	scene._unhandled_key_input(event)
 	scene._physics_process(0.0)
-	var expanded := Rect2i(0,0,16,16)
+	var expanded := Rect2i(-3,-6,16,16)
 	check(scene.get("_bases").base_view(1)["bounds"] == expanded and scene.get("_territory") == expanded,"Shift+B expands existing territory")
-	check(scene._community_text().contains("16×16") and scene._community_text().contains("X 0 a 15"),"show actual limits")
+	check(scene._community_text().contains("16×16") and scene._community_text().contains("X -3 a 12"),"show actual limits")
 	check(not scene._shelter_command(scene.EXPAND_BASE,Vector3i.ZERO),"reject repeated expansion")
 	check(scene.get("_agriculture")._worker_target(1,Vector3i(10,4,0)) and not scene.get("_agriculture")._worker_target(1,Vector3i(10,1,0)),"new soil available, street excluded")
 	var plot := Vector3i(10,3,0)
@@ -220,7 +251,7 @@ func _run() -> void:
 	var idle: Vector2i = scene.simulation().registry.actor_view(worker)["pixel"]
 	for i in range(18):
 		scene._physics_process(0.0)
-	check(scene.simulation().registry.actor_view(worker)["pixel"] == idle,"enrolled idle worker ignores road waypoint")
+	check(scene.simulation().registry.actor_view(worker)["pixel"] != idle and scene.get("_bases").worker_inside(2,worker),"idle member walks inside own base")
 	check(board.member_base(worker) == 2 and queue_key(scene,KEY_F10),"explicit bind and queue order")
 	scene.get("_shelter_pending")["cell"] = target
 	for i in range(12):
