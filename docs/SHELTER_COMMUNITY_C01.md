@@ -1,0 +1,33 @@
+# Shelter H06 comunitário — C01 · Plantio delegado
+
+Proposta para revisão em 20/12/2026, após H07b. Sem alteração de gameplay, balanceamento ou formato de save nesta revisão. Critérios de origem em [H07](SHELTER_RELEASE_0_5_0.md).
+
+## Experiência proposta
+
+Na própria base, o jogador seleciona um civil participante disponível, uma célula livre e uma semente do catálogo. A interface mostra o custo antes da confirmação. O civil caminha até um ponto de interação válido, planta uma vez e volta à rotina. A tarefa continua se o jogador se afastar e o civil continuar ativo. O jogador pode consultar o motivo de uma pausa ou cancelar antes da conclusão.
+
+Exemplo de aceite: com duas sementes e uma água, uma ordem concluída deixa uma semente, zero água e um cultivo novo. Reabrir o save ou repetir a mesma ordem concluída mantém esse resultado. Uma segunda ordem para outro canteiro aguarda reposição de água.
+
+## Acesso e autoridade
+
+- Só aceitar civil com identidade persistente, vínculo explícito com a base, disponibilidade e estado de rotina. O vínculo de trabalho precisa ser modelado. Não alistar transeuntes, usar o jogador como trabalhador ou atribuir automaticamente personagens da história.
+- Validar a presença e autorização do jogador na atribuição. Durante a execução, usar o estado real do trabalhador. Hoje `base_registry.gd::can_access_stock` depende de `_player_inside` e o caminho de `base_maintenance.gd::can_work_crop` passa pela autorização do jogador. Separar a validação do ator da lógica comum de plantio. Preservar o caminho manual e nunca trocar o ID ou a posição do jogador.
+- Resolver a rota dentro da base até uma posição com piso, alcance e linha de interação válidos. Usar passos validados por `civilian_registry.gd::move_step` com geometria Shelter conectada. Replanejar se o portão fechar. Sem teleporte, passagem por muro ou débito durante deslocamento. Se a rota faltar, exibir o bloqueio e tentar de novo após mudança relevante.
+- Um trabalho por civil e por célula. Ordenar concorrência por ID da ordem. Ameaça interrompe o trabalho e prioriza fuga. Saída da região ativa suspende a execução. Morte, perda do vínculo, abandono da base ou ocupação do alvo invalidam a ordem. Nenhum consumo antes da conclusão.
+
+## Operação única e persistência
+
+1. Registrar ID monotônico da ordem, civil, base, célula, semente, estado e motivo. Repetir a requisição com o mesmo ID e conteúdo devolve o estado existente. Recusar o mesmo ID com conteúdo diferente.
+2. Revalidar ator, vínculo, base, geometria, disponibilidade da célula, limites agrícolas e estoque na conclusão. A ordem não reserva itens. Se faltarem, aguardar sem consumir. Proibir saldo de outra base, mochila do jogador e água de chuva como substitutos da receita de plantio.
+3. Usar a receita do perfil atual de `base_agriculture.gd::plant` com uma semente escolhida e uma água local. Na mesma operação indivisível, aplicar o débito, criar o cultivo com os parâmetros normais e gravar a conclusão. Qualquer falha preserva saldo e canteiro. O crescimento continua com o agendador existente.
+4. Persistir a tarefa, a proteção contra repetição e os vínculos junto ao mundo. Recalcular caminhos após carregar. Validar referências e unicidade antes de substituir o estado vivo. Definir versão e migração antes da integração ao codec. Saves de schema 16 devem abrir sem tarefas inventadas. Não reescrever o formato 16 silenciosamente.
+
+## Provas antes da integração
+
+- Comparar o cenário do exemplo com e sem recarga antes da chegada, durante bloqueio e após conclusão. Conferir saldo, identidade da semente, dia de plantio e número de cultivos.
+- Com o jogador longe e o civil no alcance, permitir. Com o jogador no alcance e o civil atrás de um muro, bloquear. Fechar e reabrir o portão durante a rota.
+- Disputar o último recurso entre duas ordens e com o jogador. Verificar concorrência na mesma célula, base vizinha abastecida, cancelamento, ameaça, morte e abandono.
+- Rejeitar pedido duplicado divergente e save inconsistente sem mutar o mundo. Verificar retomada após descarga regional, sem trabalho retroativo.
+- Reexecutar o cenário [H06k](SHELTER_H06K.md), F5/F9 e benchmark de referência. Demonstrar a tarefa em execução no jogo antes de declarar o critério comunitário cumprido.
+
+Primeiro incremento sugerido após revisão: regras de atribuição, elegibilidade e transições com testes isolados. Em seguida, integrar navegação, agricultura e persistência. Facções e simulação de comunidades distantes ficam para Living World.
