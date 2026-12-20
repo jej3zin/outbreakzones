@@ -104,6 +104,12 @@ func _run() -> void:
 	var plot := Vector3i(10,3,0)
 	for key in [KEY_F7,KEY_F8,KEY_F10]:
 		check(scene._shelter_command(key,plot),"default population command %d" % key)
+	var result_label: Label = scene.get_node("HUD/CommunityResult")
+	check(result_label.visible and result_label.text.contains("Ordem #1 criada"),"assignment receipt")
+	check(scene.get_node("SelectedCivilian").visible,"selected worker highlighted")
+	check(not scene._shelter_command(KEY_F10,plot) and result_label.text.contains("Ordem ativa"),"busy worker reason")
+	check(not scene._shelter_command(KEY_8,plot) and result_label.text.contains("em falta na mochila"),"empty pack feedback")
+	check(scene._shelter_command(KEY_7,plot) and result_label.text.contains("Pedra"),"selected item feedback")
 	var first: int = scene.get("_worker")
 	var fresh: RefCounted = scene.get("_agriculture").planting_orders()
 	for i in range(360):
@@ -182,11 +188,14 @@ func _run() -> void:
 	for key in [KEY_F6,KEY_F7]:
 		check(queue_key(scene,key),"queue community key")
 		scene._physics_process(0.0)
+	check(result_label.text.contains("selecionado"),"selection confirmed")
 	check(scene.get("_worker") == worker and scene.capture_play_state()["schema"] == 16,"select without enrollment")
 	check(not scene._shelter_command(KEY_F10,target) and scene._community_text().contains("Custo"),"cost before explicit enrollment")
+	check(result_label.text.contains("Use F8"),"enrollment hint")
 	check(queue_key(scene,KEY_F8),"bind key")
 	scene._physics_process(0.0)
 	var board: RefCounted = scene.get("_agriculture").planting_orders()
+	check(result_label.text.contains("vinculado à base #2"),"enrollment confirmed")
 	check(board.member_base(worker) == 2 and queue_key(scene,KEY_F10),"explicit bind and queue order")
 	scene.get("_shelter_pending")["cell"] = target
 	for i in range(12):
@@ -202,7 +211,9 @@ func _run() -> void:
 		invalid["community"]["orders"][0]["worker"] = 1
 		check(not scene.restore_play_state(invalid) and scene.capture_play_state() == pending,"invalid actor keeps live scene intact")
 		check(scene._shelter_command(KEY_BACKSPACE,target) and board.view(1)["state"] == "cancelled","cancel via panel")
+		check(result_label.text.contains("cancelada"),"cancel confirmed")
 		scene._handle_save_action("load")
+		check(not result_label.visible and not scene.get_node("SelectedCivilian").visible,"restore hides stale feedback")
 		body.set_physics_process(false)
 		check(scene.capture_play_state() == pending and scene.get("_agriculture").planting_orders().view(1).get("state") == "walking","F9 restores walking worker")
 		check(scene.get("_agriculture").treatment_status(1) == "tratando","pending treatment preserved")
@@ -213,11 +224,17 @@ func _run() -> void:
 		check(board.view(1)["state"] == "materials","wait for local resources")
 		survival = scene.get("_survival")
 		check(walk_to(scene,Policy.SEED_SOURCE_PIXEL) and survival.take(4,"seed",2) and walk_to(scene,Vector2i(32,32)) and survival.take(1,"water",1),"collect resources")
-		check(walk_to(scene,Vector2i(336,80)) and survival.transfer_base_stock(2,"seed",2,true) and survival.transfer_base_stock(2,"water",1,true),"resupply")
+		check(walk_to(scene,Vector2i(336,80)) and scene._shelter_command(KEY_F6,target),"return to community")
+		for item in ["seed","seed","water"]:
+			scene.set("_stock_index",scene.STOCK_ITEMS.find(item))
+			check(scene._shelter_command(KEY_8,target) and result_label.text.contains("Depósito confirmado"),"deposit "+item)
+		check(scene._community_text().contains("Mochila 0") and scene._community_text().contains("Estoque 2 / 1"),"stock counters before work")
+		check(scene._shelter_command(KEY_F6,target),"close panel")
 		for i in range(18):
 			scene._physics_process(0.0)
 		check(board.view(1)["state"] == "done" and not scene.get("_agriculture").plot_view(target).is_empty() and scene.get("_maintenance").stock_view(2)["counts"] == {"seed":1},"one debit and one plot")
 		check(scene._shelter_command(KEY_F6,target) and scene._shelter_command(KEY_F7,target) and scene._shelter_command(KEY_DELETE,target) and not board.member_base(worker),"leave via panel")
+		check(result_label.text.contains("desvinculado") and scene._community_text().contains("SEM VÍNCULO LOCAL"),"leave confirmed")
 	scene.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)
