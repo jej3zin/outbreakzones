@@ -119,7 +119,142 @@ func centered_routine_checks() -> void:
 	check(entered,"shelter seeker enters through south door")
 	check(actors.actor_view(scout)["pixel"] != Vector2i(112,32),"scout leaves fixed road waypoint")
 
+const EscortCodec = preload("res://shelter/companion_codec.gd")
+const Escort = preload("res://shelter/companion.gd")
+
+func talk_key(scene: Node,key: int) -> void:
+	check(queue_key(scene,key),"queued interaction %d" % key)
+	scene._physics_process(0.0)
+
+func companion_checks() -> void:
+	var scene = Preview.instantiate()
+	root.add_child(scene)
+	scene.set_physics_process(false)
+	var body: CharacterBody2D = scene.get_node("Actors/Player")
+	body.set_physics_process(false)
+	check(scene._enable_shelter(),"start C02")
+	var directory := ProjectSettings.globalize_path("user://oz-c02-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var store = Store.new(directory,EscortCodec)
+	scene.set("_outbreak_store",store)
+	var actors: RefCounted = scene.simulation().registry
+	var escort: RefCounted = scene.get("_escort")
+	check(walk_to(scene,Vector2i(108,32)),"contact on road")
+	talk_key(scene,KEY_E)
+	check(escort.contact == 4 and scene.get_node("SelectedCivilian").visible,"nearest civil")
+	talk_key(scene,KEY_1)
+	check(escort.worker == 0 and escort.notice.contains("confio") and scene.capture_play_state()["schema"] == 16,"provisional refusal, no state mutation")
+	talk_key(scene,KEY_TAB)
+	check(escort.contact == 5,"cycle nearby civilians")
+	talk_key(scene,KEY_1)
+	check(escort.worker == 5 and escort.mode == Escort.Mode.FOLLOW,"voluntary recruitment outside base")
+	talk_key(scene,KEY_4)
+	check(escort.mode == Escort.Mode.FOLLOW and escort.notice.contains("base"),"return requires an existing base")
+	talk_key(scene,KEY_E)
+	check(walk_to(scene,Vector2i(208,32)),"player leads escort")
+	for i in range(20):
+		scene._physics_process(0.0)
+	var at: Vector2i = actors.actor_view(5)["pixel"]
+	check(at.x > 130 and at.x < 208,"escort follows without teleport")
+	talk_key(scene,KEY_E)
+	talk_key(scene,KEY_3)
+	check(escort.worker == 5 and escort.mode == Escort.Mode.WAIT,"wait accepted")
+	for i in range(12):
+		scene._physics_process(0.0)
+	check(at == actors.actor_view(5)["pixel"],"no drift while waiting")
+	var saved: Dictionary = scene.capture_play_state()
+	scene._handle_save_action("save")
+	check(saved.get("schema") == 18 and store.load_latest().get("state") == saved,"F5 persists agreement")
+	var bad := saved.duplicate(true)
+	bad["worker"] = 1
+	check(not scene.restore_play_state(bad) and EscortCodec.encode(bad,1).is_empty(),"reject player as companion")
+	var encoded := EscortCodec.encode(saved,1)
+	if not encoded.is_empty():
+		encoded[12] ^= 1
+		check(EscortCodec.decode(encoded,1)["status"] == "corrupt","reject corrupt record")
+	talk_key(scene,KEY_2)
+	check(escort.mode == Escort.Mode.FOLLOW,"resume")
+	scene._handle_save_action("load")
+	body.set_physics_process(false)
+	escort = scene.get("_escort")
+	actors = scene.simulation().registry
+	check(escort.worker == 5 and escort.mode == Escort.Mode.WAIT and escort.contact == 0,"F9 restores order without stale conversation")
+	check(scene._base_command(KEY_B),"create return destination")
+	talk_key(scene,KEY_E)
+	talk_key(scene,KEY_2)
+	talk_key(scene,KEY_E)
+	check(walk_to(scene,Vector2i(336,32)),"lead outside")
+	for i in range(50):
+		scene._physics_process(0.0)
+	check(not scene.get("_bases").worker_inside(1,5),"escort leaves by walking")
+	talk_key(scene,KEY_E)
+	talk_key(scene,KEY_4)
+	check(escort.mode == Escort.Mode.RETURN and escort.destination == 1,"return command")
+	for i in range(32):
+		scene._physics_process(0.0)
+	check(escort.mode == Escort.Mode.WAIT and scene.get("_bases").worker_inside(1,5),"arrive and wait")
+	check(walk_to(scene,Vector2i(244,32)),"meet at base")
+	if escort.contact == 0:
+		talk_key(scene,KEY_E)
+	talk_key(scene,KEY_5)
+	check(escort.worker == 0 and escort.mode == Escort.Mode.FREE,"dismiss")
+	scene._handle_save_action("save")
+	check(store.load_latest().get("generation") == 2 and store.load_latest()["state"].get("worker") == 0,"dismissal does not downgrade save")
+	scene.queue_free()
+	await process_frame
+	var dir := DirAccess.open(directory)
+	if dir != null:
+		for filename in dir.get_files():
+			dir.remove(filename)
+		DirAccess.remove_absolute(directory)
+
+func companion_boundary_checks() -> void:
+	var scene = Preview.instantiate()
+	root.add_child(scene)
+	scene.set_physics_process(false)
+	var body: CharacterBody2D = scene.get_node("Actors/Player")
+	body.set_physics_process(false)
+	check(scene._enable_shelter(),"C02 boundary scene")
+	var actors: RefCounted = scene.simulation().registry
+	var escort: RefCounted = scene.get("_escort")
+	body.position = Vector2(256,224)
+	check(not queue_key(scene,KEY_E) and scene.get("_pending_save_action") == "stairs","stairs keep E priority")
+	scene.set("_pending_save_action","")
+	body.position = Vector2(actors.actor_view(1)["pixel"])
+	check(walk_to(scene,Vector2i(160,80)),"walk to community")
+	talk_key(scene,KEY_E)
+	talk_key(scene,KEY_1)
+	var id: int = escort.worker
+	check(id == 6,"accept nearest resident")
+	talk_key(scene,KEY_F6)
+	talk_key(scene,KEY_B)
+	talk_key(scene,KEY_F7)
+	talk_key(scene,KEY_F8)
+	var farm: RefCounted = scene.get("_agriculture")
+	var bases: RefCounted = scene.get("_bases")
+	check(farm.planting_orders().member_base(id) == 1,"recruit becomes permanent member through F8")
+	var plot := Vector3i(10,3,0)
+	check(scene._shelter_command(scene.EXPAND_BASE,plot) and scene._shelter_command(KEY_F10,plot),"escort receives planting job")
+	escort.advance(actors,bases,farm,scene.get("_shelter"))
+	check(escort.status == "em tarefa","job takes priority over following")
+	check(scene._shelter_command(KEY_BACKSPACE,plot),"cancel job to free escort")
+	var before: Vector2i = actors.actor_view(id)["pixel"]
+	actors.set_threat(id,true)
+	escort.advance(actors,bases,farm,scene.get("_shelter"))
+	check(escort.status == "em fuga" and actors.actor_view(id)["pixel"] == before,"flight takes priority")
+	actors.set_threat(id,false)
+	var combined: Dictionary = scene.capture_play_state()
+	var raw := EscortCodec.encode(combined,3)
+	check(not raw.is_empty() and EscortCodec.decode(raw,3).get("state") == combined,"community and escort round trip")
+	check(Codec.decode(raw,3).get("status") == "incompatible","old client rejects newer generation")
+	check(actors.mark_dead(id),"death fixture")
+	escort.advance(actors,bases,farm,scene.get("_shelter"))
+	check(escort.worker == 0,"death releases companion slot")
+	scene.queue_free()
+	await process_frame
+
 func _run() -> void:
+	await companion_boundary_checks()
+	await companion_checks()
 	centered_routine_checks()
 	var scene = Preview.instantiate()
 	root.add_child(scene)

@@ -27,6 +27,7 @@ var _shelter_site: RefCounted
 var _maintenance: RefCounted
 var _power: RefCounted
 var _agriculture: RefCounted
+var escort: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -66,6 +67,8 @@ func _civilian_cycle() -> void:
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
 			registry.steer(id, views[nearest]["pixel"])
+		elif escort != null and (escort.worker == id or escort.contact == id):
+			continue
 		elif actor["floor"] == 0:
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:

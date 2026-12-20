@@ -5,7 +5,10 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/community_codec.gd")
+const ShelterCodec = preload("res://shelter/companion_codec.gd")
+const Companion = preload("res://shelter/companion.gd")
+const TALK_KEYS := [KEY_TAB,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_ESCAPE]
+var _escort: RefCounted
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
@@ -246,6 +249,11 @@ func _physics_process(_delta: float) -> void:
 	if _agriculture != null and _agriculture.has_community_board() and not _clock.is_paused():
 		# Invalidate stale claims/targets before any save, even between movement ticks.
 		_agriculture.planting_orders().advance(_clock.tick_of_day() % Simulation.AI_INTERVAL == 0)
+	if _escort != null and not _clock.is_paused() and (_escort.worker != 0 or _escort.contact != 0):
+		_escort.advance(_simulation.registry,_bases,_agriculture,_shelter)
+		if _escort.contact != 0 and not _escort.in_reach(_simulation.registry,_escort.contact):
+			_escort.contact = 0
+			_save_notice.text = "Conversa encerrada • distância ou obstáculo"
 	var after_sim: int = Time.get_ticks_usec() if measuring else 0
 	if _shelter != null:
 		_refresh_shelter_projection()
@@ -276,6 +284,12 @@ func phase_profile_report() -> Dictionary:
 func _refresh() -> void:
 	super._refresh()
 	_status.text = _status.text.replace("World DEV", "Shelter DEV" if _shelter != null else "Outbreak DEV")
+	if _escort != null:
+		var header := _status.text.split("\n")
+		header[0] = "OzGame | Shelter DEV   •   E conversar"
+		if _escort.worker != 0:
+			header[0] += "   •   Civil #%d %s" % [_escort.worker,_escort.status]
+		_status.text = "\n".join(header)
 
 func capture_play_state() -> Dictionary:
 	if _shelter_perf or _simulation.clock == null or _attack_pending or not _shelter_pending.is_empty():
@@ -283,7 +297,8 @@ func capture_play_state() -> Dictionary:
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
 		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
-		return checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		return ShelterCodec.wrap(snapshot,_escort)
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -291,7 +306,7 @@ func capture_play_state() -> Dictionary:
 func restore_play_state(state: Dictionary) -> bool:
 	var session: Dictionary
 	if _shelter != null:
-		session = CommunityCheckpoint.restore(state)
+		session = ShelterCodec.restore(state)
 	elif _survival == null:
 		if state.get("schema") != 3:
 			return false
@@ -316,6 +331,8 @@ func restore_play_state(state: Dictionary) -> bool:
 	_clock = session["clock"]
 	_simulation = replacement
 	if _shelter != null:
+		_escort = session.get("escort",Companion.new())
+		_simulation.escort = _escort
 		_shelter = session["site"]
 		_bases = session["bases"]
 		_maintenance = session["maintenance"]
@@ -356,6 +373,20 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
+	if _escort != null and event is InputEventKey and event.pressed and not event.echo and not _player_dead and not _survival_sleeping:
+		var key: int = event.physical_keycode
+		if key == KEY_E and _escort.contact == 0:
+			var building: Node2D = _structures.building_at(Terrain.chunk_at(_player.position))
+			if building != null and building.at_stairs(_player.position):
+				super._unhandled_key_input(event)
+				return
+		if key == KEY_E or (_escort.contact != 0 and key in TALK_KEYS):
+			if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
+				_shelter_pending = {"key":key,"cell":_player_base_cell()}
+			get_viewport().set_input_as_handled()
+			return
+		if _escort.contact != 0 and key == KEY_F6:
+			_escort.contact = 0
 	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode == KEY_F6 or (_community_open and event.physical_keycode in COMMUNITY_KEYS) or event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C,KEY_V,KEY_F,KEY_Y,KEY_Z,KEY_X,KEY_Q,KEY_0]):
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
@@ -454,21 +485,23 @@ func _refresh_preview() -> void:
 			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão | U reforçar"
 			_outbreak_label.text += "\nBase %d | Local %s | B ocupar/criar | N abandonar | " % [_bases.active_id(),_base_location_text()]+_treatment_text()
 			_outbreak_label.text += "\n"+_stock_text()+"\n"+_power_text()+"\n"+_crop_text()
-			var panel := _community_open and not _player_dead
-			if not panel and _territory.has_area():
+			var talking: bool = _escort.contact != 0 and not _player_dead
+			var panel: bool = (_community_open or talking) and not _player_dead
+			if (not _community_open or _player_dead) and _territory.has_area():
 				_territory = Rect2i()
 				queue_redraw()
-			_refresh_territory(panel)
+			_refresh_territory(_community_open and panel)
 			_status.visible = not panel
-			_selection.visible = panel and _markers.has(_worker)
+			var selected: int = _escort.contact if talking else (_worker if panel else _escort.worker)
+			_selection.visible = not _player_dead and _markers.has(selected)
 			if _selection.visible:
-				_selection.global_position = _markers[_worker].global_position
-			_community_result.visible = panel and Time.get_ticks_msec() < _result_until and not _community_result.text.is_empty()
+				_selection.global_position = _markers[selected].global_position
+			_community_result.visible = panel and not talking and Time.get_ticks_msec() < _result_until and not _community_result.text.is_empty()
 			if panel:
 				if not _outbreak_label.has_theme_stylebox_override("normal"):
 					_outbreak_label.add_theme_stylebox_override("normal",_community_result.get_theme_stylebox("normal"))
 				_outbreak_label.position.y = 6
-				_outbreak_label.text = _community_text()
+				_outbreak_label.text = _talk_text() if talking else _community_text()
 			elif not _shelter_perf:
 				if _outbreak_label.has_theme_stylebox_override("normal"):
 					_outbreak_label.remove_theme_stylebox_override("normal")
@@ -645,6 +678,8 @@ func _enable_shelter() -> bool:
 	var farm: RefCounted = survival.create_agriculture(bases,site)
 	if farm == null or not _simulation.attach_agriculture(farm,survival):
 		return false
+	_escort = Companion.new()
+	_simulation.escort = _escort
 	_agriculture = farm
 	_power = grid
 	_maintenance = upkeep
@@ -687,7 +722,7 @@ func _enable_shelter() -> bool:
 	_shelter_cursor.z_index = 5
 	add_child(_shelter_cursor)
 	_player.set_survival_controls(_survival.can_sprint(),false)
-	_save_notice.text = "Shelter DEV | F5 salvar | F6 comunidade | F9 carregar"
+	_save_notice.text = "E conversar | F5 salvar | F6 comunidade | F9 carregar"
 	_refresh_shelter_projection()
 	_refresh_loot()
 	print("OZ_SHELTER_READY")
@@ -716,6 +751,8 @@ func _refresh_shelter_projection() -> void:
 func _shelter_command(key: int, cell: Vector3i) -> bool:
 	if _shelter_perf or _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
 		return false
+	if key == KEY_E or (_escort.contact != 0 and key in TALK_KEYS):
+		return _talk_command(key)
 	var ok: bool = false
 	match key:
 		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE:
@@ -911,7 +948,9 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 				candidates.append(id)
 		# Prefer a local member after loading. For a new group, pick the nearest
 		# eligible civil first and retain stable ID cycling on later presses.
-		if not candidates.is_empty() and _worker not in candidates and (board == null or board.member_base(candidates[0]) == 0):
+		if _escort.worker in candidates and _worker not in candidates:
+			_worker = _escort.worker
+		elif not candidates.is_empty() and _worker not in candidates and (board == null or board.member_base(candidates[0]) == 0):
 			var player_pixel: Vector2i = _simulation.registry.actor_view(1)["pixel"]
 			var best := INF
 			for id in candidates:
@@ -1066,4 +1105,32 @@ func _community_text() -> String:
 		var row: Dictionary = board.latest(_worker)
 		if not row.is_empty():
 			lines.append("Ordem #%d   %s (%d, %d)   •   %s" % [row["id"],Crops.definition(row["seed"])["label"],row["cell"].x,row["cell"].y,ORDER_TEXT[row["state"]]])
+	return "\n".join(lines)
+
+func _talk_command(key: int) -> bool:
+	var ok := true
+	if key == KEY_ESCAPE or (key == KEY_E and _escort.contact != 0):
+		_escort.contact = 0
+		_escort.notice = "E conversar • F6 comunidade"
+	elif key == KEY_E or key == KEY_TAB:
+		ok = _escort.open(_simulation.registry,key == KEY_TAB)
+		if ok:
+			_community_open = false
+	else:
+		ok = _escort.command(key,_simulation.registry,_bases,_agriculture)
+	_save_notice.text = _escort.notice
+	print("OZ_C02 ",OS.get_keycode_string(key)," ",_escort.contact," ", "OK " if ok else "RECUSADO ",_escort.notice)
+	_refresh_preview()
+	return ok
+
+func _talk_text() -> String:
+	var lines := PackedStringArray(["CONVERSA   •   Civil #%d     Tab trocar     E fechar" % _escort.contact])
+	if _escort.worker == _escort.contact:
+		lines.append("2 Siga-me     3 Aguarde aqui     4 Volte à base     5 Dispensar")
+		lines.append("Estado • "+_escort.status)
+	else:
+		lines.append("1 Convidar para acompanhar")
+		if _escort.worker != 0:
+			lines.append("Acompanhante atual • Civil #%d" % _escort.worker)
+	lines.append(_escort.notice)
 	return "\n".join(lines)
