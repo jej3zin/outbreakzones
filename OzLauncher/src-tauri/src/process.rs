@@ -98,7 +98,7 @@ impl GameProcess {
         Ok(executable)
     }
 
-    // Hashes are checked on launch, not on the 750 ms status poll. The
+    // Hashes are checked on launch or explicit diagnosis, not on the 750 ms status poll. The
     // manifest is local DEV evidence, not an authenticated signature.
     fn digest_file(path: &Path) -> Result<String, String> {
         let mut file = fs::File::open(path).map_err(|_| "Arquivo indisponível para verificar hash.".to_string())?;
@@ -121,7 +121,7 @@ impl GameProcess {
         Ok(text)
     }
 
-    fn verify_preview_integrity(&self) -> Result<(), String> {
+    fn verify_preview_integrity(&self) -> Result<String, String> {
         let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
         let exe = if cfg!(windows) { "OzGame.exe" } else { "OzGame" };
         let mut expected = vec![exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
@@ -169,7 +169,27 @@ impl GameProcess {
                 return Err("Identidade ou revisão do preview Shelter incompatível.".into());
             }
         }
-        Ok(())
+        Ok(revision.to_owned())
+    }
+
+    // Foundation has no DEV manifest. Both paths enforce identical launch checks.
+    fn checked_installation(&self) -> Result<(PathBuf, Option<String>), String> {
+        let executable = self.validated_executable()?;
+        let revision = match self.mode {
+            GameMode::Foundation => None,
+            _ => Some(self.verify_preview_integrity()?),
+        };
+        Ok((executable, revision))
+    }
+
+    pub fn diagnose(&self, mode: GameMode) -> Result<Option<String>, String> {
+        if self.mode != mode {
+            return Err("Modo alterado. Repita a verificação.".into());
+        }
+        if self.child.is_some() || self.recovery_needed() {
+            return Err("Feche OzGame e resolva qualquer recuperação antes de verificar.".into());
+        }
+        self.checked_installation().map(|(_, revision)| revision)
     }
 
     fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
@@ -264,8 +284,7 @@ impl GameProcess {
     // Only the backend chooses executable and user arguments.
     // Engine arguments are an internal test seam, never accepted from IPC.
     fn game_command(&self, engine_args: &[&str]) -> Result<Command, String> {
-        let executable = self.validated_executable()?;
-        if self.mode != GameMode::Foundation { self.verify_preview_integrity()?; }
+        let (executable, _) = self.checked_installation()?;
         let directory = executable.parent().ok_or("Diretório inválido.")?;
         let mut command = Command::new(&executable);
         command.current_dir(directory).args(engine_args);
@@ -384,6 +403,48 @@ mod tests {
             manifest.push_str(&format!("{}  {name}\n", GameProcess::digest_file(&folder.join(name)).unwrap()));
         }
         fs::write(folder.join("SHA256SUMS.txt"), manifest).unwrap();
+    }
+
+    #[test]
+    fn manual_diagnosis_checks_each_slot_without_launching() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        for mode in [GameMode::Foundation, GameMode::World, GameMode::Outbreak,
+                     GameMode::Survival, GameMode::Shelter] {
+            game.select_mode(mode).unwrap();
+            assert!(game.diagnose(mode).is_err());
+            install_fixture(&game);
+            let expected = (mode != GameMode::Foundation).then(|| "a".repeat(40));
+            assert_eq!(game.diagnose(mode).unwrap(), expected);
+            let pack = game.install_dir().join("OzGame.pck");
+            if mode != GameMode::Foundation {
+                fs::write(&pack, b"changed").unwrap();
+                assert!(game.diagnose(mode).unwrap_err().contains("OzGame.pck"));
+                assert!(game.game_command(&[]).is_err());
+                assert_eq!(fs::read(&pack).unwrap(), b"changed");
+            }
+            fs::remove_file(pack).unwrap();
+            assert!(game.diagnose(mode).is_err());
+            assert!(game.child.is_none());
+            assert!(!lifecycle::pending(&temp.0).unwrap());
+        }
+    }
+
+    #[test]
+    fn manual_diagnosis_respects_session_and_mode() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        install_fixture(&game);
+        assert!(game.diagnose(GameMode::Shelter).is_err());
+        game.spawn_command(fixture("long")).unwrap();
+        let token = game.status().unwrap().run_id.unwrap();
+        assert!(game.diagnose(GameMode::Foundation).is_err());
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.diagnose(GameMode::Foundation).is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        lifecycle::release(&temp.0).unwrap();
     }
 
     #[test]

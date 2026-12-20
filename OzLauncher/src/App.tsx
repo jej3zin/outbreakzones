@@ -17,6 +17,7 @@ const labels: Record<Phase, string> = {
 export default function App() {
   const [status, setStatus] = useState<GameStatus | null>(null);
   const [error, setError] = useState("");
+  const [diagnosis, setDiagnosis] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const gate = useRef(false);
@@ -28,6 +29,8 @@ export default function App() {
     if (interactive) {
       if (interactiveGate.current) return;
       interactiveGate.current = true;
+      setDiagnosis("");
+      setError("");
       setBusy(true);
       await pending.current;
     } else if (gate.current || interactiveGate.current) {
@@ -37,8 +40,16 @@ export default function App() {
     gate.current = true;
     const task = (async () => {
       try {
+        if (command === "diagnose_installation" && status) {
+          const revision = await invoke<string | null>(command, args);
+          if (alive.current) setDiagnosis(revision === null
+            ? "Foundation — executável e pacote presentes. Sem manifesto SHA-256."
+            : `Última verificação de ${modeLabels[status.mode]} — SHA-256 confere com o manifesto local. Revisão ${revision.slice(0, 12)}. Origem sem autenticação.`);
+          return;
+        }
         const next = await invoke<GameStatus>(command, args);
         if (alive.current) {
+          if (next.installation_error || next.phase === "recovery_required") setDiagnosis("");
           setStatus(next);
           if (interactive) setError("");
         }
@@ -96,9 +107,12 @@ export default function App() {
           {status?.phase === "recovery_required" && <p>Uma sessão anterior não foi encerrada de forma confirmada. O início está bloqueado. Consulte o guia de recuperação; não encerre processos por PID.</p>}
           {status?.diagnostics_warning && <p role="alert">{status.diagnostics_warning}</p>}
         </div>
+        {diagnosis && <p role="status">{diagnosis}</p>}
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
           <button disabled={busy || !canStart} onClick={() => void request("start_game", undefined, true)}>{`Iniciar ${modeLabels[status?.mode ?? "foundation"]}`}</button>
+          <button className="secondary" disabled={busy || !status || active || status.phase === "recovery_required"}
+            onClick={() => status && void request("diagnose_installation", { mode: status.mode }, true)}>Verificar arquivos</button>
           <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(status?.run_id ?? null)}>Forçar encerramento</button>
         </div>
         {confirmStop && <div className="confirmation" role="group" aria-label="Confirmar encerramento">
