@@ -34,9 +34,9 @@ Primeiro incremento sugerido após revisão: regras de atribuição, elegibilida
 
 ## C01a — domínio e prova com agricultura real
 
-A instância de agricultura do perfil de tratamento cria sob demanda um único quadro de ordens por fazenda. A associação explícita é uma entrada interna de teste. A cena ainda não recruta ninguém. O quadro aceita IDs sequenciais a partir de 1, uma ordem pendente por civil e por célula, sem reservar estoque. Para limitar o histórico em memória, este protótipo recusa a ordem 4097. Revisar a retenção antes da integração persistente.
+A instância de agricultura do perfil de tratamento cria sob demanda um único quadro de ordens por fazenda. A associação explícita é uma entrada interna de teste. A cena ainda não recruta ninguém. O quadro aceita IDs sequenciais a partir de 1, uma ordem pendente por civil e por célula, sem reservar estoque. Para limitar o histórico em memória, este protótipo recusa a ordem 4097. Revisar a retenção antes da ativação jogável.
 
-Cada avanço explícito reavalia vínculo, ameaça, atividade regional, território, posição física, linha de interação, disponibilidade do terreno, limites e materiais. A execução usa a ordem de IDs e a mesma criação de cultivo do plantio manual. No C01a o teste conduzia os passos do trabalhador. O C01b assume essa função no domínio. A integração ao relógio, comandos de participação, UI e migração de saves continuam pendentes. Não ativar na cena com ordens voláteis.
+Cada avanço explícito reavalia vínculo, ameaça, atividade regional, território, posição física, linha de interação, disponibilidade do terreno, limites e materiais. A execução usa a ordem de IDs e a mesma criação de cultivo do plantio manual. No C01a o teste conduzia os passos do trabalhador. O C01b assume essa função no domínio. A integração ao relógio, comandos de participação e UI continuam pendentes.
 
 Teste no diretório do repositório:
 
@@ -53,6 +53,16 @@ O quadro escolhe os passos do civil a cada avanço explícito. Quando falta aces
 - Ordem determinística de vizinhos: esquerda, cima, direita e baixo. A malha usa o passo de 8 pixels do registro. Uma passagem mais estreita ou desalinhada pode exigir uma malha mais fina em revisões futuras.
 - Até 12 expansões por trabalhador a cada avanço. O percurso é mantido em memória, com no máximo um passo por avanço. A geometria valida a aresta e o registro executa o deslocamento. O custo só pode ser aplicado em outro avanço, após a chegada.
 - A busca esgotada aguarda mudança de geometria, limites ou origem. Fechar ou abrir um portão invalida a rota. Fuga e descarga descartam o caminho. Fora do território, o trabalhador aguarda o retorno à área. Cancelamento elimina a rota da ordem.
-- A rota não integra o save. C01c deverá restaurar o estado da ordem e recalcular o percurso. A cena ainda não chama o quadro. Medir o custo com vários trabalhadores antes da ativação jogável.
+- A rota não integra o save. C01c restaura a ordem e o C01b recalcula a rota no próximo avanço. A cena ainda não agenda trabalho. Medir o custo com vários trabalhadores antes da ativação jogável.
 
 A suíte integrada constrói muro e portão com materiais reais da simulação, testa bloqueio, fechamento durante a caminhada, reabertura, ameaça durante o desvio, cancelamento, saída da base e chegada sem teleporte. O cenário H06k continua separado da prova de navegação.
+
+## C01c — persistência da comunidade
+
+O F5 de Shelter mantém o schema 16 enquanto a fazenda não possuir quadro de ordens. Uma vez criado o quadro, a cena usa o schema 17, inclusive com quadro vazio. A criação é explícita. O F9 aceita os formatos anteriores pelo leitor de tratamento, sem criar participantes. A migração ocorre numa nova geração, preservando o arquivo existente. Carregar uma geração 17 e cancelar ou terminar todas as ordens não rebaixa o schema. O leitor antigo recusa a nova versão.
+
+Formato binário em ordem little-endian com cabeçalho de 24 bytes (magic, schema, geração, tamanho do mundo, quantidade de membros e quantidade de ordens), registro completo de schema 16 da mesma geração, membros em ordem crescente de civil (8 bytes), ordens em ordem de ID (28 bytes) e digest de 32 bytes. Cada ordem contém ID, civil, base, coluna, linha, índice da semente e estado. Somente térreo. Os índices das listas de sementes e estados devem permanecer estáveis. Nenhuma rota, referência de objeto ou comando executável vai para o disco.
+
+A restauração valida o conjunto antes da troca da cena. Vínculos ativos exigem base reivindicada e civil válido. Ordens pendentes precisam de vínculo, alvo livre e exclusividade de trabalhador e célula. Ordens terminais persistem para impedir reaplicação, mesmo após saída do participante ou colheita. A proteção contra repetição vale dentro da geração restaurada. Continua o limite provisório de 4096 ordens por quadro, inclusive as terminais.
+
+Testes em diretórios descartáveis: leitura da geração 16, retomada em caminhada, bloqueio por portão, reposição de água, repetição após conclusão, recusa de dados inválidos, versão futura, arquivo truncado e recuperação da geração anterior. A suíte test_shelter_treatment_scene.gd usa os manipuladores da cena em modo headless para conferir F5/F9 junto de um tratamento em andamento. O teste injeta a atribuição pelo domínio. A interface de delegação, o agendamento de avanços e o aceite gráfico dependem das etapas seguintes.

@@ -1,7 +1,7 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
-const Codec = preload("res://shelter/treatment_codec.gd")
+const Codec = preload("res://shelter/community_codec.gd")
 const Checkpoint = preload("res://shelter/treatment_checkpoint.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -161,6 +161,23 @@ func _run() -> void:
 	scene._handle_save_action("load")
 	body.set_physics_process(false)
 	check(not scene.player_dead() and scene.capture_play_state() == saved,"reload pending from death")
+	check(walk_to(scene,Vector2i(336,80)) and scene.get("_bases").create_base(Rect2i(10,2,3,2)) == 2,"community base")
+	var worker: int = scene.simulation().registry.spawn_at(Vector2i(408,80))
+	var board: RefCounted = scene.get("_agriculture").planting_orders()
+	check(board.enroll(2,worker) and not board.assign(1,2,worker,Vector3i(10,3,0),"seed").is_empty(),"scene enrollment")
+	board.advance()
+	scene._handle_save_action("save")
+	var pending: Dictionary = scene.capture_play_state()
+	check(pending.get("schema") == 17 and store.load_latest().get("state") == pending,"F5 community and treatment together")
+	if pending.get("schema") == 17:
+		var invalid := pending.duplicate(true)
+		invalid["community"]["orders"][0]["worker"] = 1
+		check(not scene.restore_play_state(invalid) and scene.capture_play_state() == pending,"invalid actor keeps live scene intact")
+		check(board.cancel(1),"change after save")
+		scene._handle_save_action("load")
+		body.set_physics_process(false)
+		check(scene.capture_play_state() == pending and scene.get("_agriculture").planting_orders().view(1).get("state") == "walking","F9 restores walking worker")
+		check(scene.get("_agriculture").treatment_status(1) == "tratando","pending treatment preserved")
 	scene.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)

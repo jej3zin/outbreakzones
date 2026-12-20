@@ -8,6 +8,8 @@ const Session = preload("res://survival/session.gd")
 const Policy = preload("res://shelter/supply_policy.gd")
 const Placement = preload("res://shelter/placement.gd")
 const Bases = preload("res://shelter/base_registry.gd")
+const Community = preload("res://shelter/community_checkpoint.gd")
+const CommunityCodec = preload("res://shelter/community_codec.gd")
 const Checkpoint = preload("res://shelter/treatment_checkpoint.gd")
 const Previous = preload("res://shelter/water_checkpoint.gd")
 const Inventory = preload("res://survival/inventory.gd")
@@ -82,7 +84,7 @@ func fixture(day: int, community: bool = false, gate_test: bool = false) -> Dict
 	check(farm != null and not sim.tick_survival(Vector2i.ZERO,survival,Session.Activity.REST,true,false,false) and survival.snapshot() == before_tick,"H06k: unattached farm rejected")
 	check(sim.attach_agriculture(farm,survival),"farm attached")
 	if community:
-		return {"site":site,"registry":actors,"survival":survival,"bases":bases,"maintenance":upkeep,"agriculture":farm}
+		return {"site":site,"registry":actors,"survival":survival,"bases":bases,"maintenance":upkeep,"agriculture":farm,"power":grid,"clock":clock,"simulation":sim,"player":{"id":1,"position":Vector2(actors.actor_view(1)["pixel"]),"zoom":2}}
 	check(survival.transfer_base_stock(1,"water",3,true) and survival.transfer_base_stock(1,"seed",1,true),"water and generic seed")
 	var before: Dictionary = upkeep.snapshot()
 	check(not survival.plant_crop(1,A,"seed_carrot") and not survival.plant_crop(1,A,"unknown") and not survival.plant_crop(1,A,7) and upkeep.snapshot() == before,"wrong seed or type no debit")
@@ -265,6 +267,19 @@ func community_gate_route() -> void:
 	for _i in range(12):
 		board.advance()
 	check(board.view(1)["state"] == "blocked" and actors.actor_view(worker)["pixel"] == start and stock.snapshot() == initial,"no bypass outside claim")
+	world["player"]["position"] = Vector2(336,144)
+	var blocked := community_capture(world)
+	var reopened := Community.restore(blocked)
+	check(not reopened.is_empty() and community_capture(reopened) == blocked,"blocked checkpoint exact")
+	if not reopened.is_empty():
+		var retry: RefCounted = reopened["agriculture"].planting_orders()
+		for i in range(12):
+			retry.advance()
+		check(retry.view(1)["state"] == "blocked" and reopened["maintenance"].snapshot() == initial,"reload respects closed gate")
+		check(reopened["survival"].set_shelter_gate(reopened["site"],gate,true),"open restored gate")
+		for i in range(48):
+			retry.advance()
+		check(retry.view(1)["state"] == "done" and reopened["maintenance"].stock_view(1)["counts"].is_empty(),"replan after load and charge once")
 	check(survival.set_shelter_gate(site,gate,true),"open route")
 	for _i in range(12):
 		board.advance()
@@ -327,7 +342,103 @@ func community_cancel_route() -> void:
 		board.advance()
 	check(board.view(2)["state"] == "done" and farm.has_plot(A) and stock.stock_view(1)["counts"].is_empty(),"resume from actual position")
 
+func community_capture(world: Dictionary) -> Dictionary:
+	return Community.capture(world["simulation"],world["survival"],world["site"],world["bases"],world["maintenance"],world["power"],world["agriculture"],world["player"])
+
+func community_disk() -> void:
+	var world := fixture(14,true)
+	var actors: RefCounted = world["registry"]
+	var worker: int = actors.spawn_at(Vector2i(408,80))
+	var survival: RefCounted = world["survival"]
+	check(survival.transfer_base_stock(1,"seed",2,true) and survival.transfer_base_stock(1,"water",1,true),"migration materials")
+	var legacy := capture(world)
+	var directory := ProjectSettings.globalize_path("user://oz-c01c-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var old = Store.new(directory,Codec)
+	var store = Store.new(directory,CommunityCodec)
+	check(old.save(legacy).get("generation") == 1 and store.load_latest().get("state") == legacy,"schema 16 read unchanged")
+	var original := FileAccess.get_file_as_bytes(directory.path_join("outbreak-00000001.ozsave"))
+	var migrated := Community.restore(legacy)
+	check(not migrated.is_empty() and not migrated["agriculture"].planting_orders().has_data(),"migration creates no orders")
+	var board: RefCounted = world["agriculture"].planting_orders()
+	check(board.enroll(1,worker) and not board.assign(1,1,worker,A,"seed").is_empty(),"pending assignment")
+	board.advance()
+	check(board.view(1)["state"] == "walking" and capture(world).is_empty(),"legacy capture cannot drop orders")
+	var walking := community_capture(world)
+	check(not walking.is_empty() and store.save(walking).get("generation") == 2,"save walking")
+	if walking.is_empty():
+		return
+	var record := CommunityCodec.encode(walking,2)
+	check(CommunityCodec.decode(record,3)["status"] == "corrupt","generation mismatch")
+	check(CommunityCodec.decode(record.slice(0,record.size()-1),2)["status"] == "corrupt","truncated")
+	var future := record.slice(0,record.size()-CommunityCodec.DIGEST_SIZE)
+	future.encode_s32(4,18)
+	future.append_array(Legacy.digest(future))
+	check(CommunityCodec.decode(future,2)["status"] == "incompatible","future schema cannot trigger silent recovery")
+	var offset := CommunityCodec.HEADER_SIZE+record.decode_s32(12)+CommunityCodec.MEMBER_SIZE
+	for field in [12,16,20,offset,offset+4,offset+8,offset+12,offset+16,offset+20,offset+24]:
+		var damaged := record.slice(0,record.size()-CommunityCodec.DIGEST_SIZE)
+		damaged.encode_s32(field,2147483647)
+		damaged.append_array(Legacy.digest(damaged))
+		check(CommunityCodec.decode(damaged,2)["status"] == "corrupt","invalid bounded field %d" % field)
+	for variant in range(7):
+		var invalid := walking.duplicate(true)
+		var data: Dictionary = invalid["community"]
+		match variant:
+			0: data["members"].clear()
+			1: data["members"].append(data["members"][0].duplicate())
+			2: data["orders"][0]["worker"] = 1
+			3: data["orders"][0]["cell"] = Vector3i(10,3,1)
+			4: data["orders"][0]["route"] = [Vector2i.ZERO]
+			5: data["orders"][0]["id"] = 1.0
+			6:
+				var repeated: Dictionary = data["orders"][0].duplicate()
+				repeated["id"] = 2
+				data["orders"].append(repeated)
+		check(Community.restore(invalid).is_empty() and CommunityCodec.encode(invalid,2).is_empty(),"invalid community %d" % variant)
+	check(community_capture(world) == walking,"malformed restores never touch original")
+	var restored := Community.restore(store.load_latest().get("state",{}))
+	check(not restored.is_empty() and community_capture(restored) == walking,"exact walking checkpoint")
+	if restored.is_empty():
+		return
+	var resumed: RefCounted = restored["agriculture"].planting_orders()
+	for i in range(12):
+		board.advance()
+		resumed.advance()
+	var done := community_capture(restored)
+	check(not done.is_empty() and done == community_capture(world) and resumed.view(1)["state"] == "done","equivalent with and without load")
+	check(restored["maintenance"].stock_view(1)["counts"] == {"seed":1},"one payment after load")
+	check(store.save(done).get("generation") == 3,"append completed generation")
+	var loaded := Community.restore(store.load_latest().get("state",{}))
+	check(not loaded.is_empty(),"restore done")
+	if loaded.is_empty():
+		return
+	var replay: RefCounted = loaded["agriculture"].planting_orders()
+	check(replay.assign(1,1,worker,A,"seed").get("state") == "done" and replay.assign(1,1,worker,B,"seed").is_empty(),"replay ledger")
+	replay.advance()
+	check(community_capture(loaded) == done,"no duplicate charge or growth")
+	check(not replay.assign(2,1,worker,B,"seed").is_empty(),"next id restored")
+	for i in range(12):
+		replay.advance()
+	var waiting := community_capture(loaded)
+	check(replay.view(2)["state"] == "materials" and store.save(waiting).get("generation") == 4,"save waiting")
+	var replenished := Community.restore(store.load_latest()["state"])
+	var pending: RefCounted = replenished["agriculture"].planting_orders()
+	check(replenished["survival"].transfer_base_stock(1,"water",1,true),"refill after reload")
+	pending.advance()
+	check(pending.view(2)["state"] == "done" and replenished["maintenance"].stock_view(1)["counts"].is_empty(),"second order paid once")
+	check(old.save(legacy).get("status") in ["incompatible","limit"] and FileAccess.get_file_as_bytes(directory.path_join("outbreak-00000001.ozsave")) == original,"no downgrade or mutation")
+	var broken := FileAccess.open(directory.path_join("outbreak-00000004.ozsave"),FileAccess.WRITE)
+	broken.store_8(1)
+	broken.close()
+	var recovered: Dictionary = store.load_latest()
+	check(recovered.get("recovered",false) and recovered.get("state") == done,"truncated record falls back to complete world")
+	var dir := DirAccess.open(directory)
+	for filename in dir.get_files():
+		dir.remove(filename)
+	DirAccess.remove_absolute(directory)
+
 func _initialize() -> void:
+	community_disk()
 	community_cancel_route()
 	community_gate_route()
 	community_orders()

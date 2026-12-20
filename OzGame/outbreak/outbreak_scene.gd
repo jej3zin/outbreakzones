@@ -4,7 +4,8 @@ const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/treatment_codec.gd")
+const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/community_codec.gd")
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
@@ -262,7 +263,8 @@ func capture_play_state() -> Dictionary:
 		return {}
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
-		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
+		return checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -270,7 +272,7 @@ func capture_play_state() -> Dictionary:
 func restore_play_state(state: Dictionary) -> bool:
 	var session: Dictionary
 	if _shelter != null:
-		session = ShelterCheckpoint.restore(state)
+		session = CommunityCheckpoint.restore(state)
 	elif _survival == null:
 		if state.get("schema") != 3:
 			return false

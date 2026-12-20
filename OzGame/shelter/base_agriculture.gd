@@ -79,7 +79,10 @@ func _plot_count(id: int) -> int:
 			count += 1
 	return count
 
-# Opt-in domain only. Not attached to the live schema 16 session.
+func has_community_board() -> bool:
+	return _orders != null
+
+# Only schema 17 persists the optional board.
 func planting_orders() -> RefCounted:
 	if not _treatment_profile:
 		return null

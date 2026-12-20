@@ -106,3 +106,77 @@ func advance() -> void:
 				_finish(id,state)
 			else:
 				row["state"] = state
+
+# Stable disk vocabulary. Append only; route queues are intentionally transient.
+const STATES := ["assigned","inactive","threat","access","capacity","materials","planning","walking","blocked","outside","paused","done","invalid","cancelled"]
+const TERMINAL := ["done","invalid","cancelled"]
+
+func snapshot() -> Dictionary:
+	var ids := _members.keys()
+	ids.sort()
+	var members := []
+	for worker in ids:
+		members.append({"worker":worker,"base":_members[worker]})
+	var orders := []
+	for id in range(1,_orders.size()+1):
+		orders.append(view(id))
+	return {"members":members,"orders":orders}
+
+# Only populate a fresh board during whole-world reconstruction.
+func restore_new(data: Dictionary) -> bool:
+	if not _orders.is_empty() or not _members.is_empty() or data.size() != 2:
+		return false
+	if typeof(data.get("members")) != TYPE_ARRAY or typeof(data.get("orders")) != TYPE_ARRAY:
+		return false
+	if data["members"].size() > Registry.MAX_ENTITIES or data["orders"].size() > MAX_ORDERS:
+		return false
+	var farm: RefCounted = _farm.get_ref()
+	if farm == null:
+		return false
+	var members := {}
+	var last := 0
+	for row in data["members"]:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 2 or typeof(row.get("worker")) != TYPE_INT or typeof(row.get("base")) != TYPE_INT:
+			return false
+		var worker: int = row["worker"]
+		if worker <= last or worker == _actors.player_id() or not _bases.base_view(row["base"]).get("claimed",false):
+			return false
+		var actor: Dictionary = _actors.actor_view(worker)
+		if actor.is_empty() or actor["state"] not in [Registry.State.ROUTINE,Registry.State.FLEE]:
+			return false
+		members[worker] = row["base"]
+		last = worker
+	var orders := {}
+	var pending: Array[int] = []
+	var busy := {}
+	var reserved := {}
+	for row in data["orders"]:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 6:
+			return false
+		for key in ["id","base","worker"]:
+			if typeof(row.get(key)) != TYPE_INT:
+				return false
+		if typeof(row.get("cell")) != TYPE_VECTOR3I or typeof(row.get("state")) != TYPE_STRING or typeof(row.get("seed")) != TYPE_STRING:
+			return false
+		if row["id"] != orders.size()+1 or row["state"] not in STATES or Crops.definition(row["seed"]).is_empty():
+			return false
+		var worker: int = row["worker"]
+		var cell: Vector3i = row["cell"]
+		if worker == _actors.player_id() or _actors.actor_view(worker).is_empty() or row["base"] <= 0 or _bases.base_at(cell) != row["base"]:
+			return false
+		if row["state"] not in TERMINAL:
+			if members.get(worker) != row["base"] or busy.has(worker) or reserved.has(cell):
+				return false
+			if not farm._worker_target(row["base"],cell):
+				return false
+			busy[worker] = true
+			reserved[cell] = true
+			pending.append(row["id"])
+		orders[row["id"]] = row.duplicate(true)
+	_members = members
+	_orders = orders
+	_pending = pending
+	return true
+
+func has_data() -> bool:
+	return not _members.is_empty() or not _orders.is_empty()

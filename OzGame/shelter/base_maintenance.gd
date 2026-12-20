@@ -163,7 +163,7 @@ func consume_base_materials(id: int, costs: Dictionary) -> bool:
 	return _aligned() and _bases.can_access_stock(id) and _debit(id,costs)
 
 func _worker_target(id: int, cell: Vector3i) -> bool:
-	return _aligned() and _bases.base_at(cell) == id and _site.crop_cell_available(_supplies,cell) and not _site.crop_occupied(cell)
+	return synchronized_with_clock() and _bases.base_at(cell) == id and _site.crop_cell_available(_supplies,cell) and not _site.crop_occupied(cell)
 
 func _worker_can_plant(id: int, cell: Vector3i, worker: int) -> bool:
 	return _worker_target(id,cell) and _bases.worker_inside(id,worker) and worker in _actors.active_ids() and _site._can_place_as(_supplies,cell,worker)
