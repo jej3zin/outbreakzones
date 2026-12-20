@@ -425,6 +425,89 @@ mod tests {
         (temp, game, source, pin)
     }
 
+    // Synthetic files only. No test resolves a real user profile.
+    fn user_data(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut sentinels = Vec::new();
+        for (i, name) in [
+            "user/shelter-play/v1/outbreak-00000001.ozsave",
+            "user/shelter-play/v1/outbreak-00000002.ozsave",
+            "user/survival-play/v1/slot.ozsave",
+            "config/settings.cfg", "mods/local/content.pck",
+            "versions/shelter-history-1/previous/OzGame.pck",
+            "versions/foundation/OzGame.pck", "versions/world-dev/OzGame.pck",
+            "versions/outbreak-dev/OzGame.pck", "versions/survival-dev/OzGame.pck",
+        ].iter().enumerate() {
+            let file = root.join(name);
+            let bytes = vec![0, i as u8, 255, 13, 10];
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, &bytes).unwrap();
+            sentinels.push((file, bytes));
+        }
+        sentinels
+    }
+
+    fn assert_preserved(files: &[(PathBuf, Vec<u8>)]) {
+        for (path, bytes) in files {
+            assert_eq!(&fs::read(path).unwrap(), bytes, "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn repair_preserves_profiles_through_success_and_repeat() {
+        let (temp, game, _, pin) = repair_fixture();
+        let files = user_data(&temp.0);
+        for _ in 0..2 {
+            game.repair_shelter(&pin, true).unwrap();
+            assert_preserved(&files);
+        }
+    }
+
+    #[test]
+    fn repair_blocks_foreign_data_before_recovery_or_archive() {
+        for name in ["versions/mods/test.pck", "versions/shelter-dev/settings.cfg",
+                     "versions/shelter-dev/saves/test.ozsave", "previous/mods/data.pck"] {
+            let (_temp, game, _, pin) = repair_fixture();
+            let work = game.repair_work();
+            fs::create_dir(&work).unwrap();
+            fs::rename(game.install_dir(), work.join("previous")).unwrap();
+            let file = work.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, b"personal").unwrap();
+            assert!(game.repair_shelter(&pin, true).is_err());
+            assert!(game.repair_pending());
+            assert!(!game.install_dir().exists());
+            assert_eq!(fs::read(file).unwrap(), b"personal");
+            assert_eq!(fs::read(work.join("previous/OzGame.pck")).unwrap(), b"damaged");
+        }
+    }
+
+    #[test]
+    fn repair_never_cleans_up_a_colliding_payload() {
+        let (_temp, game, _, pin) = repair_fixture();
+        let collision = game.repair_work().join("versions/shelter-dev/OzGame.pck");
+        let result = game.transaction(&pin, true, |from, output| {
+            fs::write(&collision, b"personal")?;
+            repair::copy_payload(from, output)
+        }, |_, _| panic!("unexpected promotion"));
+        assert!(result.is_err());
+        assert_eq!(fs::read(collision).unwrap(), b"personal");
+        assert!(game.repair_pending());
+        assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn repair_rechecks_mod_added_during_copy() {
+        let (_temp, game, _, pin) = repair_fixture();
+        let file = game.install_dir().join("custom.pck");
+        let result = game.transaction(&pin, true, |from, output| {
+            if from.ends_with("SHA256SUMS.txt") { fs::write(&file, b"personal")?; }
+            repair::copy_payload(from, output)
+        }, |_, _| panic!("unexpected promotion"));
+        assert!(result.is_err());
+        assert_eq!(fs::read(file).unwrap(), b"personal");
+        assert!(!game.repair_pending());
+    }
+
     #[test]
     fn repair_preserves_previous_and_other_data() {
         let (temp, game, _, pin) = repair_fixture();
@@ -467,13 +550,17 @@ mod tests {
     #[test]
     fn repair_rolls_back_write_swap_and_verification_failures() {
         let (_temp, game, _, pin) = repair_fixture();
+        let files = user_data(&_temp.0);
         for fault in 0..4 {
+            assert_preserved(&files);
             let result = game.transaction(&pin, true, |from, to| {
                 if fault == 0 && from.ends_with("OzGame.pck") {
                     return Err(io::ErrorKind::StorageFull.into());
                 }
+                if fault == 1 && from.ends_with("OzGame.pck") {
+                    return to.set_len(3);
+                }
                 repair::copy_payload(from, to)?;
-                if fault == 1 && from.ends_with("OzGame.pck") { fs::write(to, b"bad")?; }
                 Ok(())
             }, |from, to| {
                 if fault == 2 { return Err(io::Error::other("swap")); }
@@ -482,6 +569,7 @@ mod tests {
                 Ok(())
             });
             assert!(result.is_err());
+            assert_preserved(&files);
             assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
             assert!(!game.repair_pending());
         }
@@ -491,6 +579,7 @@ mod tests {
     fn repair_resumes_both_rename_boundaries() {
         for promoted in [false, true] {
             let (_temp, game, _, pin) = repair_fixture();
+            let files = user_data(&_temp.0);
             let work = game.repair_work();
             fs::create_dir(&work).unwrap();
             fs::rename(game.install_dir(), work.join("previous")).unwrap();
@@ -499,6 +588,7 @@ mod tests {
             game.repair_shelter(&pin, true).unwrap();
             assert!(!game.repair_pending());
             assert_eq!(game.diagnose(GameMode::Shelter).is_ok(), promoted);
+            assert_preserved(&files);
         }
     }
 

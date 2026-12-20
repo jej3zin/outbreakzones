@@ -18,3 +18,11 @@ Depois de uma interrupção, informe a mesma referência e retome. Antes da prim
 ## Aceite
 
 Usar perfil descartável e preview verificado. Alterar apenas o PCK de teste, verificar a recusa de início, reparar e repetir o diagnóstico e a abertura. Conferir histórico, demais slots e perfis. Repetir com referência errada, origem adulterada, sessão ativa e arquivo extra. A suíte Rust injeta erros de escrita e promoção e simula estados no disco entre renomeações. O aceite gráfico permanece separado.
+
+## R4 — proteção dos dados do usuário
+
+O reparo só gerencia os seis nomes do inventário Shelter. A validação percorre também os níveis internos de .shelter-repair antes da retomada, promoção, limpeza e arquivamento. Se houver conteúdo desconhecido, preserve a pasta e faça uma cópia externa dos dados pessoais antes de qualquer intervenção manual. Nunca apague previous para destravar o launcher. Arquivos extras no destino impedem a troca. A limpeza de uma tentativa nova usa a lista de arquivos cuja criação exclusiva foi bem-sucedida. Em colisão, o arquivo preexistente permanece no lugar.
+
+Testes automatizados usam dados sintéticos em diretórios temporários. Comparam bytes de dez arquivos representando saves, configuração, mod, histórico e modos vizinhos no sucesso, repetição, falhas e recuperação. Exercitam também conteúdo extra durante a cópia, colisão e retomada com subpastas inesperadas. Não há migração, leitura ou backup automático do perfil real. O histórico guarda apenas o slot anterior. Mantém-se o limite de concorrência descrito acima.
+
+No aceite gráfico, use um perfil de teste independente. Compare o inventário e os hashes dos dados pessoais antes e depois do reparo, antes de iniciar o jogo novamente. Confirme a recusa com um mod de teste dentro do slot. Nunca faça testes destrutivos em saves reais.

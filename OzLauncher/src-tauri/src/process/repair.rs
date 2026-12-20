@@ -67,7 +67,32 @@ fn pinned(game: &GameProcess, pin: &str) -> Result<String> {
     game.checked_installation()?.1.ok_or_else(|| "Revisão ausente.".into())
 }
 
+// A partial copy may contain fewer payloads. No other subtree belongs to repair.
+fn check_work(work: &Path) -> Result<()> {
+    directory(work)?;
+    for entry in fs::read_dir(work).map_err(error)? {
+        let entry = entry.map_err(error)?;
+        let path = entry.path();
+        match entry.file_name().to_str() {
+            Some("previous") => inventory(&path)?,
+            Some("versions") => {
+                directory(&path)?;
+                for slot in fs::read_dir(&path).map_err(error)? {
+                    let slot = slot.map_err(error)?;
+                    if slot.file_name() != GameMode::Shelter.slot() {
+                        return Err("Outra pasta na preparação. Preserve os dados e revise a pasta.".into());
+                    }
+                    inventory(&slot.path())?;
+                }
+            }
+            _ => return Err("Pasta de reparo com dados desconhecidos. Revise manualmente.".into()),
+        }
+    }
+    Ok(())
+}
+
 fn archive(work: &Path) -> Result<String> {
+    check_work(work)?;
     let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map_err(|_| "Relógio inválido.")?.as_nanos();
     let dest = work.with_file_name(format!("shelter-history-{stamp}"));
     if present(&dest)? { return Err("Histórico já existente.".into()); }
@@ -75,14 +100,13 @@ fn archive(work: &Path) -> Result<String> {
     Ok(dest.display().to_string())
 }
 
-pub(super) fn copy_payload(from: &Path, to: &Path) -> io::Result<()> {
+pub(super) fn copy_payload(from: &Path, mut output: fs::File) -> io::Result<()> {
     let mut input = fs::File::open(from)?;
-    let mut output = fs::File::create_new(to)?;
     io::copy(&mut input, &mut output)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        let mode = if to.file_name().is_some_and(|s| s == "OzGame") { 0o700 } else { 0o600 };
+        let mode = if from.file_name().is_some_and(|s| s == "OzGame") { 0o700 } else { 0o600 };
         output.set_permissions(fs::Permissions::from_mode(mode))?;
     }
     output.sync_all()
@@ -103,7 +127,7 @@ impl GameProcess {
 
     pub(super) fn transaction(
         &self, pin: &str, confirmed: bool,
-        copy: impl Fn(&Path, &Path) -> io::Result<()>,
+        copy: impl Fn(&Path, fs::File) -> io::Result<()>,
         promote: impl Fn(&Path, &Path) -> io::Result<()>,
     ) -> Result<String> {
         if !confirmed || self.mode != GameMode::Shelter || self.child.is_some() || self.recovery_needed() {
@@ -123,16 +147,8 @@ impl GameProcess {
 
         // A previous process may have stopped between either rename and commit.
         if present(&work)? {
-            directory(&work)?;
-            for entry in fs::read_dir(&work).map_err(error)? {
-                let item = entry.map_err(error)?;
-                if !matches!(item.file_name().to_str(), Some("versions" | "previous")) {
-                    return Err("Pasta de reparo com dados desconhecidos. Revise manualmente.".into());
-                }
-                directory(&item.path())?;
-            }
+            check_work(&work)?;
             if present(&old)? {
-                inventory(&old)?;
                 if !present(&target)? {
                     fs::rename(&old, &target).map_err(error)?;
                     archive(&work)?;
@@ -173,23 +189,35 @@ impl GameProcess {
         }
 
         fs::create_dir(&work).map_err(error)?;
-        let prepare = || -> Result<()> {
+        let mut created = Vec::with_capacity(FILES.len());
+        let mut prepare = || -> Result<()> {
             fs::create_dir(work.join("versions")).map_err(error)?;
             fs::create_dir(&candidate).map_err(error)?;
             for name in FILES {
-                copy(&source.install_dir().join(name), &candidate.join(name)).map_err(error)?;
+                let destination = candidate.join(name);
+                let output = fs::File::create_new(&destination).map_err(error)?;
+                created.push(destination);
+                copy(&source.install_dir().join(name), output).map_err(error)?;
             }
+            check_work(&work)?;
+            if present(&old)? { return Err("Cópia anterior inesperada. Troca bloqueada.".into()); }
             pinned(&stage, &pin)?;
             inventory(&target)?;
             if self.recovery_needed() { return Err("Sessão pendente.".into()); }
             fs::rename(&target, &old).map_err(error)
         };
         if let Err(reason) = prepare() {
-            // Only discard files we created in this fresh staging directory.
-            for name in FILES { let _ = fs::remove_file(candidate.join(name)); }
+            // Never delete a pre-existing file after a create_new collision.
+            if check_work(&work).is_err() || present(&old)? {
+                return Err(format!("{reason} Preparação preservada para revisão."));
+            }
+            for path in created { let _ = fs::remove_file(path); }
             let _ = fs::remove_dir(&candidate);
             let _ = fs::remove_dir(work.join("versions"));
             let _ = fs::remove_dir(&work);
+            if present(&work)? {
+                return Err(format!("{reason} Há dados pendentes na pasta de reparo."));
+            }
             return Err(reason);
         }
         let install = promote(&candidate, &target).map_err(error)

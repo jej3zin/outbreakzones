@@ -131,6 +131,7 @@ export default function App() {
             <summary>{status.repair_pending ? "Retomar reparo" : "Reparar Shelter DEV"}</summary>
             <p>Feche o jogo. Coloque os seis arquivos verificados da mesma revisão nesta pasta local</p>
             <code>{status.repair_source}</code>
+            <p>O histórico guarda apenas a instalação anterior. Arquivos extras no slot bloqueiam a troca. Mantenha uma cópia separada dos saves, configurações e mods.</p>
             <p>Use o hash de SHA256SUMS.txt obtido de uma cópia confiável independente. O Launcher não autentica o publicador.</p>
             <label>SHA-256 do manifesto
               <input style={{ width: "100%", padding: 8 }} value={pin} disabled={busy}
