@@ -36,7 +36,7 @@ Primeiro incremento sugerido após revisão: regras de atribuição, elegibilida
 
 A instância de agricultura do perfil de tratamento cria sob demanda um único quadro de ordens por fazenda. A associação explícita é uma entrada interna de teste. A cena ainda não recruta ninguém. O quadro aceita IDs sequenciais a partir de 1, uma ordem pendente por civil e por célula, sem reservar estoque. Para limitar o histórico em memória, este protótipo recusa a ordem 4097. Revisar a retenção antes da integração persistente.
 
-Cada avanço explícito reavalia vínculo, ameaça, atividade regional, território, posição física, linha de interação, disponibilidade do terreno, limites e materiais. A execução usa a ordem de IDs e a mesma criação de cultivo do plantio manual. O teste move o trabalhador pelo registro real de civis. A escolha autônoma da rota, integração ao relógio, comandos de participação, UI e migração de saves continuam pendentes. Não ativar na cena com ordens voláteis.
+Cada avanço explícito reavalia vínculo, ameaça, atividade regional, território, posição física, linha de interação, disponibilidade do terreno, limites e materiais. A execução usa a ordem de IDs e a mesma criação de cultivo do plantio manual. No C01a o teste conduzia os passos do trabalhador. O C01b assume essa função no domínio. A integração ao relógio, comandos de participação, UI e migração de saves continuam pendentes. Não ativar na cena com ordens voláteis.
 
 Teste no diretório do repositório:
 
@@ -45,3 +45,14 @@ godot --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_
 ```
 
 A suíte inclui disputa pela última água, plantio manual concorrente, identidade da variedade, distância do jogador, suspensão regional, ameaça, saída, morte, abandono e repetição de ordens. A prova de schema 16 da mesma suíte continua restrita aos sistemas já integrados.
+
+## C01b — aproximação automática ao canteiro
+
+O quadro escolhe os passos do civil a cada avanço explícito. Quando falta acesso, a busca em largura procura um ponto de trabalho dentro da própria base, no térreo, com alcance e linha de interação livres e fora da área reservada ao canteiro. A validação final do plantio continua com a agricultura e o estoque. Um terceiro ocupando o terreno pode impedir o plantio mesmo após a chegada.
+
+- Ordem determinística de vizinhos: esquerda, cima, direita e baixo. A malha usa o passo de 8 pixels do registro. Uma passagem mais estreita ou desalinhada pode exigir uma malha mais fina em revisões futuras.
+- Até 12 expansões por trabalhador a cada avanço. O percurso é mantido em memória, com no máximo um passo por avanço. A geometria valida a aresta e o registro executa o deslocamento. O custo só pode ser aplicado em outro avanço, após a chegada.
+- A busca esgotada aguarda mudança de geometria, limites ou origem. Fechar ou abrir um portão invalida a rota. Fuga e descarga descartam o caminho. Fora do território, o trabalhador aguarda o retorno à área. Cancelamento elimina a rota da ordem.
+- A rota não integra o save. C01c deverá restaurar o estado da ordem e recalcular o percurso. A cena ainda não chama o quadro. Medir o custo com vários trabalhadores antes da ativação jogável.
+
+A suíte integrada constrói muro e portão com materiais reais da simulação, testa bloqueio, fechamento durante a caminhada, reabertura, ameaça durante o desvio, cancelamento, saída da base e chegada sem teleporte. O cenário H06k continua separado da prova de navegação.

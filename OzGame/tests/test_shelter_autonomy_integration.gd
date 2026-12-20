@@ -45,7 +45,7 @@ func walk_to(actors: RefCounted,target: Vector2i) -> bool:
 			return false
 	return false
 
-func fixture(day: int, community: bool = false) -> Dictionary:
+func fixture(day: int, community: bool = false, gate_test: bool = false) -> Dictionary:
 	var clock = Clock.new()
 	var actors = Registry.new()
 	var regions = Regions.new()
@@ -68,7 +68,9 @@ func fixture(day: int, community: bool = false) -> Dictionary:
 	check(survival.deposit(5,"food",1) and not survival.consume("seed_carrot"),"source accepts food; seeds not food")
 	check(walk_to(actors,Policy.SEED_SOURCE_PIXEL) and survival.deposit(4,"seed_carrot",1),"other source holds variety")
 	check(walk_to(actors,Vector2i(32,32)) and survival.deposit(1,"seed_corn",1),"original source holds variety")
-	check(walk_to(actors,TARGET) and bases.create_base(Rect2i(10,2,3,2)) == 1,"first base")
+	if gate_test:
+		check(walk_to(actors,Vector2i(96,80)) and survival.take(3,"wood",6) and survival.take(3,"stone",2) and survival.take(3,"scrap",2),"route materials")
+	check(walk_to(actors,Vector2i(336,112) if gate_test else TARGET) and bases.create_base(Rect2i(10,3,4,2) if gate_test else Rect2i(10,2,3,2)) == 1,"first base")
 	var upkeep: RefCounted = survival.create_maintenance(bases,site)
 	check(upkeep != null and sim.attach_maintenance(upkeep,survival) and upkeep.uses_crop_varieties(),"variety stock")
 	var grid: RefCounted = survival.create_power(bases)
@@ -80,7 +82,7 @@ func fixture(day: int, community: bool = false) -> Dictionary:
 	check(farm != null and not sim.tick_survival(Vector2i.ZERO,survival,Session.Activity.REST,true,false,false) and survival.snapshot() == before_tick,"H06k: unattached farm rejected")
 	check(sim.attach_agriculture(farm,survival),"farm attached")
 	if community:
-		return {"registry":actors,"survival":survival,"bases":bases,"maintenance":upkeep,"agriculture":farm}
+		return {"site":site,"registry":actors,"survival":survival,"bases":bases,"maintenance":upkeep,"agriculture":farm}
 	check(survival.transfer_base_stock(1,"water",3,true) and survival.transfer_base_stock(1,"seed",1,true),"water and generic seed")
 	var before: Dictionary = upkeep.snapshot()
 	check(not survival.plant_crop(1,A,"seed_carrot") and not survival.plant_crop(1,A,"unknown") and not survival.plant_crop(1,A,7) and upkeep.snapshot() == before,"wrong seed or type no debit")
@@ -179,7 +181,7 @@ func community_orders() -> void:
 	var farm: RefCounted = world["agriculture"]
 	var board: RefCounted = farm.planting_orders()
 	check(board != null and farm.planting_orders() == board,"one board per farm")
-	var first: int = actors.spawn_at(Vector2i(400,80))
+	var first: int = actors.spawn_at(Vector2i(392,80))
 	var second: int = actors.spawn_at(Vector2i(368,80))
 	check(first == 2 and second == 3,"two real civilians")
 	check(not board.enroll(1,1) and not board.enroll(1,99),"exclude player and unknown ID")
@@ -194,7 +196,7 @@ func community_orders() -> void:
 	check(board.view(1)["state"] == "assigned" and board.assign(1,1,first,B,"seed").is_empty(),"copy and conflicting replay")
 	check(board.assign(2,1,first,B,"seed").is_empty() and board.assign(2,1,second,A,"seed").is_empty(),"one worker and cell")
 	board.advance()
-	check(board.view(1)["state"] == "access" and stock.snapshot() == initial,"nearby player cannot lend reach")
+	check(board.view(1)["state"] == "walking" and actors.actor_view(first)["pixel"] == Vector2i(384,80) and stock.snapshot() == initial,"nearby player cannot lend reach")
 	check(actors.set_threat(first,true),"threat")
 	board.advance()
 	check(board.view(1)["state"] == "threat" and stock.snapshot() == initial,"flight before work")
@@ -204,8 +206,7 @@ func community_orders() -> void:
 	check(actors.sync_active(Vector2i.ZERO) and not board.assign(2,1,second,B,"seed").is_empty(),"reactivate")
 	check(not board.assign(1,1,first,A,"seed").is_empty() and board.assign(3,1,second,C,"seed").is_empty(),"original request is idempotent")
 	check(walk_to(actors,Vector2i(464,80)) and not bases.can_access_stock(1),"owner away")
-	for i in range(8):
-		check(actors.move_step(first,Vector2i(-8,0)),"worker step")
+	check(actors.actor_view(first)["pixel"] == Vector2i(384,80),"no movement while fleeing or unloaded")
 	board.advance()
 	check(board.view(1)["state"] == "done" and farm.has_plot(A),"worker access independent of owner")
 	check(board.view(2)["state"] == "materials" and not farm.has_plot(B),"last water contention")
@@ -245,7 +246,90 @@ func community_player_race() -> void:
 	check(board.view(2)["state"] == "done" and farm.plot_view(B)["seed_id"] == "seed_corn","actual seed preserved")
 	check(stock.stock_view(1)["counts"].is_empty(),"corn charged once")
 
+func community_gate_route() -> void:
+	var world := fixture(14,true,true)
+	var actors: RefCounted = world["registry"]
+	var survival: RefCounted = world["survival"]
+	var site: RefCounted = world["site"]
+	var stock: RefCounted = world["maintenance"]
+	var farm: RefCounted = world["agriculture"]
+	var board: RefCounted = farm.planting_orders()
+	var gate := Vector3i(11,4,0)
+	check(survival.build_shelter(site,B,"wall"),"real wall")
+	check(walk_to(actors,Vector2i(336,144)) and survival.build_shelter(site,gate,"gate"),"closed gate")
+	check(survival.transfer_base_stock(1,"seed",1,true) and survival.transfer_base_stock(1,"water",1,true),"route stock")
+	var initial: Dictionary = stock.snapshot()
+	var start := Vector2i(432,112)
+	var worker: int = actors.spawn_at(start)
+	check(board.enroll(1,worker) and not board.assign(1,1,worker,A,"seed").is_empty(),"order behind wall")
+	for _i in range(12):
+		board.advance()
+	check(board.view(1)["state"] == "blocked" and actors.actor_view(worker)["pixel"] == start and stock.snapshot() == initial,"no bypass outside claim")
+	check(survival.set_shelter_gate(site,gate,true),"open route")
+	for _i in range(12):
+		board.advance()
+		if board.view(1)["state"] == "walking":
+			break
+	var before: Vector2i = actors.actor_view(worker)["pixel"]
+	check(before != start and stock.snapshot() == initial,"no debit on first step")
+	check(survival.set_shelter_gate(site,gate,false),"shut gate during approach")
+	for _i in range(12):
+		board.advance()
+	check(board.view(1)["state"] == "blocked" and actors.actor_view(worker)["pixel"] == before and stock.snapshot() == initial,"invalidate old route")
+	check(survival.set_shelter_gate(site,gate,true),"reopen route")
+	for _i in range(12):
+		board.advance()
+		if board.view(1)["state"] == "walking":
+			break
+	check(board.view(1)["state"] == "walking" and actors.set_threat(worker,true),"threat during detour")
+	before = actors.actor_view(worker)["pixel"]
+	board.advance()
+	check(board.view(1)["state"] == "threat" and actors.actor_view(worker)["pixel"] == before and stock.snapshot() == initial,"suspend route on threat")
+	check(actors.set_threat(worker,false),"clear threat during detour")
+	var detour := false
+	for _i in range(48):
+		board.advance()
+		var after: Vector2i = actors.actor_view(worker)["pixel"]
+		var delta := after-before
+		check(absi(delta.x)+absi(delta.y) <= 8 and site.can_step(before,delta,0),"one legal step")
+		if after.y >= 128 and after.x < 384:
+			detour = true
+		if board.view(1)["state"] == "done":
+			break
+		check(stock.snapshot() == initial and not farm.has_plot(A),"no cost during navigation")
+		before = after
+	check(detour and farm.has_plot(A) and stock.stock_view(1)["counts"].is_empty(),"detour and exact cost")
+	check(board.view(1)["state"] == "done" and actors.actor_view(1)["pixel"] == Vector2i(336,144),"owner unchanged")
+
+func community_cancel_route() -> void:
+	var world := fixture(14,true)
+	var actors: RefCounted = world["registry"]
+	var survival: RefCounted = world["survival"]
+	var stock: RefCounted = world["maintenance"]
+	var farm: RefCounted = world["agriculture"]
+	var board: RefCounted = farm.planting_orders()
+	var worker: int = actors.spawn_at(Vector2i(408,80))
+	check(board.enroll(1,worker) and not board.assign(1,1,worker,A,"seed").is_empty(),"cancel route setup")
+	check(survival.transfer_base_stock(1,"seed",1,true) and survival.transfer_base_stock(1,"water",1,true),"cancel route stock")
+	var initial: Dictionary = stock.snapshot()
+	board.advance()
+	check(board.view(1)["state"] == "walking" and board.cancel(1),"cancel in flight")
+	var stopped: Vector2i = actors.actor_view(worker)["pixel"]
+	for _i in range(8):
+		board.advance()
+	check(actors.actor_view(worker)["pixel"] == stopped and stock.snapshot() == initial and not farm.has_plot(A),"cancelled route cannot act")
+	check(not board.assign(2,1,worker,A,"seed").is_empty(),"reassign after cancellation")
+	check(actors.move_step(worker,Vector2i(8,0)) and actors.move_step(worker,Vector2i(8,0)),"external move outside claim")
+	board.advance()
+	check(board.view(2)["state"] == "outside" and stock.snapshot() == initial,"no route outside claim")
+	check(actors.move_step(worker,Vector2i(-8,0)),"reenter claim")
+	for _i in range(12):
+		board.advance()
+	check(board.view(2)["state"] == "done" and farm.has_plot(A) and stock.stock_view(1)["counts"].is_empty(),"resume from actual position")
+
 func _initialize() -> void:
+	community_cancel_route()
+	community_gate_route()
 	community_orders()
 	community_player_race()
 	var start_usec: int = Time.get_ticks_usec()

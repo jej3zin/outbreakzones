@@ -1,5 +1,6 @@
 extends RefCounted
-## C01a. One board per farm. Only the trusted participation adapter calls enroll.
+## C01b. One board per farm. Only the trusted participation adapter calls enroll.
+const Route = preload("res://shelter/worker_route.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const MAX_ORDERS := 4096
@@ -8,6 +9,7 @@ var _actors: RefCounted
 var _bases: RefCounted
 var _members := {}
 var _orders := {}
+var _routes := {}
 var _pending: Array[int] = []
 
 func _init(farm: RefCounted, actors: RefCounted, bases: RefCounted) -> void:
@@ -61,6 +63,7 @@ func is_current(row: Dictionary) -> bool:
 func _finish(id: int, state: String) -> void:
 	_orders[id]["state"] = state
 	_pending.erase(id)
+	_routes.erase(id)
 
 func cancel(id: int) -> bool:
 	if id not in _pending or not _bases.can_access_stock(_orders[id]["base"]):
@@ -69,7 +72,7 @@ func cancel(id: int) -> bool:
 	return true
 
 # The caller supplies neither actor coordinates nor a successful action flag.
-# The synchronous commit is ordered by accepted ID. No movement or catch-up here.
+# The synchronous commit is ordered by accepted ID. At most one physical step per worker.
 func advance() -> void:
 	var farm: RefCounted = _farm.get_ref()
 	if farm == null or not farm._aligned():
@@ -85,11 +88,20 @@ func advance() -> void:
 		if not farm._worker_target(row["base"],row["cell"]):
 			_finish(id,"invalid")
 		elif worker not in active:
+			_routes.erase(id)
 			row["state"] = "inactive"
 		elif _actors.actor_view(worker)["state"] == Registry.State.FLEE:
+			_routes.erase(id)
 			row["state"] = "threat"
 		else:
 			var state: String = farm._commit_order(self,row)
+			if state == "access":
+				if not _routes.has(id):
+					_routes[id] = Route.new()
+				var bounds: Rect2i = _bases.base_view(row["base"])["bounds"]
+				state = _routes[id].approach(_actors,farm._site,bounds,worker,row["cell"])
+			else:
+				_routes.erase(id)
 			if state in ["done","invalid"]:
 				_finish(id,state)
 			else:
