@@ -1,6 +1,6 @@
 # Shelter H06 comunitário — C01 · Plantio delegado
 
-Direção aprovada para desenvolvimento após H07b. O incremento C01a exercita o domínio em testes. A cena jogável e o formato de save ainda não incorporam as ordens. Critérios de origem em [H07](SHELTER_RELEASE_0_5_0.md).
+Direção aprovada para desenvolvimento após H07b. C01d conecta as ordens à cena Shelter DEV e usa o formato 17 após o primeiro vínculo. Critérios de origem em [H07](SHELTER_RELEASE_0_5_0.md).
 
 ## Experiência proposta
 
@@ -65,4 +65,20 @@ Formato binário em ordem little-endian com cabeçalho de 24 bytes (magic, schem
 
 A restauração valida o conjunto antes da troca da cena. Vínculos ativos exigem base reivindicada e civil válido. Ordens pendentes precisam de vínculo, alvo livre e exclusividade de trabalhador e célula. Ordens terminais persistem para impedir reaplicação, mesmo após saída do participante ou colheita. A proteção contra repetição vale dentro da geração restaurada. Continua o limite provisório de 4096 ordens por quadro, inclusive as terminais.
 
-Testes em diretórios descartáveis: leitura da geração 16, retomada em caminhada, bloqueio por portão, reposição de água, repetição após conclusão, recusa de dados inválidos, versão futura, arquivo truncado e recuperação da geração anterior. A suíte test_shelter_treatment_scene.gd usa os manipuladores da cena em modo headless para conferir F5/F9 junto de um tratamento em andamento. O teste injeta a atribuição pelo domínio. A interface de delegação, o agendamento de avanços e o aceite gráfico dependem das etapas seguintes.
+Testes em diretórios descartáveis: leitura da geração 16, retomada em caminhada, bloqueio por portão, reposição de água, repetição após conclusão, recusa de dados inválidos, versão futura, arquivo truncado e recuperação da geração anterior. A suíte test_shelter_treatment_scene.gd usa os manipuladores da cena em modo headless para conferir F5/F9 junto de um tratamento em andamento. C01d testa também a população original, a fila de teclado e o agendamento da cena.
+
+## C01d — comunidade na cena Shelter DEV
+
+F6 alterna o painel. A seleção é local e temporária. F7 percorre participantes e civis disponíveis dentro da base. F8 confirma o vínculo de trabalho no protótipo. Não há recrutamento automático ou negociação social. Del desfaz o vínculo e invalida a ordem pendente. C troca a semente. F10 confirma a célula do cursor. Backspace cancela a última ordem pendente do civil selecionado. Fechar o painel não cancela o trabalho.
+
+As quadras iniciais com civis não têm solo cultivável. Com o painel aberto, B cria uma base de 8×4 células incluindo a quadra imediatamente a leste. Sobreposição continua proibida. Com o painel fechado, B mantém a criação de 4×4. Bases existentes preservam seus limites.
+
+A execução no relógio da cena usa um passo a cada seis ticks. A fuga tem prioridade. O destino de rotina fica suspenso durante a tarefa. Entre passos, a cena invalida alvos e vínculos perdidos antes de salvar. O painel mostra a última ordem por trabalhador. O alcance da rota e o estoque são revalidados na execução.
+
+## C01e — aceite físico Linux pendente
+
+1. Em perfil descartável, colete com G perto de (1,1) e (1,2) até ter duas sementes comuns e uma água. Evite os infectados. Use F6 para ver a posição em células.
+2. Em (5,2), com F6 aberto, use B. F7 seleciona um civil em rotina e F8 confirma. Aponte para (10,3) ou outra célula cultivável dentro da base. Confirme o custo antes de F10.
+3. Sem insumos na base, aguarde a indicação de falta. Salve com F5, cancele com Backspace, restaure com F9. Reabra o painel e selecione o membro com F7. Confira a retomada.
+4. Use 7 para selecionar seed e 8 duas vezes para depositar. Selecione water e deposite uma unidade. Confira um canteiro, uma semente e zero água no estoque. Repita F5/F9 e confira que nada duplicou. Del encerra o vínculo.
+5. Em outro bloco livre com F6 fechado, confirme que B mantém a base tradicional. Verifique também a legibilidade do painel e os controles no teclado físico.

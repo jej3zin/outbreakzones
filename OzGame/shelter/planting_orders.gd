@@ -9,8 +9,30 @@ var _actors: RefCounted
 var _bases: RefCounted
 var _members := {}
 var _orders := {}
+var _latest := {}
+
 var _routes := {}
 var _pending: Array[int] = []
+
+func members_at(base: int) -> Array[int]:
+	var result: Array[int] = []
+	for worker in _members:
+		if _members[worker] == base:
+			result.append(worker)
+	result.sort()
+	return result
+
+func member_base(worker: int) -> int:
+	return _members.get(worker,0)
+
+func latest(worker: int) -> Dictionary:
+	return view(_latest.get(worker,0))
+
+func next_id() -> int:
+	return _orders.size()+1
+
+func busy(worker: int) -> bool:
+	return _latest.get(worker,0) in _pending
 
 func _init(farm: RefCounted, actors: RefCounted, bases: RefCounted) -> void:
 	_farm = weakref(farm)
@@ -53,6 +75,7 @@ func assign(id: int, base: int, worker: int, cell: Vector3i, seed_id: String) ->
 		if _orders[other]["worker"] == worker or _orders[other]["cell"] == cell:
 			return {}
 	_orders[id] = {"id":id,"base":base,"worker":worker,"cell":cell,"seed":seed_id,"state":"assigned"}
+	_latest[worker] = id
 	_pending.append(id)
 	return view(id)
 
@@ -73,7 +96,7 @@ func cancel(id: int) -> bool:
 
 # The caller supplies neither actor coordinates nor a successful action flag.
 # The synchronous commit is ordered by accepted ID. At most one physical step per worker.
-func advance() -> void:
+func advance(step_due: bool = true) -> void:
 	var farm: RefCounted = _farm.get_ref()
 	if farm == null or not farm._aligned():
 		return
@@ -81,12 +104,16 @@ func advance() -> void:
 		var actor: Dictionary = _actors.actor_view(worker)
 		if actor.is_empty() or actor["state"] in [Registry.State.DEAD,Registry.State.TRANSFORMED] or not _bases.base_view(_members[worker]).get("claimed",false):
 			leave(worker)
-	var active: Array = _actors.active_ids()
+	if _pending.is_empty():
+		return
+	var active: Array = _actors.active_ids() if step_due else []
 	for id in _pending.duplicate():
 		var row: Dictionary = _orders[id]
 		var worker: int = row["worker"]
 		if not farm._worker_target(row["base"],row["cell"]):
 			_finish(id,"invalid")
+		elif not step_due:
+			continue
 		elif worker not in active:
 			_routes.erase(id)
 			row["state"] = "inactive"
@@ -174,6 +201,8 @@ func restore_new(data: Dictionary) -> bool:
 			pending.append(row["id"])
 		orders[row["id"]] = row.duplicate(true)
 	_members = members
+	for row in data["orders"]:
+		_latest[row["worker"]] = row["id"]
 	_orders = orders
 	_pending = pending
 	return true

@@ -67,6 +67,8 @@ func _civilian_cycle() -> void:
 			registry.steer(id, views[nearest]["pixel"])
 		else:
 			# Provisional road waypoint on ground; upstairs actors idle.
+			if _agriculture != null and _agriculture.has_community_board() and _agriculture.planting_orders().busy(id):
+				continue
 			if actor["floor"] == 0:
 				var chunk: Vector2i = actor["chunk"]
 				var offset := Vector2i(80 + (int(id) % 4) * 40, 32)

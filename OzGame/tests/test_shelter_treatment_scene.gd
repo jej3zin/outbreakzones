@@ -99,6 +99,20 @@ func _run() -> void:
 	var directory := ProjectSettings.globalize_path("user://oz-treatment-scene-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
 	var store = Store.new(directory,Codec)
 	scene.set("_outbreak_store",store)
+	# Check an unmodified spawn and a community 8x4 claim, without injecting a worker.
+	check(walk_to(scene,Vector2i(160,80)) and scene._shelter_command(KEY_F6,Vector3i.ZERO) and scene._base_command(KEY_B),"community claim")
+	var plot := Vector3i(10,3,0)
+	for key in [KEY_F7,KEY_F8,KEY_F10]:
+		check(scene._shelter_command(key,plot),"default population command %d" % key)
+	var first: int = scene.get("_worker")
+	var fresh: RefCounted = scene.get("_agriculture").planting_orders()
+	for i in range(360):
+		scene._physics_process(0.0)
+	check(fresh.busy(first) and fresh.latest(first).get("state") == "materials","default worker reaches plot")
+	var held: Vector2i = scene.simulation().registry.actor_view(first)["pixel"]
+	for i in range(24):
+		scene._physics_process(0.0)
+	check(scene.simulation().registry.actor_view(first)["pixel"] == held,"no routine drift during assignment")
 	var historical: Dictionary = wet_state()
 	check(not historical.is_empty() and scene.restore_play_state(historical),"restore paid wet fixture")
 	if historical.is_empty():
@@ -163,9 +177,23 @@ func _run() -> void:
 	check(not scene.player_dead() and scene.capture_play_state() == saved,"reload pending from death")
 	check(walk_to(scene,Vector2i(336,80)) and scene.get("_bases").create_base(Rect2i(10,2,3,2)) == 2,"community base")
 	var worker: int = scene.simulation().registry.spawn_at(Vector2i(408,80))
+	var target := Vector3i(10,3,0)
+	check(not queue_key(scene,KEY_F10),"closed panel ignores assignment")
+	for key in [KEY_F6,KEY_F7]:
+		check(queue_key(scene,key),"queue community key")
+		scene._physics_process(0.0)
+	check(scene.get("_worker") == worker and scene.capture_play_state()["schema"] == 16,"select without enrollment")
+	check(not scene._shelter_command(KEY_F10,target) and scene._community_text().contains("Custo"),"cost before explicit enrollment")
+	check(queue_key(scene,KEY_F8),"bind key")
+	scene._physics_process(0.0)
 	var board: RefCounted = scene.get("_agriculture").planting_orders()
-	check(board.enroll(2,worker) and not board.assign(1,2,worker,Vector3i(10,3,0),"seed").is_empty(),"scene enrollment")
-	board.advance()
+	check(board.member_base(worker) == 2 and queue_key(scene,KEY_F10),"explicit bind and queue order")
+	scene.get("_shelter_pending")["cell"] = target
+	for i in range(12):
+		scene._physics_process(0.0)
+		if board.view(1).get("state") == "walking":
+			break
+	check(board.latest(worker).get("state") == "walking" and scene._community_text().contains("a caminho"),"runtime starts walking")
 	scene._handle_save_action("save")
 	var pending: Dictionary = scene.capture_play_state()
 	check(pending.get("schema") == 17 and store.load_latest().get("state") == pending,"F5 community and treatment together")
@@ -173,11 +201,23 @@ func _run() -> void:
 		var invalid := pending.duplicate(true)
 		invalid["community"]["orders"][0]["worker"] = 1
 		check(not scene.restore_play_state(invalid) and scene.capture_play_state() == pending,"invalid actor keeps live scene intact")
-		check(board.cancel(1),"change after save")
+		check(scene._shelter_command(KEY_BACKSPACE,target) and board.view(1)["state"] == "cancelled","cancel via panel")
 		scene._handle_save_action("load")
 		body.set_physics_process(false)
 		check(scene.capture_play_state() == pending and scene.get("_agriculture").planting_orders().view(1).get("state") == "walking","F9 restores walking worker")
 		check(scene.get("_agriculture").treatment_status(1) == "tratando","pending treatment preserved")
+		check(not scene.get("_community_open") and scene.get("_worker") == 0,"load clears panel selection")
+		board = scene.get("_agriculture").planting_orders()
+		for i in range(120):
+			scene._physics_process(0.0)
+		check(board.view(1)["state"] == "materials","wait for local resources")
+		survival = scene.get("_survival")
+		check(walk_to(scene,Policy.SEED_SOURCE_PIXEL) and survival.take(4,"seed",2) and walk_to(scene,Vector2i(32,32)) and survival.take(1,"water",1),"collect resources")
+		check(walk_to(scene,Vector2i(336,80)) and survival.transfer_base_stock(2,"seed",2,true) and survival.transfer_base_stock(2,"water",1,true),"resupply")
+		for i in range(18):
+			scene._physics_process(0.0)
+		check(board.view(1)["state"] == "done" and not scene.get("_agriculture").plot_view(target).is_empty() and scene.get("_maintenance").stock_view(2)["counts"] == {"seed":1},"one debit and one plot")
+		check(scene._shelter_command(KEY_F6,target) and scene._shelter_command(KEY_F7,target) and scene._shelter_command(KEY_DELETE,target) and not board.member_base(worker),"leave via panel")
 	scene.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)
