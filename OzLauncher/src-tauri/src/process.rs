@@ -1,3 +1,4 @@
+mod repair;
 use serde::{Deserialize, Serialize};
 use crate::lifecycle;
 use sha2::{Digest, Sha256};
@@ -27,6 +28,8 @@ pub struct GameStatus {
     pub pid: Option<u32>,
     pub run_id: Option<String>,
     pub installation_error: Option<String>,
+    pub repair_pending: bool,
+    pub repair_source: String,
     pub install_path: String,
     pub diagnostics_path: String,
     pub recovery_marker: String,
@@ -98,7 +101,7 @@ impl GameProcess {
         Ok(executable)
     }
 
-    // Hashes are checked on launch, not on the 750 ms status poll. The
+    // Hashes are checked on launch or explicit diagnosis, not on the 750 ms status poll. The
     // manifest is local DEV evidence, not an authenticated signature.
     fn digest_file(path: &Path) -> Result<String, String> {
         let mut file = fs::File::open(path).map_err(|_| "Arquivo indisponível para verificar hash.".to_string())?;
@@ -121,7 +124,7 @@ impl GameProcess {
         Ok(text)
     }
 
-    fn verify_preview_integrity(&self) -> Result<(), String> {
+    fn verify_preview_integrity(&self) -> Result<String, String> {
         let root = self.data_root.canonicalize().map_err(|_| "Diretório de dados indisponível.".to_string())?;
         let exe = if cfg!(windows) { "OzGame.exe" } else { "OzGame" };
         let mut expected = vec![exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"];
@@ -169,7 +172,28 @@ impl GameProcess {
                 return Err("Identidade ou revisão do preview Shelter incompatível.".into());
             }
         }
-        Ok(())
+        Ok(revision.to_owned())
+    }
+
+    // Foundation has no DEV manifest. Both paths enforce identical launch checks.
+    fn checked_installation(&self) -> Result<(PathBuf, Option<String>), String> {
+        let executable = self.validated_executable()?;
+        let revision = match self.mode {
+            GameMode::Foundation => None,
+            _ => Some(self.verify_preview_integrity()?),
+        };
+        Ok((executable, revision))
+    }
+
+    pub fn diagnose(&self, mode: GameMode) -> Result<Option<String>, String> {
+        if self.mode != mode {
+            return Err("Modo alterado. Repita a verificação.".into());
+        }
+        if self.child.is_some() || self.recovery_needed() {
+            return Err("Feche OzGame e resolva qualquer recuperação antes de verificar.".into());
+        }
+        if self.repair_pending() { return Err("Retome o reparo pendente.".into()); }
+        self.checked_installation().map(|(_, revision)| revision)
     }
 
     fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
@@ -218,6 +242,8 @@ impl GameProcess {
             phase, mode: self.mode, exit_code: self.exit_code, pid: self.child.as_ref().map(Child::id),
             run_id: self.child.as_ref().map(|_| self.generation.to_string()),
             installation_error,
+            repair_pending: self.repair_pending(),
+            repair_source: self.data_root.join("repair-source/versions/shelter-dev").display().to_string(),
             install_path: self.executable().display().to_string(),
             diagnostics_path: self.data_root.join("launcher-events.log").display().to_string(),
             recovery_marker: lifecycle::marker(&self.data_root).display().to_string(),
@@ -264,8 +290,8 @@ impl GameProcess {
     // Only the backend chooses executable and user arguments.
     // Engine arguments are an internal test seam, never accepted from IPC.
     fn game_command(&self, engine_args: &[&str]) -> Result<Command, String> {
-        let executable = self.validated_executable()?;
-        if self.mode != GameMode::Foundation { self.verify_preview_integrity()?; }
+        if self.repair_pending() { return Err("Retome o reparo pendente.".into()); }
+        let (executable, _) = self.checked_installation()?;
         let directory = executable.parent().ok_or("Diretório inválido.")?;
         let mut command = Command::new(&executable);
         command.current_dir(directory).args(engine_args);
@@ -384,6 +410,238 @@ mod tests {
             manifest.push_str(&format!("{}  {name}\n", GameProcess::digest_file(&folder.join(name)).unwrap()));
         }
         fs::write(folder.join("SHA256SUMS.txt"), manifest).unwrap();
+    }
+
+    fn repair_fixture() -> (Temp, GameProcess, GameProcess, String) {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.mode = GameMode::Shelter;
+        let mut source = GameProcess::new(temp.0.join("repair-source"));
+        source.mode = GameMode::Shelter;
+        install_fixture(&game);
+        install_fixture(&source);
+        let pin = GameProcess::digest_file(&source.install_dir().join("SHA256SUMS.txt")).unwrap();
+        fs::write(game.install_dir().join("OzGame.pck"), b"damaged").unwrap();
+        (temp, game, source, pin)
+    }
+
+    // Synthetic files only. No test resolves a real user profile.
+    fn user_data(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+        let mut sentinels = Vec::new();
+        for (i, name) in [
+            "user/shelter-play/v1/outbreak-00000001.ozsave",
+            "user/shelter-play/v1/outbreak-00000002.ozsave",
+            "user/survival-play/v1/slot.ozsave",
+            "config/settings.cfg", "mods/local/content.pck",
+            "versions/shelter-history-1/previous/OzGame.pck",
+            "versions/foundation/OzGame.pck", "versions/world-dev/OzGame.pck",
+            "versions/outbreak-dev/OzGame.pck", "versions/survival-dev/OzGame.pck",
+        ].iter().enumerate() {
+            let file = root.join(name);
+            let bytes = vec![0, i as u8, 255, 13, 10];
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, &bytes).unwrap();
+            sentinels.push((file, bytes));
+        }
+        sentinels
+    }
+
+    fn assert_preserved(files: &[(PathBuf, Vec<u8>)]) {
+        for (path, bytes) in files {
+            assert_eq!(&fs::read(path).unwrap(), bytes, "{}", path.display());
+        }
+    }
+
+    #[test]
+    fn repair_preserves_profiles_through_success_and_repeat() {
+        let (temp, game, _, pin) = repair_fixture();
+        let files = user_data(&temp.0);
+        for _ in 0..2 {
+            game.repair_shelter(&pin, true).unwrap();
+            assert_preserved(&files);
+        }
+    }
+
+    #[test]
+    fn repair_blocks_foreign_data_before_recovery_or_archive() {
+        for name in ["versions/mods/test.pck", "versions/shelter-dev/settings.cfg",
+                     "versions/shelter-dev/saves/test.ozsave", "previous/mods/data.pck"] {
+            let (_temp, game, _, pin) = repair_fixture();
+            let work = game.repair_work();
+            fs::create_dir(&work).unwrap();
+            fs::rename(game.install_dir(), work.join("previous")).unwrap();
+            let file = work.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(&file, b"personal").unwrap();
+            assert!(game.repair_shelter(&pin, true).is_err());
+            assert!(game.repair_pending());
+            assert!(!game.install_dir().exists());
+            assert_eq!(fs::read(file).unwrap(), b"personal");
+            assert_eq!(fs::read(work.join("previous/OzGame.pck")).unwrap(), b"damaged");
+        }
+    }
+
+    #[test]
+    fn repair_never_cleans_up_a_colliding_payload() {
+        let (_temp, game, _, pin) = repair_fixture();
+        let collision = game.repair_work().join("versions/shelter-dev/OzGame.pck");
+        let result = game.transaction(&pin, true, |from, output| {
+            fs::write(&collision, b"personal")?;
+            repair::copy_payload(from, output)
+        }, |_, _| panic!("unexpected promotion"));
+        assert!(result.is_err());
+        assert_eq!(fs::read(collision).unwrap(), b"personal");
+        assert!(game.repair_pending());
+        assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
+    }
+
+    #[test]
+    fn repair_rechecks_mod_added_during_copy() {
+        let (_temp, game, _, pin) = repair_fixture();
+        let file = game.install_dir().join("custom.pck");
+        let result = game.transaction(&pin, true, |from, output| {
+            if from.ends_with("SHA256SUMS.txt") { fs::write(&file, b"personal")?; }
+            repair::copy_payload(from, output)
+        }, |_, _| panic!("unexpected promotion"));
+        assert!(result.is_err());
+        assert_eq!(fs::read(file).unwrap(), b"personal");
+        assert!(!game.repair_pending());
+    }
+
+    #[test]
+    fn repair_preserves_previous_and_other_data() {
+        let (temp, game, _, pin) = repair_fixture();
+        let other = GameProcess::new(temp.0.clone());
+        install_fixture(&other);
+        fs::write(temp.0.join("save"), b"save").unwrap();
+        game.repair_shelter(&pin, true).unwrap();
+        assert!(game.diagnose(GameMode::Shelter).is_ok());
+        assert_eq!(fs::read(other.executable()).unwrap(), b"fixture binary");
+        assert_eq!(fs::read(temp.0.join("save")).unwrap(), b"save");
+        let history = fs::read_dir(temp.0.join("versions")).unwrap().flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("shelter-history-")).unwrap();
+        assert_eq!(fs::read(history.path().join("previous/OzGame.pck")).unwrap(), b"damaged");
+        assert!(game.repair_shelter(&pin, true).unwrap().contains("Nenhuma"));
+        assert!(!game.repair_pending());
+    }
+
+    #[test]
+    fn repair_fails_closed_before_swap() {
+        let (temp, mut game, source, pin) = repair_fixture();
+        assert!(game.repair_shelter(&pin, false).is_err());
+        assert!(game.repair_shelter(&"0".repeat(64), true).is_err());
+        game.mode = GameMode::World;
+        assert!(game.repair_shelter(&pin, true).is_err());
+        game.mode = GameMode::Shelter;
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        lifecycle::release(&temp.0).unwrap();
+        let extra = game.install_dir().join("mod");
+        fs::write(&extra, b"mine").unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        assert_eq!(fs::read(&extra).unwrap(), b"mine");
+        fs::remove_file(extra).unwrap();
+        fs::write(source.install_dir().join("OzGame.pck"), b"bad").unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
+        assert!(!game.repair_pending());
+    }
+
+    #[test]
+    fn repair_rolls_back_write_swap_and_verification_failures() {
+        let (_temp, game, _, pin) = repair_fixture();
+        let files = user_data(&_temp.0);
+        for fault in 0..4 {
+            assert_preserved(&files);
+            let result = game.transaction(&pin, true, |from, to| {
+                if fault == 0 && from.ends_with("OzGame.pck") {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                if fault == 1 && from.ends_with("OzGame.pck") {
+                    return to.set_len(3);
+                }
+                repair::copy_payload(from, to)?;
+                Ok(())
+            }, |from, to| {
+                if fault == 2 { return Err(io::Error::other("swap")); }
+                fs::rename(from, to)?;
+                if fault == 3 { fs::write(to.join("OzGame.pck"), b"bad")?; }
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_preserved(&files);
+            assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
+            assert!(!game.repair_pending());
+        }
+    }
+
+    #[test]
+    fn repair_resumes_both_rename_boundaries() {
+        for promoted in [false, true] {
+            let (_temp, game, _, pin) = repair_fixture();
+            let files = user_data(&_temp.0);
+            let work = game.repair_work();
+            fs::create_dir(&work).unwrap();
+            fs::rename(game.install_dir(), work.join("previous")).unwrap();
+            if promoted { install_fixture(&game); }
+            assert!(game.game_command(&[]).is_err());
+            game.repair_shelter(&pin, true).unwrap();
+            assert!(!game.repair_pending());
+            assert_eq!(game.diagnose(GameMode::Shelter).is_ok(), promoted);
+            assert_preserved(&files);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_refuses_linked_source() {
+        let (temp, game, source, pin) = repair_fixture();
+        fs::rename(&source.data_root, temp.0.join("real")).unwrap();
+        std::os::unix::fs::symlink(temp.0.join("real"), &source.data_root).unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        assert!(!game.repair_pending());
+    }
+
+    #[test]
+    fn manual_diagnosis_checks_each_slot_without_launching() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        for mode in [GameMode::Foundation, GameMode::World, GameMode::Outbreak,
+                     GameMode::Survival, GameMode::Shelter] {
+            game.select_mode(mode).unwrap();
+            assert!(game.diagnose(mode).is_err());
+            install_fixture(&game);
+            let expected = (mode != GameMode::Foundation).then(|| "a".repeat(40));
+            assert_eq!(game.diagnose(mode).unwrap(), expected);
+            let pack = game.install_dir().join("OzGame.pck");
+            if mode != GameMode::Foundation {
+                fs::write(&pack, b"changed").unwrap();
+                assert!(game.diagnose(mode).unwrap_err().contains("OzGame.pck"));
+                assert!(game.game_command(&[]).is_err());
+                assert_eq!(fs::read(&pack).unwrap(), b"changed");
+            }
+            fs::remove_file(pack).unwrap();
+            assert!(game.diagnose(mode).is_err());
+            assert!(game.child.is_none());
+            assert!(!lifecycle::pending(&temp.0).unwrap());
+        }
+    }
+
+    #[test]
+    fn manual_diagnosis_respects_session_and_mode() {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        install_fixture(&game);
+        assert!(game.diagnose(GameMode::Shelter).is_err());
+        game.spawn_command(fixture("long")).unwrap();
+        let token = game.status().unwrap().run_id.unwrap();
+        assert!(game.diagnose(GameMode::Foundation).is_err());
+        game.force_stop(&token).unwrap();
+        until_exited(&mut game);
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.diagnose(GameMode::Foundation).is_err());
+        assert!(lifecycle::pending(&temp.0).unwrap());
+        lifecycle::release(&temp.0).unwrap();
     }
 
     #[test]
@@ -677,6 +935,48 @@ mod tests {
         ]);
     }
 
+    // Exercise the same backend as the UI against disposable copies of the
+    // verified native preview. Never write to the downloaded export.
+    fn exercise_export_repair(game: &GameProcess, source: &Path) -> String {
+        let reference = source.join("SHA256SUMS.txt");
+        let pin = GameProcess::digest_file(&reference).unwrap();
+        let revision = game.diagnose(GameMode::Shelter).unwrap().unwrap();
+        let cache = game.data_root.join("repair-source/versions/shelter-dev");
+        fs::create_dir_all(&cache).unwrap();
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            assert!(entry.file_type().unwrap().is_file());
+            fs::copy(entry.path(), cache.join(entry.file_name())).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(cache.join("OzGame"), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let pack = game.install_dir().join("OzGame.pck");
+        let original = GameProcess::digest_file(&source.join("OzGame.pck")).unwrap();
+        assert_eq!(GameProcess::digest_file(&pack).unwrap(), original);
+        fs::write(&pack, b"R5 damaged copy").unwrap();
+        assert!(game.diagnose(GameMode::Shelter).unwrap_err().contains("OzGame.pck"));
+        assert!(game.game_command(&[]).is_err());
+        assert!(!lifecycle::pending(&game.data_root).unwrap());
+        assert!(game.repair_shelter(&"0".repeat(64), true).is_err());
+        let failure = game.transaction(&pin, true, repair::copy_payload, |_, _| {
+            Err(io::Error::other("R5 simulated promotion failure"))
+        }).unwrap_err();
+        assert!(failure.contains("R5 simulated promotion failure"), "{failure}");
+        assert_eq!(fs::read(&pack).unwrap(), b"R5 damaged copy");
+        assert!(!game.repair_pending());
+        game.repair_shelter(&pin, true).unwrap();
+        assert_eq!(game.diagnose(GameMode::Shelter).unwrap().unwrap(), revision);
+        assert_eq!(GameProcess::digest_file(&pack).unwrap(), original);
+        assert_eq!(GameProcess::digest_file(&reference).unwrap(), pin);
+        assert_eq!(GameProcess::digest_file(&source.join("OzGame.pck")).unwrap(), original);
+        assert!(!game.repair_pending());
+        println!("OZ_H07B_R5_REPAIR_PASS {revision} {pin}");
+        pin
+    }
+
     fn real_modes(modes: &[(GameMode, &str, &str)]) {
         struct Owned(GameProcess);
         impl Drop for Owned {
@@ -718,6 +1018,7 @@ mod tests {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
             }
+            let repair_pin = (mode == GameMode::Shelter).then(|| exercise_export_repair(game, source));
             let log = temp.0.join(format!("{name}.log"));
             let profile = temp.0.join(format!("{name}-profile"));
             fs::create_dir_all(&profile).unwrap();
@@ -725,6 +1026,11 @@ mod tests {
             cmd.env("XDG_DATA_HOME", &profile).env("XDG_CONFIG_HOME", &profile)
                 .env("APPDATA", &profile).env("LOCALAPPDATA", &profile);
             game.spawn_command(cmd).unwrap();
+            if let Some(pin) = repair_pin {
+                assert!(game.repair_shelter(&pin, true).is_err());
+                assert!(!game.repair_pending());
+                println!("OZ_H07B_R5_ACTIVE_GUARD_PASS");
+            }
             let deadline = Instant::now() + Duration::from_secs(30);
             while game.is_active().unwrap() {
                 assert!(Instant::now() < deadline, "real mode timed out");
