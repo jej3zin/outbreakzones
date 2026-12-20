@@ -4,7 +4,7 @@ import { invoke } from "@tauri-apps/api/core";
 type Phase = "missing" | "available" | "running" | "stopping" | "exited" | "recovery_required";
 type GameMode = "foundation" | "world" | "outbreak" | "survival" | "shelter";
 const modeLabels: Record<GameMode, string> = { foundation: "Foundation", world: "World DEV", outbreak: "Outbreak DEV", survival: "Survival DEV", shelter: "Shelter DEV" };
-type GameStatus = { phase: Phase; mode: GameMode; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string; diagnostics_path: string; recovery_marker: string; diagnostics_warning: string | null };
+type GameStatus = { repair_pending: boolean; repair_source: string; phase: Phase; mode: GameMode; exit_code: number | null; pid: number | null; run_id: string | null; installation_error: string | null; install_path: string; diagnostics_path: string; recovery_marker: string; diagnostics_warning: string | null };
 const labels: Record<Phase, string> = {
   missing: "Instalação local ausente ou inválida",
   available: "Arquivos locais encontrados",
@@ -18,6 +18,9 @@ export default function App() {
   const [status, setStatus] = useState<GameStatus | null>(null);
   const [error, setError] = useState("");
   const [diagnosis, setDiagnosis] = useState("");
+  const [pin, setPin] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [repairMessage, setRepairMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const gate = useRef(false);
@@ -29,6 +32,8 @@ export default function App() {
     if (interactive) {
       if (interactiveGate.current) return;
       interactiveGate.current = true;
+      setRepairMessage("");
+      setConfirmed(false);
       setDiagnosis("");
       setError("");
       setBusy(true);
@@ -40,6 +45,11 @@ export default function App() {
     gate.current = true;
     const task = (async () => {
       try {
+        if (command === "repair_shelter") {
+          const message = await invoke<string>(command, args);
+          if (alive.current) setRepairMessage(message);
+          return;
+        }
         if (command === "diagnose_installation" && status) {
           const revision = await invoke<string | null>(command, args);
           if (alive.current) setDiagnosis(revision === null
@@ -110,18 +120,38 @@ export default function App() {
         {diagnosis && <p role="status">{diagnosis}</p>}
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
-          <button disabled={busy || !canStart} onClick={() => void request("start_game", undefined, true)}>{`Iniciar ${modeLabels[status?.mode ?? "foundation"]}`}</button>
+          <button disabled={busy || !canStart || status?.repair_pending} onClick={() => void request("start_game", undefined, true)}>{`Iniciar ${modeLabels[status?.mode ?? "foundation"]}`}</button>
           <button className="secondary" disabled={busy || !status || active || status.phase === "recovery_required"}
             onClick={() => status && void request("diagnose_installation", { mode: status.mode }, true)}>Verificar arquivos</button>
           <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(status?.run_id ?? null)}>Forçar encerramento</button>
         </div>
+        {status?.mode === "shelter" && <>
+          {status.repair_pending && <p role="alert">Reparo interrompido. Retome a operação antes de iniciar.</p>}
+          <details>
+            <summary>{status.repair_pending ? "Retomar reparo" : "Reparar Shelter DEV"}</summary>
+            <p>Feche o jogo. Coloque os seis arquivos verificados da mesma revisão nesta pasta local</p>
+            <code>{status.repair_source}</code>
+            <p>Use o hash de SHA256SUMS.txt obtido de uma cópia confiável independente. O Launcher não autentica o publicador.</p>
+            <label>SHA-256 do manifesto
+              <input style={{ width: "100%", padding: 8 }} value={pin} disabled={busy}
+                onChange={e => { setPin(e.target.value.trim()); setConfirmed(false); }} />
+            </label>
+            <p><label><input type="checkbox" checked={confirmed} disabled={busy}
+              onChange={e => setConfirmed(e.target.checked)} /> Conferi a origem e autorizo a troca ou restauração do slot Shelter.</label></p>
+            <button disabled={busy || active || status.phase === "recovery_required" || !confirmed || !/^[a-f0-9]{64}$/i.test(pin)}
+              onClick={() => void request("repair_shelter", { pin, confirmed }, true)}>
+              {status.repair_pending ? "Retomar reparo" : "Confirmar reparo"}
+            </button>
+          </details>
+          {repairMessage && <p role="status" style={{ overflowWrap: "anywhere" }}>{repairMessage}</p>}
+        </>}
         {confirmStop && <div className="confirmation" role="group" aria-label="Confirmar encerramento">
           <p>Forçar o encerramento pode perder progresso. Prefira fechar o jogo normalmente.</p>
           <button disabled={busy || !active || status?.run_id !== confirmStop} onClick={() => { const runId = confirmStop; setConfirmStop(null); void request("force_stop_game", { confirmed: true, runId }, true); }}>Confirmar</button>
           <button className="secondary" onClick={() => setConfirmStop(null)}>Cancelar</button>
         </div>}
         {status && <details><summary>Caminho local de desenvolvimento</summary><code>{status.install_path}</code><p>Log local</p><code>{status.diagnostics_path}</code>{status.phase === "recovery_required" && <><p>Marcador de recuperação</p><code>{status.recovery_marker}</code></>}</details>}
-        <p className="note">Instalação manual de desenvolvimento. Sem downloads, reparo ou atualização automática. Feche OzGame antes de fechar o launcher.</p>
+        <p className="note">Instalação manual de desenvolvimento. Reparo local manual apenas em Shelter. Sem downloads ou atualização automática. Feche OzGame antes de fechar o launcher.</p>
       </section>
     </main>
   );

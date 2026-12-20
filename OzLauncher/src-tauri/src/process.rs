@@ -1,3 +1,4 @@
+mod repair;
 use serde::{Deserialize, Serialize};
 use crate::lifecycle;
 use sha2::{Digest, Sha256};
@@ -27,6 +28,8 @@ pub struct GameStatus {
     pub pid: Option<u32>,
     pub run_id: Option<String>,
     pub installation_error: Option<String>,
+    pub repair_pending: bool,
+    pub repair_source: String,
     pub install_path: String,
     pub diagnostics_path: String,
     pub recovery_marker: String,
@@ -189,6 +192,7 @@ impl GameProcess {
         if self.child.is_some() || self.recovery_needed() {
             return Err("Feche OzGame e resolva qualquer recuperação antes de verificar.".into());
         }
+        if self.repair_pending() { return Err("Retome o reparo pendente.".into()); }
         self.checked_installation().map(|(_, revision)| revision)
     }
 
@@ -238,6 +242,8 @@ impl GameProcess {
             phase, mode: self.mode, exit_code: self.exit_code, pid: self.child.as_ref().map(Child::id),
             run_id: self.child.as_ref().map(|_| self.generation.to_string()),
             installation_error,
+            repair_pending: self.repair_pending(),
+            repair_source: self.data_root.join("repair-source/versions/shelter-dev").display().to_string(),
             install_path: self.executable().display().to_string(),
             diagnostics_path: self.data_root.join("launcher-events.log").display().to_string(),
             recovery_marker: lifecycle::marker(&self.data_root).display().to_string(),
@@ -284,6 +290,7 @@ impl GameProcess {
     // Only the backend chooses executable and user arguments.
     // Engine arguments are an internal test seam, never accepted from IPC.
     fn game_command(&self, engine_args: &[&str]) -> Result<Command, String> {
+        if self.repair_pending() { return Err("Retome o reparo pendente.".into()); }
         let (executable, _) = self.checked_installation()?;
         let directory = executable.parent().ok_or("Diretório inválido.")?;
         let mut command = Command::new(&executable);
@@ -403,6 +410,106 @@ mod tests {
             manifest.push_str(&format!("{}  {name}\n", GameProcess::digest_file(&folder.join(name)).unwrap()));
         }
         fs::write(folder.join("SHA256SUMS.txt"), manifest).unwrap();
+    }
+
+    fn repair_fixture() -> (Temp, GameProcess, GameProcess, String) {
+        let temp = Temp::new();
+        let mut game = GameProcess::new(temp.0.clone());
+        game.mode = GameMode::Shelter;
+        let mut source = GameProcess::new(temp.0.join("repair-source"));
+        source.mode = GameMode::Shelter;
+        install_fixture(&game);
+        install_fixture(&source);
+        let pin = GameProcess::digest_file(&source.install_dir().join("SHA256SUMS.txt")).unwrap();
+        fs::write(game.install_dir().join("OzGame.pck"), b"damaged").unwrap();
+        (temp, game, source, pin)
+    }
+
+    #[test]
+    fn repair_preserves_previous_and_other_data() {
+        let (temp, game, _, pin) = repair_fixture();
+        let other = GameProcess::new(temp.0.clone());
+        install_fixture(&other);
+        fs::write(temp.0.join("save"), b"save").unwrap();
+        game.repair_shelter(&pin, true).unwrap();
+        assert!(game.diagnose(GameMode::Shelter).is_ok());
+        assert_eq!(fs::read(other.executable()).unwrap(), b"fixture binary");
+        assert_eq!(fs::read(temp.0.join("save")).unwrap(), b"save");
+        let history = fs::read_dir(temp.0.join("versions")).unwrap().flatten()
+            .find(|e| e.file_name().to_string_lossy().starts_with("shelter-history-")).unwrap();
+        assert_eq!(fs::read(history.path().join("previous/OzGame.pck")).unwrap(), b"damaged");
+        assert!(game.repair_shelter(&pin, true).unwrap().contains("Nenhuma"));
+        assert!(!game.repair_pending());
+    }
+
+    #[test]
+    fn repair_fails_closed_before_swap() {
+        let (temp, mut game, source, pin) = repair_fixture();
+        assert!(game.repair_shelter(&pin, false).is_err());
+        assert!(game.repair_shelter(&"0".repeat(64), true).is_err());
+        game.mode = GameMode::World;
+        assert!(game.repair_shelter(&pin, true).is_err());
+        game.mode = GameMode::Shelter;
+        lifecycle::reserve(&temp.0).unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        lifecycle::release(&temp.0).unwrap();
+        let extra = game.install_dir().join("mod");
+        fs::write(&extra, b"mine").unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        assert_eq!(fs::read(&extra).unwrap(), b"mine");
+        fs::remove_file(extra).unwrap();
+        fs::write(source.install_dir().join("OzGame.pck"), b"bad").unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
+        assert!(!game.repair_pending());
+    }
+
+    #[test]
+    fn repair_rolls_back_write_swap_and_verification_failures() {
+        let (_temp, game, _, pin) = repair_fixture();
+        for fault in 0..4 {
+            let result = game.transaction(&pin, true, |from, to| {
+                if fault == 0 && from.ends_with("OzGame.pck") {
+                    return Err(io::ErrorKind::StorageFull.into());
+                }
+                repair::copy_payload(from, to)?;
+                if fault == 1 && from.ends_with("OzGame.pck") { fs::write(to, b"bad")?; }
+                Ok(())
+            }, |from, to| {
+                if fault == 2 { return Err(io::Error::other("swap")); }
+                fs::rename(from, to)?;
+                if fault == 3 { fs::write(to.join("OzGame.pck"), b"bad")?; }
+                Ok(())
+            });
+            assert!(result.is_err());
+            assert_eq!(fs::read(game.install_dir().join("OzGame.pck")).unwrap(), b"damaged");
+            assert!(!game.repair_pending());
+        }
+    }
+
+    #[test]
+    fn repair_resumes_both_rename_boundaries() {
+        for promoted in [false, true] {
+            let (_temp, game, _, pin) = repair_fixture();
+            let work = game.repair_work();
+            fs::create_dir(&work).unwrap();
+            fs::rename(game.install_dir(), work.join("previous")).unwrap();
+            if promoted { install_fixture(&game); }
+            assert!(game.game_command(&[]).is_err());
+            game.repair_shelter(&pin, true).unwrap();
+            assert!(!game.repair_pending());
+            assert_eq!(game.diagnose(GameMode::Shelter).is_ok(), promoted);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn repair_refuses_linked_source() {
+        let (temp, game, source, pin) = repair_fixture();
+        fs::rename(&source.data_root, temp.0.join("real")).unwrap();
+        std::os::unix::fs::symlink(temp.0.join("real"), &source.data_root).unwrap();
+        assert!(game.repair_shelter(&pin, true).is_err());
+        assert!(!game.repair_pending());
     }
 
     #[test]
