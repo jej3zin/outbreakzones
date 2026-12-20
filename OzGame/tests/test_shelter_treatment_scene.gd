@@ -101,6 +101,18 @@ func _run() -> void:
 	scene.set("_outbreak_store",store)
 	# Check an unmodified spawn and a community 8x4 claim, without injecting a worker.
 	check(walk_to(scene,Vector2i(160,80)) and scene._shelter_command(KEY_F6,Vector3i.ZERO) and scene._base_command(KEY_B),"community claim")
+	check(scene.get("_bases").base_view(1)["bounds"] == Rect2i(4,0,8,4),"community default stays compact")
+	var event := InputEventKey.new()
+	event.physical_keycode = KEY_B
+	event.shift_pressed = true
+	event.pressed = true
+	scene._unhandled_key_input(event)
+	scene._physics_process(0.0)
+	var expanded := Rect2i(0,0,16,16)
+	check(scene.get("_bases").base_view(1)["bounds"] == expanded and scene.get("_territory") == expanded,"Shift+B expands existing territory")
+	check(scene._community_text().contains("16×16") and scene._community_text().contains("X 0 a 15"),"show actual limits")
+	check(not scene._shelter_command(scene.EXPAND_BASE,Vector3i.ZERO),"reject repeated expansion")
+	check(scene.get("_agriculture")._worker_target(1,Vector3i(10,4,0)) and not scene.get("_agriculture")._worker_target(1,Vector3i(10,1,0)),"new soil available, street excluded")
 	var plot := Vector3i(10,3,0)
 	for key in [KEY_F7,KEY_F8,KEY_F10]:
 		check(scene._shelter_command(key,plot),"default population command %d" % key)
@@ -111,14 +123,22 @@ func _run() -> void:
 	check(not scene._shelter_command(KEY_8,plot) and result_label.text.contains("em falta na mochila"),"empty pack feedback")
 	check(scene._shelter_command(KEY_7,plot) and result_label.text.contains("Pedra"),"selected item feedback")
 	var first: int = scene.get("_worker")
+	check(scene.simulation().registry.actor_view(first)["pixel"] == Vector2i(152,32),"nearest initial civilian")
 	var fresh: RefCounted = scene.get("_agriculture").planting_orders()
-	for i in range(360):
+	for i in range(480):
+		if fresh.latest(first).get("state") == "materials":
+			break
 		scene._physics_process(0.0)
 	check(fresh.busy(first) and fresh.latest(first).get("state") == "materials","default worker reaches plot")
 	var held: Vector2i = scene.simulation().registry.actor_view(first)["pixel"]
 	for i in range(24):
 		scene._physics_process(0.0)
 	check(scene.simulation().registry.actor_view(first)["pixel"] == held,"no routine drift during assignment")
+	var expanded_state: Dictionary = scene.capture_play_state()
+	check(not expanded_state.is_empty() and scene.restore_play_state(expanded_state) and scene.get("_bases").base_view(1)["bounds"] == expanded,"expanded base persists")
+	check(scene.get("_agriculture").planting_orders().member_base(first) == 1 and scene.get("_agriculture").planting_orders().busy(first),"expanded base preserves member and task")
+	check(not scene.get("_territory").has_area(),"restore hides overlay")
+	body.set_physics_process(false)
 	var historical: Dictionary = wet_state()
 	check(not historical.is_empty() and scene.restore_play_state(historical),"restore paid wet fixture")
 	if historical.is_empty():
@@ -182,6 +202,7 @@ func _run() -> void:
 	body.set_physics_process(false)
 	check(not scene.player_dead() and scene.capture_play_state() == saved,"reload pending from death")
 	check(walk_to(scene,Vector2i(336,80)) and scene.get("_bases").create_base(Rect2i(10,2,3,2)) == 2,"community base")
+	check(not scene.get("_bases").expand_community(2) and scene.get("_bases").base_view(2)["bounds"] == Rect2i(10,2,3,2),"overlap refused without changing either base")
 	var worker: int = scene.simulation().registry.spawn_at(Vector2i(408,80))
 	var target := Vector3i(10,3,0)
 	check(not queue_key(scene,KEY_F10),"closed panel ignores assignment")
@@ -196,6 +217,10 @@ func _run() -> void:
 	scene._physics_process(0.0)
 	var board: RefCounted = scene.get("_agriculture").planting_orders()
 	check(result_label.text.contains("vinculado à base #2"),"enrollment confirmed")
+	var idle: Vector2i = scene.simulation().registry.actor_view(worker)["pixel"]
+	for i in range(18):
+		scene._physics_process(0.0)
+	check(scene.simulation().registry.actor_view(worker)["pixel"] == idle,"enrolled idle worker ignores road waypoint")
 	check(board.member_base(worker) == 2 and queue_key(scene,KEY_F10),"explicit bind and queue order")
 	scene.get("_shelter_pending")["cell"] = target
 	for i in range(12):

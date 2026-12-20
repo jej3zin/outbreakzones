@@ -24,6 +24,10 @@ const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","banda
 const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido","Sementes","Sem. cenoura","Sem. milho","Vegetal","Cenoura","Milho","Comida seca"]
 var _stock_index: int = 0
 var _crop_index: int = 0
+const EXPAND_BASE := KEY_B | KEY_MASK_SHIFT
+var _territory := Rect2i()
+var _aim := Vector3i.ZERO
+var _aim_valid := false
 const DEV_BASE_SIDE: int = 4
 const ShelterFrameProbe = preload("res://performance/shelter_frame_probe.gd")
 var _shelter_perf: bool = false
@@ -358,7 +362,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L,KEY_C,KEY_V,KEY_F,KEY_Y,KEY_Z,KEY_X,KEY_Q,KEY_0]:
 			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
-			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
+			var expand: bool = _community_open and event.physical_keycode == KEY_B and event.shift_pressed
+			_shelter_pending = {"key":EXPAND_BASE if expand else int(event.physical_keycode),"cell":cell}
 		get_viewport().set_input_as_handled()
 		return
 	if _survival != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_G,KEY_1,KEY_2,KEY_3,KEY_H]:
@@ -450,6 +455,10 @@ func _refresh_preview() -> void:
 			_outbreak_label.text += "\nBase %d | Local %s | B ocupar/criar | N abandonar | " % [_bases.active_id(),_base_location_text()]+_treatment_text()
 			_outbreak_label.text += "\n"+_stock_text()+"\n"+_power_text()+"\n"+_crop_text()
 			var panel := _community_open and not _player_dead
+			if not panel and _territory.has_area():
+				_territory = Rect2i()
+				queue_redraw()
+			_refresh_territory(panel)
 			_status.visible = not panel
 			_selection.visible = panel and _markers.has(_worker)
 			if _selection.visible:
@@ -718,6 +727,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 				_report_community(key,accepted,cell)
 			_refresh_preview()
 			return accepted
+		EXPAND_BASE: ok = _community_open and _bases.expand_community(_bases.base_at(_player_base_cell()))
 		KEY_B,KEY_N: ok = _base_command(key)
 		KEY_7,KEY_8,KEY_9,KEY_V: ok = _stock_command(key)
 		KEY_I,KEY_O,KEY_P,KEY_L,KEY_F,KEY_Y: ok = _power_command(key)
@@ -744,7 +754,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 	if ok and key in [KEY_J,KEY_K,KEY_M]:
 		_save_notice.text = "Cultivo: "+("plantado" if key == KEY_J else "irrigado" if key == KEY_K else "colhido no estoque")
 	_refresh_shelter_projection()
-	if _community_open and key in [KEY_7,KEY_8,KEY_9,KEY_B]:
+	if _community_open and key in [KEY_7,KEY_8,KEY_9,KEY_B,EXPAND_BASE]:
 		_report_community(key,ok,cell)
 		_save_notice.text = "F5 salvar | F9 carregar | F6 comunidade"
 	_refresh_preview()
@@ -899,7 +909,18 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 		for id in _simulation.registry.active_ids():
 			if _bases.worker_inside(base,id) and (board == null or board.member_base(id) == 0):
 				candidates.append(id)
-		_worker = 0 if candidates.is_empty() else candidates[(candidates.find(_worker)+1)%candidates.size()]
+		# Prefer a local member after loading. For a new group, pick the nearest
+		# eligible civil first and retain stable ID cycling on later presses.
+		if not candidates.is_empty() and _worker not in candidates and (board == null or board.member_base(candidates[0]) == 0):
+			var player_pixel: Vector2i = _simulation.registry.actor_view(1)["pixel"]
+			var best := INF
+			for id in candidates:
+				var distance := player_pixel.distance_squared_to(_simulation.registry.actor_view(id)["pixel"])
+				if distance < best:
+					best = distance
+					_worker = id
+		else:
+			_worker = 0 if candidates.is_empty() else candidates[(candidates.find(_worker)+1)%candidates.size()]
 		return _worker != 0
 	if _worker == 0:
 		return false
@@ -922,6 +943,7 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 	var message := ""
 	if ok:
 		match key:
+			EXPAND_BASE: message = "Base #%d ampliada para 16×16." % base
 			KEY_B: message = "Base #%d ativa. F7 seleciona um civil." % base
 			KEY_F7: message = civil + " selecionado."
 			KEY_F8: message = civil + " vinculado à base #%d." % base
@@ -931,6 +953,9 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			KEY_7: message = "Item selecionado · " + item
 			KEY_8: message = "Depósito confirmado · +1 " + item
 			KEY_9: message = "Retirada confirmada · -1 " + item
+	elif key == EXPAND_BASE and _bases.can_access_stock(base):
+		var size: Vector2i = _bases.base_view(base)["bounds"].size
+		message = "Base já está no tamanho máximo." if size == Vector2i(16,16) else "Expansão bloqueada por outra base ou limite do mapa."
 	elif key == KEY_B:
 		message = "Base indisponível. Tente outro bloco livre."
 	elif not _bases.can_access_stock(base):
@@ -968,6 +993,32 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 	_community_result.reset_size()
 	print("OZ_COMMUNITY ",_community_result.text)
 
+# Presentation only. Use the actual saved perimeter, including old 4x4 claims.
+func _draw() -> void:
+	if not _territory.has_area():
+		return
+	var area := Rect2(Vector2(_territory.position)*Terrain.TILE_SIZE,Vector2(_territory.size)*Terrain.TILE_SIZE)
+	draw_rect(area,Color("#43deb51a"))
+	draw_rect(area,Color("#55efcf"),false,2.0)
+	var aim := Rect2(Vector2(_aim.x,_aim.y)*Terrain.TILE_SIZE,Vector2.ONE*Terrain.TILE_SIZE)
+	draw_rect(aim.grow(-3),Color("#71ff8d") if _aim_valid else Color("#ff8169"),false,2.0)
+
+func _refresh_territory(panel: bool) -> void:
+	if not panel:
+		return
+	var base: int = _bases.base_at(_player_base_cell())
+	if not _bases.can_access_stock(base):
+		base = _bases.active_id() if _floor == 0 else 0
+	var bounds: Rect2i = _bases.base_view(base).get("bounds",Rect2i())
+	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
+	var target := Vector3i(int(cursor.x),int(cursor.y),_floor)
+	var valid: bool = _bases.can_access_stock(base) and _agriculture._worker_target(base,target)
+	if bounds != _territory or target != _aim or valid != _aim_valid:
+		_territory = bounds
+		_aim = target
+		_aim_valid = valid
+		queue_redraw()
+
 func _community_text() -> String:
 	var base: int = _bases.base_at(_player_base_cell())
 	var here := _player_base_cell()
@@ -982,17 +1033,30 @@ func _community_text() -> String:
 		return "\n".join(lines)
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
+	var bounds: Rect2i = _bases.base_view(base)["bounds"]
+	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
+	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
 	var seed: String = Crops.SEED_IDS[_crop_index]
 	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
 	var valid: bool = _agriculture._worker_target(base,Vector3i(int(cursor.x),int(cursor.y),_floor))
+	var reason := "solo livre" if valid else "solo inválido ou ocupado"
+	if not bounds.has_point(Vector2i(cursor)):
+		reason = "fora da base"
 	lines.append("C trocar   Custo 1 semente (%s) + 1 água   |   Estoque %d / %d" % [Crops.definition(seed)["label"],stock.get(seed,0),stock.get("water",0)])
-	lines.append("F10 plantar em (%d, %d) • %s    Backspace cancelar" % [cursor.x,cursor.y,"solo livre" if valid else "alvo inválido"])
+	lines.append("F10 plantar em (%d, %d) • %s    Backspace cancelar" % [cursor.x,cursor.y,reason])
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
 	var bound: bool = board != null and board.member_base(_worker) == base
 	if _worker == 0:
 		lines.append("F7 para selecionar um civil nesta base.")
 	else:
-		lines.append("Civil #%d   •   %s" % [_worker,"VINCULADO" if bound else "SEM VÍNCULO LOCAL"])
+		var state := "VINCULADO" if bound else "SEM VÍNCULO LOCAL"
+		var actor: Dictionary = _simulation.registry.actor_view(_worker)
+		if not actor.is_empty():
+			var pos := (Vector2(actor["pixel"])/Terrain.TILE_SIZE).floor()
+			state += "   (%d, %d)" % [pos.x,pos.y]
+			if actor["floor"] != 0 or not bounds.has_point(Vector2i(pos)):
+				state += "   FORA DA BASE"
+		lines.append("Civil #%d   •   %s" % [_worker,state])
 	if bound:
 		var row: Dictionary = board.latest(_worker)
 		if not row.is_empty():

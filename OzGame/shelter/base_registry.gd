@@ -51,6 +51,25 @@ func create_base(bounds: Variant) -> int:
 	_active_id = id
 	return id
 
+# Expand in place so references, stock, orders and saves keep the same ID.
+func expand_community(id: int) -> bool:
+	if not can_access_stock(id):
+		return false
+	var old: Rect2i = _bases[id]["bounds"]
+	var side := Vector2i(MAX_SIDE,MAX_SIDE)
+	# Prefer the local block. Claims crossing a seam must still fit entirely.
+	var origin := Vector2i(floori(float(old.position.x)/MAX_SIDE),floori(float(old.position.y)/MAX_SIDE))*MAX_SIDE
+	origin.x = maxi(origin.x,old.end.x-MAX_SIDE)
+	origin.y = maxi(origin.y,old.end.y-MAX_SIDE)
+	var next := Rect2i(origin,side)
+	if next == old or not next.encloses(old) or not valid_bounds(next):
+		return false
+	for other in _bases:
+		if id != other and next.intersects(_bases[other]["bounds"]):
+			return false
+	_bases[id]["bounds"] = next
+	return true
+
 func occupy(id: int) -> bool:
 	if not _bases.has(id) or not _player_inside(_bases[id]["bounds"]):
 		return false
