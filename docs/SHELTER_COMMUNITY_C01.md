@@ -71,14 +71,14 @@ Testes em diretórios descartáveis: leitura da geração 16, retomada em caminh
 
 F6 alterna o painel. A seleção é local e temporária. F7 percorre participantes e civis disponíveis dentro da base. F8 confirma o vínculo de trabalho no protótipo. Não há recrutamento automático ou negociação social. Del desfaz o vínculo e invalida a ordem pendente. C troca a semente. F10 confirma a célula do cursor. Backspace cancela a última ordem pendente do civil selecionado. Fechar o painel não cancela o trabalho.
 
-As quadras iniciais com civis não têm solo cultivável. Com o painel aberto, B cria uma base de 8×4 células incluindo a quadra imediatamente a leste. Sobreposição continua proibida. Com o painel fechado, B mantém a criação de 4×4. Bases existentes preservam seus limites.
+Com F6 aberto, B cria uma base de 8×4 centrada na célula de origem. Shift+B amplia para 16×16 preservando o centro. Sobreposição continua proibida. Com o painel fechado, B mantém a criação de 4×4. Bases existentes preservam seus limites.
 
 A execução no relógio da cena usa um passo a cada seis ticks. A fuga tem prioridade. O destino de rotina fica suspenso durante a tarefa. Entre passos, a cena invalida alvos e vínculos perdidos antes de salvar. O painel mostra a última ordem por trabalhador. O alcance da rota e o estoque são revalidados na execução.
 
 ## C01e — aceite físico Linux pendente
 
 1. Em perfil descartável, colete com G perto de (1,1) e (1,2) até ter duas sementes comuns e uma água. Evite os infectados. Use F6 para ver a posição em células.
-2. Em (5,2), com F6 aberto, use B. F7 seleciona um civil em rotina e F8 confirma. Aponte para (10,3) ou outra célula cultivável dentro da base. Confirme o custo antes de F10.
+2. Em (5,2), com F6 aberto, use B e Shift+B. F7 seleciona um civil em rotina e F8 confirma. Aponte para (10,3) ou outra célula cultivável dentro da base. Confirme o custo antes de F10.
 3. Sem insumos na base, aguarde a indicação de falta. Salve com F5, cancele com Backspace, restaure com F9. Reabra o painel e selecione o membro com F7. Confira a retomada.
 4. Use 7 para selecionar seed e 8 duas vezes para depositar. Selecione water e deposite uma unidade. Confira um canteiro, uma semente e zero água no estoque. Repita F5/F9 e confira que nada duplicou. Del encerra o vínculo.
 5. Em outro bloco livre com F6 fechado, confirme que B mantém a base tradicional. Verifique também a legibilidade do painel e os controles no teclado físico.

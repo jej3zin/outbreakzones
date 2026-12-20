@@ -6,7 +6,7 @@ A candidata passou nos oito fluxos de PR. A [execução nativa](https://github.c
 
 Seis fluxos de push aprovados no merge: [estrutura](https://github.com/jej3zin/outbreakzones/actions/runs/50638606270), [ferramentas](https://github.com/jej3zin/outbreakzones/actions/runs/50638605984), [licenças](https://github.com/jej3zin/outbreakzones/actions/runs/50638606011), [núcleo](https://github.com/jej3zin/outbreakzones/actions/runs/50638606030), [Launcher](https://github.com/jej3zin/outbreakzones/actions/runs/50638606002), [exportação](https://github.com/jej3zin/outbreakzones/actions/runs/50638605991).
 
-O diagnóstico atende aos cinco modos, com inspeção estrutural no Foundation. O [reparo local](SHELTER_H07B_R3.md) atende apenas Shelter DEV com referência independente. A publicação continua na v0.4.0. A [tarefa comunitária C01](SHELTER_COMMUNITY_C01.md) aguarda revisão. A distribuição e a homologação geral da v0.5.0 permanecem pendentes.
+O diagnóstico atende aos cinco modos, com inspeção estrutural no Foundation. O [reparo local](SHELTER_H07B_R3.md) atende apenas Shelter DEV com referência independente. A publicação continua na v0.4.0. O [merge #132](https://github.com/jej3zin/outbreakzones/pull/132) integrou as PRs #127–#132 em `1e3cd4428f0da1abe644470a6af087bc1f0b8517`. O proprietário confirmou o acompanhamento individual C02a no Linux. O [plantio C01e](SHELTER_COMMUNITY_C01.md) ainda requer confirmação física do ciclo completo. [C02b](SHELTER_C02.md) está em teste. A distribuição e a homologação geral da v0.5.0 permanecem pendentes.
 
 ## Registro histórico anterior
 

@@ -5,8 +5,10 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/companion_codec.gd")
-const Companion = preload("res://shelter/companion.gd")
+const ShelterCodec = preload("res://shelter/group_codec.gd")
+const Party = preload("res://shelter/survivor_group.gd")
+const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
+var _group_marks: Array[Line2D] = []
 const TALK_KEYS := [KEY_TAB,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_ESCAPE]
 var _escort: RefCounted
 const ShelterStore = preload("res://shelter/treatment_store.gd")
@@ -286,9 +288,9 @@ func _refresh() -> void:
 	_status.text = _status.text.replace("World DEV", "Shelter DEV" if _shelter != null else "Outbreak DEV")
 	if _escort != null:
 		var header := _status.text.split("\n")
-		header[0] = "OzGame | Shelter DEV   •   E conversar"
+		header[0] = "Shelter DEV   •   E conversar   •   F2 grupo"
 		if _escort.worker != 0:
-			header[0] += "   •   Civil #%d %s" % [_escort.worker,_escort.status]
+			header[0] += "   •   %d/4" % _escort.members.size()
 		_status.text = "\n".join(header)
 
 func capture_play_state() -> Dictionary:
@@ -331,7 +333,7 @@ func restore_play_state(state: Dictionary) -> bool:
 	_clock = session["clock"]
 	_simulation = replacement
 	if _shelter != null:
-		_escort = session.get("escort",Companion.new())
+		_escort = session.get("escort",Party.new())
 		_simulation.escort = _escort
 		_shelter = session["site"]
 		_bases = session["bases"]
@@ -375,6 +377,13 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		return
 	if _escort != null and event is InputEventKey and event.pressed and not event.echo and not _player_dead and not _survival_sleeping:
 		var key: int = event.physical_keycode
+		if key == KEY_F2 or (_escort.panel and key in GROUP_KEYS):
+			if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
+				_shelter_pending = {"key":key,"cell":_player_base_cell()}
+			get_viewport().set_input_as_handled()
+			return
+		if key in [KEY_F6,KEY_E]:
+			_escort.panel = false
 		if key == KEY_E and _escort.contact == 0:
 			var building: Node2D = _structures.building_at(Terrain.chunk_at(_player.position))
 			if building != null and building.at_stairs(_player.position):
@@ -383,6 +392,9 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		if key == KEY_E or (_escort.contact != 0 and key in TALK_KEYS):
 			if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
 				_shelter_pending = {"key":key,"cell":_player_base_cell()}
+			get_viewport().set_input_as_handled()
+			return
+		if _escort.panel and key in [KEY_1,KEY_5,KEY_7,KEY_8,KEY_9,KEY_0]:
 			get_viewport().set_input_as_handled()
 			return
 		if _escort.contact != 0 and key == KEY_F6:
@@ -486,22 +498,26 @@ func _refresh_preview() -> void:
 			_outbreak_label.text += "\nBase %d | Local %s | B ocupar/criar | N abandonar | " % [_bases.active_id(),_base_location_text()]+_treatment_text()
 			_outbreak_label.text += "\n"+_stock_text()+"\n"+_power_text()+"\n"+_crop_text()
 			var talking: bool = _escort.contact != 0 and not _player_dead
-			var panel: bool = (_community_open or talking) and not _player_dead
+			var panel: bool = (_community_open or talking or _escort.panel) and not _player_dead
 			if (not _community_open or _player_dead) and _territory.has_area():
 				_territory = Rect2i()
 				queue_redraw()
 			_refresh_territory(_community_open and panel)
 			_status.visible = not panel
-			var selected: int = _escort.contact if talking else (_worker if panel else _escort.worker)
+			var selected: int = _escort.contact if talking else (_worker if _community_open else 0)
+			_show_group_marks(selected)
 			_selection.visible = not _player_dead and _markers.has(selected)
 			if _selection.visible:
 				_selection.global_position = _markers[selected].global_position
-			_community_result.visible = panel and not talking and Time.get_ticks_msec() < _result_until and not _community_result.text.is_empty()
+			_community_result.visible = panel and _community_open and Time.get_ticks_msec() < _result_until and not _community_result.text.is_empty()
 			if panel:
 				if not _outbreak_label.has_theme_stylebox_override("normal"):
 					_outbreak_label.add_theme_stylebox_override("normal",_community_result.get_theme_stylebox("normal"))
 				_outbreak_label.position.y = 6
-				_outbreak_label.text = _talk_text() if talking else _community_text()
+				if _escort.panel:
+					_outbreak_label.text = _escort.summary(registry)
+				else:
+					_outbreak_label.text = _talk_text() if talking else _community_text()
 			elif not _shelter_perf:
 				if _outbreak_label.has_theme_stylebox_override("normal"):
 					_outbreak_label.remove_theme_stylebox_override("normal")
@@ -678,7 +694,7 @@ func _enable_shelter() -> bool:
 	var farm: RefCounted = survival.create_agriculture(bases,site)
 	if farm == null or not _simulation.attach_agriculture(farm,survival):
 		return false
-	_escort = Companion.new()
+	_escort = Party.new()
 	_simulation.escort = _escort
 	_agriculture = farm
 	_power = grid
@@ -705,6 +721,14 @@ func _enable_shelter() -> bool:
 	_selection.z_index = 8
 	_selection.hide()
 	add_child(_selection)
+	for i in range(Party.LIMIT):
+		var mark := Line2D.new()
+		mark.points = PackedVector2Array([Vector2(-8,1),Vector2(8,1)])
+		mark.width = 2.0
+		mark.z_index = 7
+		mark.hide()
+		add_child(mark)
+		_group_marks.append(mark)
 	_shelter = site
 	_bases = bases
 	_survival = survival
@@ -751,6 +775,8 @@ func _refresh_shelter_projection() -> void:
 func _shelter_command(key: int, cell: Vector3i) -> bool:
 	if _shelter_perf or _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
 		return false
+	if key == KEY_F2 or (_escort.panel and key in GROUP_KEYS):
+		return _group_command(key)
 	if key == KEY_E or (_escort.contact != 0 and key in TALK_KEYS):
 		return _talk_command(key)
 	var ok: bool = false
@@ -1125,12 +1151,41 @@ func _talk_command(key: int) -> bool:
 
 func _talk_text() -> String:
 	var lines := PackedStringArray(["CONVERSA   •   Civil #%d     Tab trocar     E fechar" % _escort.contact])
-	if _escort.worker == _escort.contact:
+	if _escort.members.has(_escort.contact):
 		lines.append("2 Siga-me     3 Aguarde aqui     4 Volte à base     5 Dispensar")
-		lines.append("Estado • "+_escort.status)
+		lines.append("Estado • "+_escort.members[_escort.contact].status)
 	else:
 		lines.append("1 Convidar para acompanhar")
 		if _escort.worker != 0:
-			lines.append("Acompanhante atual • Civil #%d" % _escort.worker)
+			lines.append("Grupo • %d/%d   F2 ordens coletivas" % [_escort.members.size(),Party.LIMIT])
 	lines.append(_escort.notice)
 	return "\n".join(lines)
+
+func _group_command(key: int) -> bool:
+	var ok := true
+	if key in [KEY_F2,KEY_ESCAPE]:
+		_escort.panel = key == KEY_F2 and not _escort.panel
+		_community_open = false
+		_escort.contact = 0
+		_escort.replies.clear()
+		_escort.notice = "Ordens para membros visíveis a até 7 células." if _escort.panel else "E conversar • F2 grupo"
+	else:
+		ok = _escort.collective(key,_simulation.registry,_bases,_agriculture)
+	_save_notice.text = _escort.notice
+	print("OZ_C02B ",OS.get_keycode_string(key)," ",_escort.notice," ",_escort.replies)
+	_refresh_preview()
+	return ok
+
+func _show_group_marks(selected: int) -> void:
+	var index := 0
+	for id in _escort.members:
+		if id == selected or not _markers.has(id) or _player_dead:
+			continue
+		var mark := _group_marks[index]
+		mark.global_position = _markers[id].global_position
+		mark.default_color = Color("#ffbd59") if _simulation.registry.actor_view(id)["health"] <= Party.VULNERABLE else Color("#73e5ff")
+		mark.show()
+		index += 1
+	while index < _group_marks.size():
+		_group_marks[index].hide()
+		index += 1

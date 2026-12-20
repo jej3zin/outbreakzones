@@ -252,7 +252,112 @@ func companion_boundary_checks() -> void:
 	scene.queue_free()
 	await process_frame
 
+const GroupCodec = preload("res://shelter/group_codec.gd")
+
+func group_checks() -> void:
+	var scene = Preview.instantiate()
+	root.add_child(scene)
+	scene.set_physics_process(false)
+	var body: CharacterBody2D = scene.get_node("Actors/Player")
+	body.set_physics_process(false)
+	check(scene._enable_shelter(),"C02b start")
+	var directory := ProjectSettings.globalize_path("user://oz-c02b-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
+	var store = Store.new(directory,GroupCodec)
+	scene.set("_outbreak_store",store)
+	var actors: RefCounted = scene.simulation().registry
+	var group: RefCounted = scene.get("_escort")
+	check(walk_to(scene,Vector2i(152,32)) and scene._base_command(KEY_B),"create group home")
+	talk_key(scene,KEY_E)
+	talk_key(scene,KEY_1)
+	var single: Dictionary = scene.capture_play_state()
+	check(single.get("schema") == 18 and GroupCodec.restore(single)["escort"].members.size() == 1,"load old escort")
+	for expected in [7,8,9]:
+		talk_key(scene,KEY_TAB)
+		check(group.contact == expected,"cycle to next recruit")
+		talk_key(scene,KEY_1)
+	check(group.members.keys() == [6,7,8,9],"four unique recruits")
+	talk_key(scene,KEY_TAB)
+	talk_key(scene,KEY_1)
+	check(group.members.size() == 4 and group.notice.contains("cheio"),"limit enforced")
+	talk_key(scene,KEY_F2)
+	check(group.panel and not group.contact,"leadership panel")
+	var hud: Label = scene.get_node("HUD/OutbreakStatus")
+	check(hud.text.contains("4/4") and hud.position.x+hud.get_minimum_size().x <= scene.get_viewport().get_visible_rect().size.x and hud.position.y+hud.get_minimum_size().y < 258,"group HUD fits")
+	talk_key(scene,KEY_3)
+	check(group.replies.size() == 4 and group.members[7].mode == Escort.Mode.WAIT,"collective wait")
+	check(actors.set_threat(7,true),"force threat")
+	check(scene._group_command(KEY_2) and group.members[7].mode == Escort.Mode.WAIT and group.members[6].mode == Escort.Mode.FOLLOW,"individual safety overrides leader")
+	check(actors.set_threat(7,false),"clear threat")
+	var saved: Dictionary = scene.capture_play_state()
+	check(saved.get("schema") == 19,"group schema")
+	scene._handle_save_action("save")
+	check(store.load_latest().get("state") == saved,"save mixed orders")
+	var raw := GroupCodec.encode(saved,1)
+	check(not raw.is_empty() and EscortCodec.decode(raw,1).get("status") == "incompatible","older reader rejects group")
+	if not raw.is_empty():
+		raw[16] ^= 1
+		check(GroupCodec.decode(raw,1)["status"] == "corrupt","bad digest rejected")
+	for mutation in ["duplicate","player","base","mode","excess"]:
+		var bad := saved.duplicate(true)
+		match mutation:
+			"duplicate": bad["group"][1]["worker"] = 6
+			"player": bad["group"][0]["worker"] = 1
+			"base": bad["group"][0]["base"] = 999
+			"mode": bad["group"][1]["mode"] = 42
+			"excess": bad["group"].append(bad["group"][0])
+		check(not scene.restore_play_state(bad) and scene.capture_play_state() == saved,"atomic rejection "+mutation)
+	scene._handle_save_action("load")
+	body.set_physics_process(false)
+	group = scene.get("_escort")
+	actors = scene.simulation().registry
+	check(not group.panel and group.members.size() == 4 and group.members[7].mode == Escort.Mode.WAIT and group.members[8].mode == Escort.Mode.FOLLOW,"load mixed orders")
+	talk_key(scene,KEY_F2)
+	talk_key(scene,KEY_2)
+	for i in range(48):
+		scene._physics_process(0.0)
+	var positions := {}
+	for id in group.members:
+		positions[actors.actor_view(id)["pixel"]] = true
+	check(positions.size() == 4,"distinct formation slots")
+	var snapshot: Dictionary = actors.snapshot()
+	snapshot["entities"][8]["health"] = 40
+	var wounded = Registry.new()
+	check(wounded.configure(snapshot["durations"],snapshot["chance"],snapshot["seed"]) and wounded.configure_combat(12,20,10,60) and wounded.restore(snapshot),"wounded fixture")
+	check(group._formation(wounded,scene.get("_agriculture")).front() == 9,"protect wounded in closest slot")
+	talk_key(scene,KEY_3)
+	check(walk_to(scene,Vector2i(456,32)),"move beyond voice")
+	check(not scene._group_command(KEY_2) and group.members[6].mode == Escort.Mode.WAIT,"distant command refused")
+	check(walk_to(scene,Vector2i(222,32)),"move within voice")
+	talk_key(scene,KEY_6)
+	var rally_state: Dictionary = scene.capture_play_state()
+	check(group.rally.size() == 4 and GroupCodec.restore(rally_state)["escort"].rally.size() == 4,"rally intent restored")
+	for i in range(75):
+		scene._physics_process(0.0)
+	check(group.rally.is_empty() and group.members[9].mode == Escort.Mode.WAIT,"regroup then wait")
+	talk_key(scene,KEY_4)
+	for i in range(65):
+		scene._physics_process(0.0)
+	check(group.members[6].mode == Escort.Mode.WAIT and scene.get("_bases").worker_inside(1,6),"return to base")
+	check(actors.mark_dead(7),"remove one member")
+	scene._physics_process(0.0)
+	check(group.members.size() == 3 and not group.members.has(7),"death releases one slot")
+	check(walk_to(scene,Vector2i(152,32)),"return to group")
+	for id in [6,8,9]:
+		group.contact = id
+		check(group.command(KEY_5,actors,scene.get("_bases"),scene.get("_agriculture")),"dismiss one companion")
+	scene._handle_save_action("save")
+	var empty := store.load_latest()
+	check(empty.get("generation") == 2 and empty["state"]["schema"] == 19 and empty["state"]["group"].is_empty(),"empty group cannot downgrade format")
+	scene.queue_free()
+	await process_frame
+	var dir := DirAccess.open(directory)
+	if dir != null:
+		for filename in dir.get_files():
+			dir.remove(filename)
+		DirAccess.remove_absolute(directory)
+
 func _run() -> void:
+	await group_checks()
 	await companion_boundary_checks()
 	await companion_checks()
 	centered_routine_checks()
