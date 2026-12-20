@@ -67,7 +67,7 @@ func _civilian_cycle() -> void:
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
 			registry.steer(id, views[nearest]["pixel"])
-		elif escort != null and (escort.worker == id or escort.contact == id):
+		elif escort != null and (escort.members.has(id) or escort.contact == id):
 			continue
 		elif actor["floor"] == 0:
 			var chunk: Vector2i = actor["chunk"]

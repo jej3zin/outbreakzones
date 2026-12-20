@@ -128,7 +128,7 @@ func command(key: int, actors: RefCounted, bases: RefCounted, farm: RefCounted) 
 			return _refuse("Comando indisponível.")
 	return true
 
-func advance(actors: RefCounted, bases: RefCounted, farm: RefCounted, site: RefCounted) -> void:
+func advance(actors: RefCounted, bases: RefCounted, farm: RefCounted, site: RefCounted, offset := Vector2i.ZERO) -> void:
 	if worker == 0:
 		return
 	var a: Dictionary = actors.actor_view(worker)
@@ -160,9 +160,12 @@ func advance(actors: RefCounted, bases: RefCounted, farm: RefCounted, site: RefC
 			return
 		var bounds: Rect2i = bases.base_view(destination)["bounds"]
 		goal = bounds.position*Terrain.TILE_SIZE + bounds.size*16
-	elif pos.distance_squared_to(goal) <= 36*36 and actors.can_sense(pos,0,goal,0,36):
-		_reset_route()
-		return
+	else:
+		goal += offset
+		var reach := 36 if offset == Vector2i.ZERO else 6
+		if pos.distance_squared_to(goal) <= reach*reach and actors.can_sense(pos,0,goal,0,reach):
+			_reset_route()
+			return
 	_move(actors,site,pos,goal)
 
 # Cardinal steps through the same collision checks as all civilians. Use a
