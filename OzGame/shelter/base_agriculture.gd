@@ -1,5 +1,6 @@
 extends RefCounted
 ## H06c DEV domain: bounded crop plots and deterministic calendar growth.
+const PlantingOrders = preload("res://shelter/planting_orders.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -29,6 +30,8 @@ const DRY_LIMIT: int = 3
 # The old recipe is confined to legacy schema fixtures/candidate restoration.
 const LEGACY_PLANT_COST: Dictionary = {"food":1,"water":1}
 const PLANT_COST: Dictionary = {"seed":1,"water":1}
+var _actors: RefCounted
+var _orders: RefCounted
 var _clock: RefCounted
 var _bases: RefCounted
 var _upkeep: RefCounted
@@ -48,6 +51,7 @@ func configure(clock: RefCounted, actors: RefCounted, bases: RefCounted, site: R
 		return false
 	if (treatment_profile and not water_profile) or (water_profile and not upkeep.uses_thermal_profile()) or not upkeep.owns_runtime(clock,actors,site) or not upkeep.owns_territory(bases) or not upkeep.synchronized_with_clock():
 		return false
+	_actors = actors
 	_clock = clock
 	_bases = bases
 	_upkeep = upkeep
@@ -75,6 +79,34 @@ func _plot_count(id: int) -> int:
 			count += 1
 	return count
 
+# Opt-in domain only. Not attached to the live schema 16 session.
+func planting_orders() -> RefCounted:
+	if not _treatment_profile:
+		return null
+	if _orders == null:
+		_orders = PlantingOrders.new(self,_actors,_bases)
+	return _orders
+
+func _worker_target(id: int, cell: Vector3i) -> bool:
+	return not _plots.has(cell) and _upkeep._worker_target(id,cell)
+
+func _commit_order(board: RefCounted, order: Dictionary) -> String:
+	if board == null or board != _orders or not _aligned() or not board.is_current(order):
+		return "paused"
+	var id: int = order["base"]
+	var cell: Vector3i = order["cell"]
+	var seed_id: String = order["seed"]
+	if not _worker_target(id,cell) or Crops.definition(seed_id).is_empty():
+		return "invalid"
+	if _plots.size() >= MAX_PLOTS or _plot_count(id) >= MAX_PER_BASE:
+		return "capacity"
+	if not _upkeep._worker_can_plant(id,cell,order["worker"]):
+		return "access"
+	if not _upkeep._debit(id,{seed_id:1,"water":1}):
+		return "materials"
+	_record_plant(id,cell,seed_id)
+	return "done"
+
 func plant(id: int, cell: Variant, seed_id: Variant = "seed") -> bool:
 	if _upkeep == null or Crops.definition(seed_id).is_empty() or (seed_id != "seed" and not _upkeep.uses_crop_varieties()):
 		return false
@@ -82,6 +114,9 @@ func plant(id: int, cell: Variant, seed_id: Variant = "seed") -> bool:
 		return false
 	if not _upkeep.consume_base_materials(id,{seed_id:1,"water":1} if _upkeep.uses_seed_catalog() else LEGACY_PLANT_COST):
 		return false
+	return _record_plant(id,cell,seed_id)
+
+func _record_plant(id: int, cell: Vector3i, seed_id: String) -> bool:
 	_plots[cell] = {"cell":cell,"base_id":id,"growth":0,"moisture":2,"dry_days":0,"planted_day":_last_day}
 	if _upkeep.uses_crop_varieties():
 		_plots[cell]["seed_id"] = seed_id

@@ -45,7 +45,7 @@ func walk_to(actors: RefCounted,target: Vector2i) -> bool:
 			return false
 	return false
 
-func fixture(day: int) -> Dictionary:
+func fixture(day: int, community: bool = false) -> Dictionary:
 	var clock = Clock.new()
 	var actors = Registry.new()
 	var regions = Regions.new()
@@ -79,6 +79,8 @@ func fixture(day: int) -> Dictionary:
 	var farm: RefCounted = survival.create_agriculture(bases,site)
 	check(farm != null and not sim.tick_survival(Vector2i.ZERO,survival,Session.Activity.REST,true,false,false) and survival.snapshot() == before_tick,"H06k: unattached farm rejected")
 	check(sim.attach_agriculture(farm,survival),"farm attached")
+	if community:
+		return {"registry":actors,"survival":survival,"bases":bases,"maintenance":upkeep,"agriculture":farm}
 	check(survival.transfer_base_stock(1,"water",3,true) and survival.transfer_base_stock(1,"seed",1,true),"water and generic seed")
 	var before: Dictionary = upkeep.snapshot()
 	check(not survival.plant_crop(1,A,"seed_carrot") and not survival.plant_crop(1,A,"unknown") and not survival.plant_crop(1,A,7) and upkeep.snapshot() == before,"wrong seed or type no debit")
@@ -168,7 +170,84 @@ func settle_slots(world: Dictionary,count: int) -> bool:
 			return false
 	return true
 
+func community_orders() -> void:
+	var world := fixture(14,true)
+	var actors: RefCounted = world["registry"]
+	var survival: RefCounted = world["survival"]
+	var bases: RefCounted = world["bases"]
+	var stock: RefCounted = world["maintenance"]
+	var farm: RefCounted = world["agriculture"]
+	var board: RefCounted = farm.planting_orders()
+	check(board != null and farm.planting_orders() == board,"one board per farm")
+	var first: int = actors.spawn_at(Vector2i(400,80))
+	var second: int = actors.spawn_at(Vector2i(368,80))
+	check(first == 2 and second == 3,"two real civilians")
+	check(not board.enroll(1,1) and not board.enroll(1,99),"exclude player and unknown ID")
+	check(board.assign(1,1,first,A,"seed").is_empty(),"no unaffiliated worker")
+	check(board.enroll(1,first) and board.enroll(1,second),"explicit local membership")
+	check(board.assign(1,1,first,A,"bad").is_empty() and board.assign(1,1,first,Vector3i(14,3,0),"seed").is_empty(),"catalog and territory")
+	check(survival.transfer_base_stock(1,"seed",2,true) and survival.transfer_base_stock(1,"water",1,true),"two seeds one water")
+	var initial: Dictionary = stock.snapshot()
+	var order: Dictionary = board.assign(1,1,first,A,"seed")
+	check(order.get("state") == "assigned" and stock.snapshot() == initial,"no reservation")
+	order["state"] = "done"
+	check(board.view(1)["state"] == "assigned" and board.assign(1,1,first,B,"seed").is_empty(),"copy and conflicting replay")
+	check(board.assign(2,1,first,B,"seed").is_empty() and board.assign(2,1,second,A,"seed").is_empty(),"one worker and cell")
+	board.advance()
+	check(board.view(1)["state"] == "access" and stock.snapshot() == initial,"nearby player cannot lend reach")
+	check(actors.set_threat(first,true),"threat")
+	board.advance()
+	check(board.view(1)["state"] == "threat" and stock.snapshot() == initial,"flight before work")
+	check(actors.set_threat(first,false) and actors.sync_active(Vector2i(Terrain.MAX_CHUNK,Terrain.MAX_CHUNK)),"unload")
+	board.advance()
+	check(board.view(1)["state"] == "inactive" and stock.snapshot() == initial,"no offscreen credit")
+	check(actors.sync_active(Vector2i.ZERO) and not board.assign(2,1,second,B,"seed").is_empty(),"reactivate")
+	check(not board.assign(1,1,first,A,"seed").is_empty() and board.assign(3,1,second,C,"seed").is_empty(),"original request is idempotent")
+	check(walk_to(actors,Vector2i(464,80)) and not bases.can_access_stock(1),"owner away")
+	for i in range(8):
+		check(actors.move_step(first,Vector2i(-8,0)),"worker step")
+	board.advance()
+	check(board.view(1)["state"] == "done" and farm.has_plot(A),"worker access independent of owner")
+	check(board.view(2)["state"] == "materials" and not farm.has_plot(B),"last water contention")
+	check(stock.stock_view(1)["counts"] == {"seed":1},"one exact payment")
+	check(board.assign(1,1,first,A,"seed")["state"] == "done","completed replay")
+	board.advance()
+	check(stock.stock_view(1)["counts"] == {"seed":1} and not board.cancel(1),"no second payment")
+	check(walk_to(actors,TARGET) and survival.transfer_base_stock(1,"water",1,true),"resupply")
+	board.advance()
+	check(board.view(2)["state"] == "done" and farm.has_plot(B) and stock.stock_view(1)["counts"].is_empty(),"resumed once")
+	check(not board.assign(3,1,second,C,"seed").is_empty() and board.cancel(3) and not board.cancel(3),"cancel once")
+	check(not board.assign(4,1,second,C,"seed").is_empty() and board.leave(second) and board.view(4)["state"] == "invalid","membership revoked")
+	check(not board.assign(5,1,first,C,"seed").is_empty() and actors.mark_dead(first),"worker dies")
+	board.advance()
+	check(board.view(5)["state"] == "invalid" and not farm.has_plot(C),"death invalidates task")
+	check(board.enroll(1,second) and not board.assign(6,1,second,C,"seed").is_empty() and bases.abandon(1),"claim released")
+	board.advance()
+	check(board.view(6)["state"] == "invalid" and not farm.has_plot(C),"abandonment invalidates task")
+
+func community_player_race() -> void:
+	var world := fixture(14,true)
+	var actors: RefCounted = world["registry"]
+	var survival: RefCounted = world["survival"]
+	var stock: RefCounted = world["maintenance"]
+	var farm: RefCounted = world["agriculture"]
+	var board: RefCounted = farm.planting_orders()
+	var worker: int = actors.spawn_at(Vector2i(368,80))
+	check(board.enroll(1,worker) and not board.assign(1,1,worker,A,"seed_carrot").is_empty(),"carrot order")
+	check(survival.transfer_base_stock(1,"seed_carrot",1,true) and survival.transfer_base_stock(1,"water",1,true),"fund carrot")
+	check(survival.plant_crop(1,A,"seed_carrot"),"player plants first")
+	var paid: Dictionary = stock.snapshot()
+	board.advance()
+	check(board.view(1)["state"] == "invalid" and stock.snapshot() == paid,"occupied by player, no extra debit")
+	check(not board.assign(2,1,worker,B,"seed_corn").is_empty(),"new order for same worker")
+	check(survival.transfer_base_stock(1,"seed_corn",1,true) and survival.transfer_base_stock(1,"water",1,true),"fund corn")
+	board.advance()
+	check(board.view(2)["state"] == "done" and farm.plot_view(B)["seed_id"] == "seed_corn","actual seed preserved")
+	check(stock.stock_view(1)["counts"].is_empty(),"corn charged once")
+
 func _initialize() -> void:
+	community_orders()
+	community_player_race()
 	var start_usec: int = Time.get_ticks_usec()
 	var world: Dictionary = fixture(14)
 	check(install_all(world),"all systems installed in same base")

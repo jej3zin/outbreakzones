@@ -1,6 +1,6 @@
 # Shelter H06 comunitário — C01 · Plantio delegado
 
-Proposta para revisão em 20/12/2026, após H07b. Sem alteração de gameplay, balanceamento ou formato de save nesta revisão. Critérios de origem em [H07](SHELTER_RELEASE_0_5_0.md).
+Direção aprovada para desenvolvimento após H07b. O incremento C01a exercita o domínio em testes. A cena jogável e o formato de save ainda não incorporam as ordens. Critérios de origem em [H07](SHELTER_RELEASE_0_5_0.md).
 
 ## Experiência proposta
 
@@ -31,3 +31,17 @@ Exemplo de aceite: com duas sementes e uma água, uma ordem concluída deixa uma
 - Reexecutar o cenário [H06k](SHELTER_H06K.md), F5/F9 e benchmark de referência. Demonstrar a tarefa em execução no jogo antes de declarar o critério comunitário cumprido.
 
 Primeiro incremento sugerido após revisão: regras de atribuição, elegibilidade e transições com testes isolados. Em seguida, integrar navegação, agricultura e persistência. Facções e simulação de comunidades distantes ficam para Living World.
+
+## C01a — domínio e prova com agricultura real
+
+A instância de agricultura do perfil de tratamento cria sob demanda um único quadro de ordens por fazenda. A associação explícita é uma entrada interna de teste. A cena ainda não recruta ninguém. O quadro aceita IDs sequenciais a partir de 1, uma ordem pendente por civil e por célula, sem reservar estoque. Para limitar o histórico em memória, este protótipo recusa a ordem 4097. Revisar a retenção antes da integração persistente.
+
+Cada avanço explícito reavalia vínculo, ameaça, atividade regional, território, posição física, linha de interação, disponibilidade do terreno, limites e materiais. A execução usa a ordem de IDs e a mesma criação de cultivo do plantio manual. O teste move o trabalhador pelo registro real de civis. A escolha autônoma da rota, integração ao relógio, comandos de participação, UI e migração de saves continuam pendentes. Não ativar na cena com ordens voláteis.
+
+Teste no diretório do repositório:
+
+```bash
+godot --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_autonomy_integration.gd
+```
+
+A suíte inclui disputa pela última água, plantio manual concorrente, identidade da variedade, distância do jogador, suspensão regional, ameaça, saída, morte, abandono e repetição de ordens. A prova de schema 16 da mesma suíte continua restrita aos sistemas já integrados.

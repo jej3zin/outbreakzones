@@ -24,9 +24,15 @@ static func valid_bounds(bounds: Rect2i) -> bool:
 	return bounds.size.x > 0 and bounds.size.y > 0 and bounds.size.x <= MAX_SIDE and bounds.size.y <= MAX_SIDE and bounds.position.x >= Placement.MIN_CELL and bounds.position.y >= Placement.MIN_CELL and bounds.position.x <= Placement.MAX_CELL and bounds.position.y <= Placement.MAX_CELL and bounds.end.x <= Placement.MAX_CELL+1 and bounds.end.y <= Placement.MAX_CELL+1
 
 func _player_inside(bounds: Rect2i) -> bool:
+	return _actors != null and _actor_inside(bounds,_actors.player_id())
+
+func worker_inside(id: int, worker: int) -> bool:
+	return _actors != null and worker != _actors.player_id() and _bases.has(id) and _bases[id]["claimed"] and _actor_inside(_bases[id]["bounds"],worker)
+
+func _actor_inside(bounds: Rect2i, actor_id: int) -> bool:
 	if _actors == null:
 		return false
-	var actor: Dictionary = _actors.actor_view(_actors.player_id())
+	var actor: Dictionary = _actors.actor_view(actor_id)
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
 		return false
 	var pixel: Vector2i = actor["pixel"]
