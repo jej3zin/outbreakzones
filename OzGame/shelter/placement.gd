@@ -55,11 +55,14 @@ func owns_registry(actors: RefCounted) -> bool:
 	return _actors != null and _actors == actors
 
 func can_place(supplies: RefCounted, cell: Variant) -> bool:
+	return _actors != null and _can_place_as(supplies,cell,_actors.player_id())
+
+func _can_place_as(supplies: RefCounted, cell: Variant, actor_id: int) -> bool:
 	if _actors == null or not supplies is Containers or not supplies.owns_registry(_actors) or typeof(cell) != TYPE_VECTOR3I:
 		return false
 	if not allowed_cell(cell) or not _site.kind_at(cell).is_empty() or crop_occupied(cell):
 		return false
-	var owner: Dictionary = _actors.actor_view(_actors.player_id())
+	var owner: Dictionary = _actors.actor_view(actor_id)
 	if owner.is_empty() or owner["state"] != Registry.State.ROUTINE:
 		return false
 	if not _can_interact(owner,cell):

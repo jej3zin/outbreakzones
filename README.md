@@ -1,7 +1,7 @@
 # Outbreak Zones (OZ)
 
 **Documentação de fundação — revisão 1.0 — 07/12/2026**  
-Estado (19/12/2026): Foundation, World, Outbreak, Survival e Shelter H01–H06 integradas à main; [Survival v0.4.0 DEV publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter 0.5.0 DEV em preparação H07, ainda sem release. Consulte [estado atualizado](docs/PROJECT_STATUS.md).  
+Estado (20/12/2026): Foundation, World, Outbreak, Survival e Shelter H01–H06 integradas à main; [Survival v0.4.0 DEV publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter 0.5.0 DEV em preparação H07, ainda sem release. Consulte [estado atualizado](docs/PROJECT_STATUS.md).  
 Idioma de referência: português do Brasil.
 
 Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mundo pré e pós-apocalíptico zumbi. O jogador pode acompanhar o surgimento da infecção, o colapso da sociedade e a reconstrução de comunidades independentes. A apresentação é 2D com profundidade, em top-down 3/4 e pixel art de 64 × 64 pixels. O mundo é persistente e evolui independentemente do jogador.
@@ -9,7 +9,7 @@ Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mu
 ## Componentes
 
 - **OzGame:** jogo independente, desenvolvido com Godot e GDScript.
-- **OzLauncher:** aplicativo desktop independente para iniciar OzGame; quatro modos de instalação manual DEV atualmente; modo Shelter, reparo e atualização ainda planejados, desenvolvido com Tauri, Rust, React e TypeScript.
+- **OzLauncher:** aplicativo desktop independente para iniciar OzGame; cinco modos de instalação manual DEV, diagnóstico sob demanda e reparo local exclusivo do Shelter DEV. Desenvolvido com Tauri, Rust, React e TypeScript.
 - **NEXUS:** agente externo de desenvolvimento e manutenção, operando ferramentas locais autorizadas. Não é requisito de execução de OzGame nem de OzLauncher.
 
 Plataformas iniciais: Linux e Windows. Singleplayer offline primeiro; cooperação e servidores dedicados em evolução futura. Não há promessa de paridade multiplayer na V1.
@@ -32,7 +32,7 @@ Plataformas iniciais: Linux e Windows. Singleplayer offline primeiro; cooperaç�
 
 ## Estado e início
 
-As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. World, Outbreak e Survival são previews opt-in com slots independentes. Survival acrescenta inventário, recursos visíveis, necessidades, ferimentos, sono, exposição e save próprio. Shelter H01–H06 acrescenta construção, fortificação, bases, manutenção, energia, agricultura e água (save composto schema 16); benchmark nativo e CI pós-merge aprovados. O Launcher ainda não possui o modo Shelter nem reparo. Veja [auditoria Shelter H07](docs/SHELTER_RELEASE_0_5_0.md) e [histórico Survival 0.4.0](docs/SURVIVAL_RELEASE_0_4_0.md). Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
+As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. World, Outbreak e Survival são previews opt-in com slots independentes. Survival acrescenta inventário, recursos visíveis, necessidades, ferimentos, sono, exposição e save próprio. Shelter H01–H06 acrescenta construção, fortificação, bases, manutenção, energia, agricultura e água (save composto schema 16); benchmark nativo e CI pós-merge aprovados. O Launcher inclui Shelter DEV com [reparo local](docs/SHELTER_H07B_R3.md). A [primeira tarefa comunitária](docs/SHELTER_COMMUNITY_C01.md) aguarda revisão. Veja [auditoria Shelter H07](docs/SHELTER_RELEASE_0_5_0.md) e [histórico Survival 0.4.0](docs/SURVIVAL_RELEASE_0_4_0.md). Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
 
 ## Convenções normativas
 

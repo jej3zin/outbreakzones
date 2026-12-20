@@ -4,7 +4,11 @@ const ShelterPolicy = preload("res://shelter/supply_policy.gd")
 const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/treatment_codec.gd")
+const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
+const ShelterCodec = preload("res://shelter/companion_codec.gd")
+const Companion = preload("res://shelter/companion.gd")
+const TALK_KEYS := [KEY_TAB,KEY_1,KEY_2,KEY_3,KEY_4,KEY_5,KEY_ESCAPE]
+var _escort: RefCounted
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const BaseRegistry = preload("res://shelter/base_registry.gd")
 var _bases: RefCounted
@@ -23,6 +27,10 @@ const STOCK_ITEMS: Array[String] = ["wood","stone","scrap","food","water","banda
 const STOCK_LABELS: Array[String] = ["Madeira","Pedra","Sucata","Comida","Água","Bandagem","Tecido","Sementes","Sem. cenoura","Sem. milho","Vegetal","Cenoura","Milho","Comida seca"]
 var _stock_index: int = 0
 var _crop_index: int = 0
+const EXPAND_BASE := KEY_B | KEY_MASK_SHIFT
+var _territory := Rect2i()
+var _aim := Vector3i.ZERO
+var _aim_valid := false
 const DEV_BASE_SIDE: int = 4
 const ShelterFrameProbe = preload("res://performance/shelter_frame_probe.gd")
 var _shelter_perf: bool = false
@@ -33,6 +41,18 @@ var _shelter_view: Dictionary = {}
 var _shelter_floor: int = -1
 var _shelter_revision: int = -1
 var _shelter_cursor: Node2D
+var _community_open := false
+var _worker := 0
+var _community_result: Label
+var _selection: Line2D
+var _result_until := 0
+const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE]
+const ORDER_TEXT := {
+	"assigned":"atribuída","inactive":"região inativa","threat":"em fuga","access":"sem acesso",
+	"capacity":"limite de cultivos","materials":"faltam insumos","planning":"buscando caminho",
+	"walking":"a caminho","blocked":"rota bloqueada","outside":"fora da base","paused":"pausada",
+	"done":"plantado","invalid":"invalidada","cancelled":"cancelada"
+}
 var _shelter_pending: Dictionary = {}
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const SurvivalSession = preload("res://survival/session.gd")
@@ -226,6 +246,14 @@ func _physics_process(_delta: float) -> void:
 	if _simulation.registry.entity(_simulation.registry.player_id())["state"] == Registry.State.DEAD:
 		_finish_player_death()
 		return
+	if _agriculture != null and _agriculture.has_community_board() and not _clock.is_paused():
+		# Invalidate stale claims/targets before any save, even between movement ticks.
+		_agriculture.planting_orders().advance(_clock.tick_of_day() % Simulation.AI_INTERVAL == 0)
+	if _escort != null and not _clock.is_paused() and (_escort.worker != 0 or _escort.contact != 0):
+		_escort.advance(_simulation.registry,_bases,_agriculture,_shelter)
+		if _escort.contact != 0 and not _escort.in_reach(_simulation.registry,_escort.contact):
+			_escort.contact = 0
+			_save_notice.text = "Conversa encerrada • distância ou obstáculo"
 	var after_sim: int = Time.get_ticks_usec() if measuring else 0
 	if _shelter != null:
 		_refresh_shelter_projection()
@@ -256,13 +284,21 @@ func phase_profile_report() -> Dictionary:
 func _refresh() -> void:
 	super._refresh()
 	_status.text = _status.text.replace("World DEV", "Shelter DEV" if _shelter != null else "Outbreak DEV")
+	if _escort != null:
+		var header := _status.text.split("\n")
+		header[0] = "OzGame | Shelter DEV   •   E conversar"
+		if _escort.worker != 0:
+			header[0] += "   •   Civil #%d %s" % [_escort.worker,_escort.status]
+		_status.text = "\n".join(header)
 
 func capture_play_state() -> Dictionary:
 	if _shelter_perf or _simulation.clock == null or _attack_pending or not _shelter_pending.is_empty():
 		return {}
 	var camera = _player.get_node("FollowCamera")
 	if _shelter != null:
-		return ShelterCheckpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
+		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
+		return ShelterCodec.wrap(snapshot,_escort)
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -270,7 +306,7 @@ func capture_play_state() -> Dictionary:
 func restore_play_state(state: Dictionary) -> bool:
 	var session: Dictionary
 	if _shelter != null:
-		session = ShelterCheckpoint.restore(state)
+		session = ShelterCodec.restore(state)
 	elif _survival == null:
 		if state.get("schema") != 3:
 			return false
@@ -295,11 +331,16 @@ func restore_play_state(state: Dictionary) -> bool:
 	_clock = session["clock"]
 	_simulation = replacement
 	if _shelter != null:
+		_escort = session.get("escort",Companion.new())
+		_simulation.escort = _escort
 		_shelter = session["site"]
 		_bases = session["bases"]
 		_maintenance = session["maintenance"]
 		_power = session["power"]
 		_agriculture = session["agriculture"]
+		_community_open = false
+		_community_result.text = ""
+		_worker = 0
 		_crop_revision = -1
 		_crop_floor = -1
 		_stock_index = 0
@@ -332,13 +373,28 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
-	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C,KEY_V,KEY_F,KEY_Y,KEY_Z,KEY_X,KEY_Q,KEY_0]:
+	if _escort != null and event is InputEventKey and event.pressed and not event.echo and not _player_dead and not _survival_sleeping:
+		var key: int = event.physical_keycode
+		if key == KEY_E and _escort.contact == 0:
+			var building: Node2D = _structures.building_at(Terrain.chunk_at(_player.position))
+			if building != null and building.at_stairs(_player.position):
+				super._unhandled_key_input(event)
+				return
+		if key == KEY_E or (_escort.contact != 0 and key in TALK_KEYS):
+			if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
+				_shelter_pending = {"key":key,"cell":_player_base_cell()}
+			get_viewport().set_input_as_handled()
+			return
+		if _escort.contact != 0 and key == KEY_F6:
+			_escort.contact = 0
+	if _shelter != null and event is InputEventKey and event.pressed and not event.echo and (event.physical_keycode == KEY_F6 or (_community_open and event.physical_keycode in COMMUNITY_KEYS) or event.physical_keycode in [KEY_4,KEY_5,KEY_6,KEY_R,KEY_T,KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_U,KEY_I,KEY_O,KEY_P,KEY_L,KEY_J,KEY_K,KEY_M,KEY_C,KEY_V,KEY_F,KEY_Y,KEY_Z,KEY_X,KEY_Q,KEY_0]):
 		var pixel := get_global_mouse_position()
 		var cell := Vector3i(floori(pixel.x/Terrain.TILE_SIZE),floori(pixel.y/Terrain.TILE_SIZE),_floor)
 		if event.physical_keycode in [KEY_B,KEY_N,KEY_7,KEY_8,KEY_9,KEY_I,KEY_O,KEY_P,KEY_L,KEY_C,KEY_V,KEY_F,KEY_Y,KEY_Z,KEY_X,KEY_Q,KEY_0]:
 			cell = _player_base_cell()
 		if _shelter_pending.is_empty() and _pending_save_action.is_empty() and not _attack_pending:
-			_shelter_pending = {"key":event.physical_keycode,"cell":cell}
+			var expand: bool = _community_open and event.physical_keycode == KEY_B and event.shift_pressed
+			_shelter_pending = {"key":EXPAND_BASE if expand else int(event.physical_keycode),"cell":cell}
 		get_viewport().set_input_as_handled()
 		return
 	if _survival != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode in [KEY_G,KEY_1,KEY_2,KEY_3,KEY_H]:
@@ -429,6 +485,28 @@ func _refresh_preview() -> void:
 			_outbreak_label.text += "\nCursor: 4 barricada | 5 muro | 6 portão | R reparar | T portão | U reforçar"
 			_outbreak_label.text += "\nBase %d | Local %s | B ocupar/criar | N abandonar | " % [_bases.active_id(),_base_location_text()]+_treatment_text()
 			_outbreak_label.text += "\n"+_stock_text()+"\n"+_power_text()+"\n"+_crop_text()
+			var talking: bool = _escort.contact != 0 and not _player_dead
+			var panel: bool = (_community_open or talking) and not _player_dead
+			if (not _community_open or _player_dead) and _territory.has_area():
+				_territory = Rect2i()
+				queue_redraw()
+			_refresh_territory(_community_open and panel)
+			_status.visible = not panel
+			var selected: int = _escort.contact if talking else (_worker if panel else _escort.worker)
+			_selection.visible = not _player_dead and _markers.has(selected)
+			if _selection.visible:
+				_selection.global_position = _markers[selected].global_position
+			_community_result.visible = panel and not talking and Time.get_ticks_msec() < _result_until and not _community_result.text.is_empty()
+			if panel:
+				if not _outbreak_label.has_theme_stylebox_override("normal"):
+					_outbreak_label.add_theme_stylebox_override("normal",_community_result.get_theme_stylebox("normal"))
+				_outbreak_label.position.y = 6
+				_outbreak_label.text = _talk_text() if talking else _community_text()
+			elif not _shelter_perf:
+				if _outbreak_label.has_theme_stylebox_override("normal"):
+					_outbreak_label.remove_theme_stylebox_override("normal")
+					_outbreak_label.position.y = 85
+				_outbreak_label.text = _outbreak_label.text.replace("NPCs:", "F6 Comunidade | NPCs:")
 			_outbreak_label.reset_size()
 
 func _enable_survival() -> bool:
@@ -600,12 +678,33 @@ func _enable_shelter() -> bool:
 	var farm: RefCounted = survival.create_agriculture(bases,site)
 	if farm == null or not _simulation.attach_agriculture(farm,survival):
 		return false
+	_escort = Companion.new()
+	_simulation.escort = _escort
 	_agriculture = farm
 	_power = grid
 	_maintenance = upkeep
 	# Keep DEV status inside the 640x360 viewport above the location footer.
 	_outbreak_label.add_theme_font_size_override("font_size",12)
 	_outbreak_label.add_theme_constant_override("line_spacing",0)
+	_community_result = Label.new()
+	_community_result.name = "CommunityResult"
+	_community_result.position = Vector2(12,258)
+	_community_result.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_community_result.add_theme_font_size_override("font_size",14)
+	_community_result.hide()
+	get_node("HUD").add_child(_community_result)
+	var backing := StyleBoxFlat.new()
+	backing.bg_color = Color("#0b1724ed")
+	backing.set_content_margin_all(5.0)
+	_community_result.add_theme_stylebox_override("normal",backing)
+	_selection = Line2D.new()
+	_selection.name = "SelectedCivilian"
+	_selection.points = PackedVector2Array([Vector2(-12,-5),Vector2(0,2),Vector2(12,-5)])
+	_selection.width = 3.0
+	_selection.default_color = Color("#65fff0")
+	_selection.z_index = 8
+	_selection.hide()
+	add_child(_selection)
 	_shelter = site
 	_bases = bases
 	_survival = survival
@@ -623,7 +722,7 @@ func _enable_shelter() -> bool:
 	_shelter_cursor.z_index = 5
 	add_child(_shelter_cursor)
 	_player.set_survival_controls(_survival.can_sprint(),false)
-	_save_notice.text = "Shelter DEV | F5 salvar | F9 carregar"
+	_save_notice.text = "E conversar | F5 salvar | F6 comunidade | F9 carregar"
 	_refresh_shelter_projection()
 	_refresh_loot()
 	print("OZ_SHELTER_READY")
@@ -652,8 +751,20 @@ func _refresh_shelter_projection() -> void:
 func _shelter_command(key: int, cell: Vector3i) -> bool:
 	if _shelter_perf or _shelter == null or _player_dead or _survival_sleeping or _clock.is_paused() or not _pending_save_action.is_empty() or _attack_pending or cell.z != _floor:
 		return false
+	if key == KEY_E or (_escort.contact != 0 and key in TALK_KEYS):
+		return _talk_command(key)
 	var ok: bool = false
 	match key:
+		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE:
+			var accepted := _community_command(key,cell)
+			if key == KEY_F6:
+				_community_result.text = ""
+				_save_notice.text = "F5 salvar | F9 carregar | F6 comunidade"
+			else:
+				_report_community(key,accepted,cell)
+			_refresh_preview()
+			return accepted
+		EXPAND_BASE: ok = _community_open and _bases.expand_community(_bases.base_at(_player_base_cell()))
 		KEY_B,KEY_N: ok = _base_command(key)
 		KEY_7,KEY_8,KEY_9,KEY_V: ok = _stock_command(key)
 		KEY_I,KEY_O,KEY_P,KEY_L,KEY_F,KEY_Y: ok = _power_command(key)
@@ -680,6 +791,9 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 	if ok and key in [KEY_J,KEY_K,KEY_M]:
 		_save_notice.text = "Cultivo: "+("plantado" if key == KEY_J else "irrigado" if key == KEY_K else "colhido no estoque")
 	_refresh_shelter_projection()
+	if _community_open and key in [KEY_7,KEY_8,KEY_9,KEY_B,EXPAND_BASE]:
+		_report_community(key,ok,cell)
+		_save_notice.text = "F5 salvar | F9 carregar | F6 comunidade"
 	_refresh_preview()
 	return ok
 
@@ -694,7 +808,7 @@ func _process(_delta: float) -> void:
 	_shelter_cursor.show_cell(cell,row,active)
 
 # Base commands run after the physical sample is synchronized, not from a
-# remote cursor. DEV claims use a deterministic 4x4 grid, not a fixed world site.
+# remote cursor. Only traditional 4x4 bases snap to the grid.
 func _player_base_cell() -> Vector3i:
 	var actor: Dictionary = _simulation.registry.actor_view(_simulation.registry.player_id())
 	var pixel: Vector2i = actor["pixel"]
@@ -717,6 +831,8 @@ func _base_command(key: int) -> bool:
 		return false
 	if id != 0:
 		return _bases.occupy(id)
+	if _community_open:
+		return _bases.create_base(BaseRegistry.centered(Vector2i(cell.x,cell.y),Vector2i(8,4))) != 0
 	var origin := Vector2i(floori(float(cell.x)/DEV_BASE_SIDE)*DEV_BASE_SIDE,floori(float(cell.y)/DEV_BASE_SIDE)*DEV_BASE_SIDE)
 	return _bases.create_base(Rect2i(origin,Vector2i.ONE*DEV_BASE_SIDE)) != 0
 
@@ -813,3 +929,208 @@ func _crop_text() -> String:
 func _treatment_text() -> String:
 	var id: int = _bases.base_at(_player_base_cell())
 	return "Q trat. 0 operar: %s" % _agriculture.treatment_status(id)
+
+func _community_command(key: int, cell: Vector3i) -> bool:
+	if key == KEY_F6:
+		_community_open = not _community_open
+		return true
+	var base: int = _bases.base_at(_player_base_cell())
+	if not _community_open or not _bases.can_access_stock(base):
+		return false
+	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+	if key == KEY_F7:
+		var candidates: Array[int] = []
+		if board != null:
+			for member in board.members_at(base):
+				candidates.append(member)
+		for id in _simulation.registry.active_ids():
+			if _bases.worker_inside(base,id) and (board == null or board.member_base(id) == 0):
+				candidates.append(id)
+		# Prefer a local member after loading. For a new group, pick the nearest
+		# eligible civil first and retain stable ID cycling on later presses.
+		if _escort.worker in candidates and _worker not in candidates:
+			_worker = _escort.worker
+		elif not candidates.is_empty() and _worker not in candidates and (board == null or board.member_base(candidates[0]) == 0):
+			var player_pixel: Vector2i = _simulation.registry.actor_view(1)["pixel"]
+			var best := INF
+			for id in candidates:
+				var distance := player_pixel.distance_squared_to(_simulation.registry.actor_view(id)["pixel"])
+				if distance < best:
+					best = distance
+					_worker = id
+		else:
+			_worker = 0 if candidates.is_empty() else candidates[(candidates.find(_worker)+1)%candidates.size()]
+		return _worker != 0
+	if _worker == 0:
+		return false
+	if key == KEY_F8:
+		if not _bases.worker_inside(base,_worker) or _worker not in _simulation.registry.active_ids():
+			return false
+		return _agriculture.planting_orders().enroll(base,_worker)
+	if board == null or board.member_base(_worker) != base:
+		return false
+	match key:
+		KEY_DELETE: return board.leave(_worker)
+		KEY_BACKSPACE: return board.cancel(board.latest(_worker).get("id",0))
+		KEY_F10: return not board.assign(board.next_id(),base,_worker,cell,Crops.SEED_IDS[_crop_index]).is_empty()
+	return false
+
+func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
+	var base: int = _bases.base_at(_player_base_cell())
+	var civil := "Civil #%d" % _worker
+	var item := STOCK_LABELS[_stock_index]
+	var message := ""
+	if ok:
+		match key:
+			EXPAND_BASE: message = "Base #%d ampliada para 16×16." % base
+			KEY_B: message = "Base #%d ativa. F7 seleciona um civil." % base
+			KEY_F7: message = civil + " selecionado."
+			KEY_F8: message = civil + " vinculado à base #%d." % base
+			KEY_F10: message = "Ordem #%d criada para %s em (%d, %d)." % [_agriculture.planting_orders().latest(_worker)["id"],civil,cell.x,cell.y]
+			KEY_BACKSPACE: message = "Ordem cancelada para " + civil + "."
+			KEY_DELETE: message = civil + " desvinculado."
+			KEY_7: message = "Item selecionado · " + item
+			KEY_8: message = "Depósito confirmado · +1 " + item
+			KEY_9: message = "Retirada confirmada · -1 " + item
+	elif key == EXPAND_BASE and _bases.can_access_stock(base):
+		var size: Vector2i = _bases.base_view(base)["bounds"].size
+		message = "Base já está no tamanho máximo." if size == Vector2i(16,16) else "Expansão bloqueada por outra base ou limite do mapa."
+	elif key == KEY_B:
+		message = "Base indisponível. Tente outro bloco livre."
+	elif not _bases.can_access_stock(base):
+		message = "Entre em uma base sua ou use B para criar uma."
+	elif key in [KEY_8,KEY_9]:
+		var source: Dictionary = _survival.status_view()["pack"]["counts"] if key == KEY_8 else _maintenance.stock_view(base)["counts"]
+		if source.get(STOCK_ITEMS[_stock_index],0) == 0:
+			message = item + (" em falta na mochila. Use G para coletar." if key == KEY_8 else " em falta na base.")
+		else:
+			message = "Transferência recusada. Confira espaço e acesso."
+	elif key == KEY_F7:
+		message = "Nenhum civil disponível nesta base. Aguarde e use F7."
+	elif _worker == 0:
+		message = "Use F7 para selecionar um civil primeiro."
+	else:
+		var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+		var member: int = board.member_base(_worker) if board != null else 0
+		if key == KEY_F8 and member != 0:
+			message = civil + " já vinculado à base #%d." % member
+		elif key != KEY_F8 and member != base:
+			message = "Use F8 para vincular o civil nesta base."
+		elif key == KEY_BACKSPACE:
+			message = "Nenhuma ordem ativa para cancelar."
+		elif board != null and board.busy(_worker):
+			message = "Ordem ativa. Aguarde ou cancele com Backspace."
+		elif not _bases.worker_inside(base,_worker) or _worker not in _simulation.registry.active_ids():
+			message = "Escolha com F7 um civil em rotina dentro da base."
+		elif not _agriculture._worker_target(base,cell):
+			message = "Alvo inválido. Mire solo livre cultivável nesta base."
+		else:
+			message = "Ordem recusada. Confira reservas e limite de ordens."
+	_community_result.text = OS.get_keycode_string(key) + ("   OK   " if ok else "   RECUSADO   ") + message
+	_community_result.modulate = Color("#85ffe2") if ok else Color("#ffca83")
+	_result_until = Time.get_ticks_msec()+5000
+	_community_result.reset_size()
+	print("OZ_COMMUNITY ",_community_result.text)
+
+# Presentation only. Use the actual saved perimeter, including old 4x4 claims.
+func _draw() -> void:
+	if not _territory.has_area():
+		return
+	var area := Rect2(Vector2(_territory.position)*Terrain.TILE_SIZE,Vector2(_territory.size)*Terrain.TILE_SIZE)
+	draw_rect(area,Color("#43deb51a"))
+	draw_rect(area,Color("#55efcf"),false,2.0)
+	var aim := Rect2(Vector2(_aim.x,_aim.y)*Terrain.TILE_SIZE,Vector2.ONE*Terrain.TILE_SIZE)
+	draw_rect(aim.grow(-3),Color("#71ff8d") if _aim_valid else Color("#ff8169"),false,2.0)
+
+func _refresh_territory(panel: bool) -> void:
+	if not panel:
+		return
+	var base: int = _bases.base_at(_player_base_cell())
+	if not _bases.can_access_stock(base):
+		base = _bases.active_id() if _floor == 0 else 0
+	var bounds: Rect2i = _bases.base_view(base).get("bounds",Rect2i())
+	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
+	var target := Vector3i(int(cursor.x),int(cursor.y),_floor)
+	var valid: bool = _bases.can_access_stock(base) and _agriculture._worker_target(base,target)
+	if bounds != _territory or target != _aim or valid != _aim_valid:
+		_territory = bounds
+		_aim = target
+		_aim_valid = valid
+		queue_redraw()
+
+func _community_text() -> String:
+	var base: int = _bases.base_at(_player_base_cell())
+	var here := _player_base_cell()
+	var lines := PackedStringArray(["COMUNIDADE    F6 fechar    F7 selecionar    F8 vincular    Del desvincular"])
+	lines.append("Vida %d   Posição (%d, %d)   7 escolher   8 depositar   9 retirar" % [_simulation.registry.entity(1)["health"],here.x,here.y])
+	var pack: Dictionary = _survival.status_view()["pack"]["counts"]
+	var item := STOCK_ITEMS[_stock_index]
+	var selected := "%s (%s)   |   Mochila %d" % [STOCK_LABELS[_stock_index],item,pack.get(item,0)]
+	if not _bases.can_access_stock(base):
+		lines.append(selected)
+		lines.append("B criar 8×4 centrada aqui • Shift+B ampliar depois")
+		var preview := BaseRegistry.centered(Vector2i(here.x,here.y),Vector2i(16,16))
+		lines.append("Previsão 16×16   X %d a %d   Y %d a %d" % [preview.position.x,preview.end.x-1,preview.position.y,preview.end.y-1])
+		return "\n".join(lines)
+	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
+	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
+	var bounds: Rect2i = _bases.base_view(base)["bounds"]
+	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
+	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
+	if bounds.size != Vector2i(16,16):
+		var future := BaseRegistry.expansion(bounds)
+		lines.append("Após expansão   X %d a %d   Y %d a %d" % [future.position.x,future.end.x-1,future.position.y,future.end.y-1])
+	var seed: String = Crops.SEED_IDS[_crop_index]
+	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
+	var valid: bool = _agriculture._worker_target(base,Vector3i(int(cursor.x),int(cursor.y),_floor))
+	var reason := "solo livre" if valid else "solo inválido ou ocupado"
+	if not bounds.has_point(Vector2i(cursor)):
+		reason = "fora da base"
+	lines.append("C trocar   Custo 1 semente (%s) + 1 água   |   Estoque %d / %d" % [Crops.definition(seed)["label"],stock.get(seed,0),stock.get("water",0)])
+	lines.append("F10 plantar em (%d, %d) • %s    Backspace cancelar" % [cursor.x,cursor.y,reason])
+	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+	var bound: bool = board != null and board.member_base(_worker) == base
+	if _worker == 0:
+		lines.append("F7 para selecionar um civil nesta base.")
+	else:
+		var state := "VINCULADO" if bound else "SEM VÍNCULO LOCAL"
+		var actor: Dictionary = _simulation.registry.actor_view(_worker)
+		if not actor.is_empty():
+			var pos := (Vector2(actor["pixel"])/Terrain.TILE_SIZE).floor()
+			state += "   (%d, %d)" % [pos.x,pos.y]
+			if actor["floor"] != 0 or not bounds.has_point(Vector2i(pos)):
+				state += "   FORA DA BASE"
+		lines.append("Civil #%d   •   %s" % [_worker,state])
+	if bound:
+		var row: Dictionary = board.latest(_worker)
+		if not row.is_empty():
+			lines.append("Ordem #%d   %s (%d, %d)   •   %s" % [row["id"],Crops.definition(row["seed"])["label"],row["cell"].x,row["cell"].y,ORDER_TEXT[row["state"]]])
+	return "\n".join(lines)
+
+func _talk_command(key: int) -> bool:
+	var ok := true
+	if key == KEY_ESCAPE or (key == KEY_E and _escort.contact != 0):
+		_escort.contact = 0
+		_escort.notice = "E conversar • F6 comunidade"
+	elif key == KEY_E or key == KEY_TAB:
+		ok = _escort.open(_simulation.registry,key == KEY_TAB)
+		if ok:
+			_community_open = false
+	else:
+		ok = _escort.command(key,_simulation.registry,_bases,_agriculture)
+	_save_notice.text = _escort.notice
+	print("OZ_C02 ",OS.get_keycode_string(key)," ",_escort.contact," ", "OK " if ok else "RECUSADO ",_escort.notice)
+	_refresh_preview()
+	return ok
+
+func _talk_text() -> String:
+	var lines := PackedStringArray(["CONVERSA   •   Civil #%d     Tab trocar     E fechar" % _escort.contact])
+	if _escort.worker == _escort.contact:
+		lines.append("2 Siga-me     3 Aguarde aqui     4 Volte à base     5 Dispensar")
+		lines.append("Estado • "+_escort.status)
+	else:
+		lines.append("1 Convidar para acompanhar")
+		if _escort.worker != 0:
+			lines.append("Acompanhante atual • Civil #%d" % _escort.worker)
+	lines.append(_escort.notice)
+	return "\n".join(lines)

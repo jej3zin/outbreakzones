@@ -1,3 +1,15 @@
+# Estado do projeto — Shelter DEV (20/12/2026)
+
+H07a e H07b integrados. O merge [#126](https://github.com/jej3zin/outbreakzones/pull/126) preservou os quatro commits de #123–#126. O GitHub marcou as quatro PRs como integradas. A comparação entre a ponta `fbaad900c32822ac7e1600da589b825dc78e2242` e o merge `d5cac8f84f9935d3cf7466b483dfcd64dedecf30` não apresentou diferenças de arquivos.
+
+A candidata passou nos oito fluxos de PR. A [execução nativa](https://github.com/jej3zin/outbreakzones/actions/runs/50636650998) verificou os cinco modos, reparo de uma cópia do PCK, retorno após falha simulada e bloqueio durante sessão em Linux e Windows. No EndeavourOS o proprietário confirmou diagnóstico, recusa antes do reparo, reparo gráfico, abertura, movimento e F5/F9. O roteiro retornou `OZ_H07B_R5_FILES_PASS`. Revisão dos artefatos de teste `f002b3a313b5ce1897e763afeb85d0232db69250`. Windows gráfico permanece experimental.
+
+Seis fluxos de push aprovados no merge: [estrutura](https://github.com/jej3zin/outbreakzones/actions/runs/50638606270), [ferramentas](https://github.com/jej3zin/outbreakzones/actions/runs/50638605984), [licenças](https://github.com/jej3zin/outbreakzones/actions/runs/50638606011), [núcleo](https://github.com/jej3zin/outbreakzones/actions/runs/50638606030), [Launcher](https://github.com/jej3zin/outbreakzones/actions/runs/50638606002), [exportação](https://github.com/jej3zin/outbreakzones/actions/runs/50638605991).
+
+O diagnóstico atende aos cinco modos, com inspeção estrutural no Foundation. O [reparo local](SHELTER_H07B_R3.md) atende apenas Shelter DEV com referência independente. A publicação continua na v0.4.0. A [tarefa comunitária C01](SHELTER_COMMUNITY_C01.md) aguarda revisão. A distribuição e a homologação geral da v0.5.0 permanecem pendentes.
+
+## Registro histórico anterior
+
 # Estado do projeto — Shelter DEV (19/12/2026)
 
 Main: `11a7bc04937aef4af3b558393433f9c43bbfebfe` (PR #119 integrada); fonte R4 `49153363037a9619d14e2cf8279088534d6e6c15`. H01–H06, schema 16. CI pós-merge 5/5 workflows; Core 69 suítes / 102.748 verificações / zero falhas. Benchmark nativo RTX 2050 1920×1080 cap 60 FPS VSync off: 3/3 PASS, 1% low 46,187 / 46,111 / 46,019, zero stalls ≥100 ms; início/fechamento, movimento/colisões e F5/F9 confirmados. 29/29 heads e branches #90–#118 preservados; #90 merged, #91–#118 fechadas como incorporadas. [Auditoria PR #119](https://github.com/jej3zin/outbreakzones/pull/119#issuecomment-7867631884).

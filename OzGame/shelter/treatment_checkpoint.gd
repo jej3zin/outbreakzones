@@ -16,6 +16,11 @@ static func _enable(complete: Dictionary,treatments: Array) -> void:
 	complete["agriculture"]["treatments"] = treatments.duplicate(true)
 
 static func capture(sim: RefCounted,survival: RefCounted,site: RefCounted,bases: RefCounted,upkeep: RefCounted,grid: RefCounted,farm: RefCounted,player: Dictionary) -> Dictionary:
+	if not farm is Farm or farm.has_community_board():
+		return {}
+	return _capture_payload(sim,survival,site,bases,upkeep,grid,farm,player)
+
+static func _capture_payload(sim: RefCounted,survival: RefCounted,site: RefCounted,bases: RefCounted,upkeep: RefCounted,grid: RefCounted,farm: RefCounted,player: Dictionary) -> Dictionary:
 	if not survival is Session or not survival.uses_treatment_profile():
 		return {}
 	var complete: Dictionary = Full.capture(sim,survival,site,bases,upkeep,grid,farm,player)
