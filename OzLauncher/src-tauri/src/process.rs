@@ -935,6 +935,48 @@ mod tests {
         ]);
     }
 
+    // Exercise the same backend as the UI against disposable copies of the
+    // verified native preview. Never write to the downloaded export.
+    fn exercise_export_repair(game: &GameProcess, source: &Path) -> String {
+        let reference = source.join("SHA256SUMS.txt");
+        let pin = GameProcess::digest_file(&reference).unwrap();
+        let revision = game.diagnose(GameMode::Shelter).unwrap().unwrap();
+        let cache = game.data_root.join("repair-source/versions/shelter-dev");
+        fs::create_dir_all(&cache).unwrap();
+        for entry in fs::read_dir(source).unwrap() {
+            let entry = entry.unwrap();
+            assert!(entry.file_type().unwrap().is_file());
+            fs::copy(entry.path(), cache.join(entry.file_name())).unwrap();
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(cache.join("OzGame"), fs::Permissions::from_mode(0o700)).unwrap();
+        }
+        let pack = game.install_dir().join("OzGame.pck");
+        let original = GameProcess::digest_file(&source.join("OzGame.pck")).unwrap();
+        assert_eq!(GameProcess::digest_file(&pack).unwrap(), original);
+        fs::write(&pack, b"R5 damaged copy").unwrap();
+        assert!(game.diagnose(GameMode::Shelter).unwrap_err().contains("OzGame.pck"));
+        assert!(game.game_command(&[]).is_err());
+        assert!(!lifecycle::pending(&game.data_root).unwrap());
+        assert!(game.repair_shelter(&"0".repeat(64), true).is_err());
+        let failure = game.transaction(&pin, true, repair::copy_payload, |_, _| {
+            Err(io::Error::other("R5 simulated promotion failure"))
+        }).unwrap_err();
+        assert!(failure.contains("R5 simulated promotion failure"), "{failure}");
+        assert_eq!(fs::read(&pack).unwrap(), b"R5 damaged copy");
+        assert!(!game.repair_pending());
+        game.repair_shelter(&pin, true).unwrap();
+        assert_eq!(game.diagnose(GameMode::Shelter).unwrap().unwrap(), revision);
+        assert_eq!(GameProcess::digest_file(&pack).unwrap(), original);
+        assert_eq!(GameProcess::digest_file(&reference).unwrap(), pin);
+        assert_eq!(GameProcess::digest_file(&source.join("OzGame.pck")).unwrap(), original);
+        assert!(!game.repair_pending());
+        println!("OZ_H07B_R5_REPAIR_PASS {revision} {pin}");
+        pin
+    }
+
     fn real_modes(modes: &[(GameMode, &str, &str)]) {
         struct Owned(GameProcess);
         impl Drop for Owned {
@@ -976,6 +1018,7 @@ mod tests {
                 use std::os::unix::fs::PermissionsExt;
                 fs::set_permissions(game.executable(), fs::Permissions::from_mode(0o700)).unwrap();
             }
+            let repair_pin = (mode == GameMode::Shelter).then(|| exercise_export_repair(game, source));
             let log = temp.0.join(format!("{name}.log"));
             let profile = temp.0.join(format!("{name}-profile"));
             fs::create_dir_all(&profile).unwrap();
@@ -983,6 +1026,11 @@ mod tests {
             cmd.env("XDG_DATA_HOME", &profile).env("XDG_CONFIG_HOME", &profile)
                 .env("APPDATA", &profile).env("LOCALAPPDATA", &profile);
             game.spawn_command(cmd).unwrap();
+            if let Some(pin) = repair_pin {
+                assert!(game.repair_shelter(&pin, true).is_err());
+                assert!(!game.repair_pending());
+                println!("OZ_H07B_R5_ACTIVE_GUARD_PASS");
+            }
             let deadline = Instant::now() + Duration::from_secs(30);
             while game.is_active().unwrap() {
                 assert!(Instant::now() < deadline, "real mode timed out");
