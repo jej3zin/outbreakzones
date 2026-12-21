@@ -795,6 +795,8 @@ func attach_agriculture(farm: RefCounted, survival: RefCounted) -> bool:
 	var wounds := NpcInjuries.new()
 	if not wounds.configure(clock,registry):
 		return false
+	if not _maintenance.bind_repair_membership(_npc_forage_base):
+		return false
 	_npc_wounds = wounds
 	_npc_observer = observer
 	_agriculture = farm
