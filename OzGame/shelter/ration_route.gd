@@ -6,6 +6,8 @@ const Terrain = preload("res://world/terrain.gd")
 const DIRECTIONS := [Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN]
 const ACCESS: int = 32
 const FORAGE_MARGIN: int = 128
+const EXPEDITION_MARGIN: int = 448
+const RETURN_MARGIN: int = 640
 const MAX_EXPANSIONS: int = 160
 
 static func cell(pixel: Vector2i) -> Vector3i:
@@ -27,9 +29,13 @@ static func _heuristic(pixel: Vector2i,target: Vector2i,reach: int) -> int:
 	var d := target-pixel
 	return maxi(0,absi(d.x)+absi(d.y)-reach)
 
-static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,origin: Vector2i,target: Vector2i,inside: bool,reach: int = ACCESS,outside: bool = false) -> Dictionary:
+static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,origin: Vector2i,target: Vector2i,inside: bool,reach: int = ACCESS,outside: bool = false,margin: int = FORAGE_MARGIN,region: Rect2i = Rect2i()) -> Dictionary:
 	var claim := bounds_pixels(territory)
-	var limit := claim.grow(FORAGE_MARGIN)
+	if margin not in [FORAGE_MARGIN,EXPEDITION_MARGIN,RETURN_MARGIN]:
+		return {}
+	var limit := claim.grow(margin)
+	if region.has_area():
+		limit=limit.intersection(region)
 	if (inside and outside) or reach < 0 or reach > ACCESS or not _allowed(origin,limit,bases,base) or not _allowed(target,limit,bases,base):
 		return {}
 	if _goal(site,origin,target,claim,inside,reach,outside):
