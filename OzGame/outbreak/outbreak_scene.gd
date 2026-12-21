@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/auto_repair_codec.gd")
+const ShelterCodec = preload("res://shelter/auto_supply_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -48,7 +48,7 @@ var _worker := 0
 var _community_result: Label
 var _selection: Line2D
 var _result_until := 0
-const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE]
+const COMMUNITY_KEYS := [KEY_F3,KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE]
 const ORDER_TEXT := {
 	"assigned":"atribuída","inactive":"região inativa","threat":"em fuga","access":"sem acesso",
 	"capacity":"limite de cultivos","materials":"faltam insumos","planning":"buscando caminho",
@@ -781,7 +781,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		return _talk_command(key)
 	var ok: bool = false
 	match key:
-		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE:
+		KEY_F3,KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE:
 			var accepted := _community_command(key,cell)
 			if key == KEY_F6:
 				_community_result.text = ""
@@ -856,6 +856,7 @@ func _base_command(key: int) -> bool:
 			return false
 		_agriculture.clear_auto_base(id)
 		_maintenance.clear_worker_repair(id)
+		_maintenance.clear_supply_base(id)
 		return true
 	if key != KEY_B:
 		return false
@@ -968,6 +969,8 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 	if not _community_open or not _bases.can_access_stock(base):
 		return false
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+	if key == KEY_F3:
+		return _maintenance.toggle_supply(base,STOCK_ITEMS[_stock_index])
 	if key == KEY_F12:
 		return _maintenance.toggle_worker_repair(base)
 	if key == KEY_F11:
@@ -1023,6 +1026,7 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			KEY_B: message = "Base #%d ativa. F7 seleciona um civil." % base
 			KEY_F7: message = civil + " selecionado."
 			KEY_F8: message = civil + " vinculado à base #%d." % base
+			KEY_F3: message = "Coleta externa de %s: %s." % [item,"autorizada" if _maintenance.supply_enabled(base,STOCK_ITEMS[_stock_index]) else "desativada"]
 			KEY_F12: message = "Reparos autônomos: %s." % ("autorizados" if _maintenance.worker_repair_enabled(base) else "desativados")
 			KEY_F11: message = "Cultivo automático %s em (%d, %d)." % ["removido" if _agriculture.auto_cell_view(cell).is_empty() else "autorizado",cell.x,cell.y]
 			KEY_F10: message = "Ordem #%d criada para %s em (%d, %d)." % [_agriculture.planting_orders().latest(_worker)["id"],civil,cell.x,cell.y]
@@ -1044,6 +1048,8 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			message = item + (" em falta na mochila. Use G para coletar." if key == KEY_8 else " em falta na base.")
 		else:
 			message = "Transferência recusada. Confira espaço e acesso."
+	elif key == KEY_F3:
+		message = "Coleta recusada: escolha um item não perecível."
 	elif key == KEY_F11:
 		message = "Cultivo automático recusado: solo, limite ou território."
 	elif key == KEY_F7:
@@ -1120,7 +1126,7 @@ func _community_text() -> String:
 		return "\n".join(lines)
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
-	lines.append("F12 reparos autônomos: %s" % ("autorizados" if _maintenance.worker_repair_enabled(base) else "desativados"))
+	lines.append("F12 reparos: %s | F3 coleta %s: %s | Cargas %d" % ["ON" if _maintenance.worker_repair_enabled(base) else "OFF",STOCK_LABELS[_stock_index],"ON" if _maintenance.supply_enabled(base,item) else "OFF",_maintenance.supply_in_transit(base)])
 	var bounds: Rect2i = _bases.base_view(base)["bounds"]
 	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
 	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
@@ -1155,6 +1161,9 @@ func _community_text() -> String:
 		var action: Dictionary = _simulation.npc_farm_actions().get(_worker,{})
 		if not action.is_empty():
 			state += " | "+["Colheu","Regou","Plantou"][action["kind"]]
+		var cargo: Dictionary = _maintenance.supply_cargo(_worker)
+		if not cargo.is_empty():
+			state += " | Carga: "+STOCK_LABELS[STOCK_ITEMS.find(cargo["item"])]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
 	if bound:
 		var row: Dictionary = board.latest(_worker)
