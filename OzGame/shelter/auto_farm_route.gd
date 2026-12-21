@@ -7,18 +7,20 @@ const Movement = preload("res://outbreak/civilian_movement.gd")
 const MAX_EXPANSIONS: int = 160
 const DIRECTIONS := [Vector2i.LEFT,Vector2i.UP,Vector2i.RIGHT,Vector2i.DOWN]
 
-static func _goal(site: RefCounted,point: Vector2i,cell: Vector3i) -> bool:
+static func _goal(site: RefCounted,point: Vector2i,cell: Vector3i,repair: bool = false) -> bool:
+	if repair:
+		return site._can_interact({"pixel":point,"floor":0},cell)
 	return not Placement.footprint(cell).grow(Placement.CLEARANCE).has_point(Vector2(point)) and site.can_sense(point,0,Placement.center(cell),0,Placement.REACH)
 
 static func _h(point: Vector2i,target: Vector2i) -> int:
 	var d := target-point
 	return maxi(0,absi(d.x)+absi(d.y)-Placement.REACH)
 
-static func next_step(site: RefCounted,territory: Rect2i,origin: Vector2i,cell: Vector3i) -> Dictionary:
+static func next_step(site: RefCounted,territory: Rect2i,origin: Vector2i,cell: Vector3i,repair: bool = false) -> Dictionary:
 	var limit := Route.bounds_pixels(territory)
 	if not limit.has_point(origin) or cell.z != 0 or not territory.has_point(Vector2i(cell.x,cell.y)):
 		return {}
-	if _goal(site,origin,cell):
+	if _goal(site,origin,cell,repair):
 		return {"status":"access"}
 	var target := Placement.center(cell)
 	# Clear line shortcut: never leave the actual claim on any step.
@@ -49,7 +51,7 @@ static func next_step(site: RefCounted,territory: Rect2i,origin: Vector2i,cell: 
 		var point: Vector2i = open[best]
 		open.remove_at(best)
 		closed[point] = true
-		if _goal(site,point,cell):
+		if _goal(site,point,cell,repair):
 			while parent[point] != origin:
 				point = parent[point]
 			return {"status":"walking","delta":point-origin}
