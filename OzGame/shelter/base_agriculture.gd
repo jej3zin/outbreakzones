@@ -536,12 +536,12 @@ func auto_jobs(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
 	return result
 
 func auto_job_access(base: int,worker: int,job: Dictionary) -> bool:
-	if not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
+	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
 		return false
 	return _upkeep._worker_can_plant(base,job["cell"],worker) if job["kind"] == AutoJob.PLANT else _upkeep._worker_can_tend(base,job["cell"],worker)
 
 func auto_job_route(base: int,worker: int,job: Dictionary) -> Dictionary:
-	if not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
+	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
 		return {}
 	return AutoRoute.next_step(_site,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],job["cell"])
 
