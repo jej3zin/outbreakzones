@@ -151,6 +151,7 @@ func restore(state: Dictionary) -> bool:
 	_autonomy_initialized.clear()
 	_scout_bases.clear()
 	_scout_memory.clear()
+	_expeditions.clear()
 	_last_day = state["day"]
 	return true
 
@@ -325,7 +326,7 @@ func _forage_actor(base: int,worker: int) -> bool:
 	var actor: Dictionary = _actors.actor_view(worker)
 	if not claim.get("claimed",false) or actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
 		return false
-	var bounds: Rect2i = RationRoute.bounds_pixels(claim["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+	var bounds: Rect2i = RationRoute.bounds_pixels(claim["bounds"]).grow(_travel_margin(base,worker))
 	var owner: int = _bases.base_at(RationRoute.cell(actor["pixel"]))
 	return bounds.has_point(actor["pixel"]) and (owner == 0 or owner == base)
 
@@ -334,7 +335,7 @@ func ration_sources(base: int,worker: int,category: String) -> Array[Dictionary]
 	if not _forage_actor(base,worker):
 		return result
 	var claim: Dictionary = _bases.base_view(base)
-	var limit: Rect2i = RationRoute.bounds_pixels(claim["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+	var limit: Rect2i = RationRoute.bounds_pixels(claim["bounds"]).grow(_travel_margin(base,worker))
 	if _stocks.has(base):
 		var item := Rations.select(stock_view(base),category)
 		if not item.is_empty():
@@ -358,7 +359,7 @@ func ration_return_target(base: int,worker: int) -> Dictionary:
 func ration_route(base: int,worker: int,target: Dictionary) -> Dictionary:
 	if not _forage_actor(base,worker):
 		return {}
-	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0)
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,RationRoute.ACCESS,false,_travel_margin(base,worker),_travel_region(base,worker))
 
 func consume_worker_ration(base: int,worker: int,item: String) -> bool:
 	if not _forage_actor(base,worker) or not _bases.worker_inside(base,worker):
@@ -398,10 +399,10 @@ func rest_route(base: int,worker: int,threat: bool) -> Dictionary:
 	if (actor["state"] == Registry.State.FLEE) != threat:
 		return {}
 	var bounds: Rect2i = claim["bounds"]
-	var target := RestPolicy.cover_target(_site,_bases,base,bounds,actor["pixel"],threat)
+	var target := RestPolicy.cover_target(_site,_bases,base,bounds,actor["pixel"],threat,_travel_margin(base,worker))
 	if target.is_empty():
 		return {}
-	return RationRoute.next_step(_site,_bases,base,bounds,actor["pixel"],target["pixel"],false,RestPolicy.WAYPOINT_REACH)
+	return RationRoute.next_step(_site,_bases,base,bounds,actor["pixel"],target["pixel"],false,RestPolicy.WAYPOINT_REACH,false,_travel_margin(base,worker),_travel_region(base,worker))
 
 ## C02c R5b: both helper and patient must physically reach the same source.
 ## No personal NPC inventory, reservation, remote delivery or player pack debit.
@@ -429,7 +430,7 @@ func medical_sources(base: int,worker: int) -> Array[Dictionary]:
 		return result
 	var limit := Rect2i()
 	if base > 0:
-		limit = RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+		limit = RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(_travel_margin(base,worker))
 		if stock_view(base).get("counts",{}).get("bandage",0) > 0:
 			var point := ration_point(base)
 			if not point.is_empty():
@@ -451,7 +452,7 @@ func medical_access(base: int,worker: int,target: Dictionary) -> bool:
 func medical_route(base: int,worker: int,target: Dictionary) -> Dictionary:
 	if base <= 0 or not _medical_actor(base,worker):
 		return {}
-	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,MEDICAL_REACH)
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,MEDICAL_REACH,false,_travel_margin(base,worker),_travel_region(base,worker))
 
 func consume_medical_bandage(base: int,helper: int,patient: int,target: Dictionary) -> bool:
 	# Revalidate resource existence, actual access of both parties and LOS
@@ -660,7 +661,7 @@ func _supply_need(base: int,item: String) -> bool:
 
 func supply_sources(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if not _forage_actor(base,worker) or not _repair_member(base,worker) or _supply_cargo.has(worker) or supply_mark_count(base)==0:
+	if not _forage_actor(base,worker) or not _repair_member(base,worker) or _supply_cargo.has(worker) or supply_mark_count(base)==0 or expedition_phase(base,worker)==EXP_RETURN:
 		return result
 	var items: Array[String] = []
 	for item in SUPPLY_ITEMS:
@@ -668,7 +669,7 @@ func supply_sources(base: int,worker: int,reserved: Dictionary) -> Array[Diction
 			items.append(item)
 	if items.is_empty():
 		return result
-	var limit := RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+	var limit := RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(_travel_margin(base,worker))
 	for row in _supplies.npc_supply_sources(worker,items):
 		if reserved.has(row["source"]) or not limit.has_point(row["pixel"]) or _bases.base_at(RationRoute.cell(row["pixel"]))!=0:
 			continue
@@ -678,7 +679,7 @@ func supply_sources(base: int,worker: int,reserved: Dictionary) -> Array[Diction
 func supply_pickup_route(base: int,worker: int,target: Dictionary) -> Dictionary:
 	if target not in supply_sources(base,worker,{}):
 		return {}
-	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],false,RationRoute.ACCESS,true)
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],false,RationRoute.ACCESS,true,_travel_margin(base,worker),_travel_region(base,worker))
 
 func commit_supply_pickup(base: int,worker: int,target: Dictionary) -> bool:
 	if target not in supply_sources(base,worker,{}) or _bases.worker_inside(base,worker):
@@ -687,6 +688,7 @@ func commit_supply_pickup(base: int,worker: int,target: Dictionary) -> bool:
 	if not _supplies.take_npc_supply(worker,target["source"],target["item"]):
 		return false
 	_supply_cargo[worker]={"worker":worker,"base":base,"source":target["source"],"item":target["item"]}
+	request_expedition_return(base,worker)
 	return true
 
 func supply_deposit_target(base: int,worker: int) -> Dictionary:
@@ -804,6 +806,7 @@ func _set_autonomy(base: int,enabled: bool) -> void:
 		_worker_repair_bases.erase(base)
 		_scout_bases.erase(base)
 		_supply_marks.erase(base)
+		request_expedition_return(base)
 
 func initialize_autonomy(base: int) -> bool:
 	if not _aligned() or not _bases.can_access_stock(base):
@@ -820,6 +823,7 @@ func toggle_autonomy(base: int) -> bool:
 
 func clear_scout_base(base: int) -> void:
 	_scout_bases.erase(base)
+	_finish_expedition(base)
 	# Preserve initialized state: reclaiming or adding a resident must not
 	# silently re-enable a policy that the player has just revoked.
 
@@ -881,6 +885,7 @@ func scout_observe_danger(base: int,worker: int,enemy: int) -> void:
 	if actor.get("floor")!=0 or threat.get("state")!=Registry.State.TRANSFORMED or not _actors.can_sense(actor["pixel"],0,threat["pixel"],threat["floor"],80):
 		return
 	_scout_memory.danger(worker,threat["pixel"],_scout_now())
+	request_expedition_return(base,worker)
 
 func scout_memory_checkpoint() -> Array:
 	return _scout_memory.checkpoint()
@@ -965,3 +970,198 @@ func scout_route(base: int,worker: int) -> Dictionary:
 			route["mode"]="scout"
 			return route
 	return {}
+
+## R7c: one autonomous expedition per base, at most four in the active world.
+## Longer scope is granted only to the assigned resident while the mission
+## exists. Returning expands the emergency navigation margin, not new looting.
+const EXP_IDLE := 0
+const EXP_OUT := 1
+const EXP_RETURN := 2
+const EXP_OUT_TICKS := 900
+const EXP_COOLDOWN := 1200
+const EXP_MAX_ACTIVE := 4
+var _expeditions: Dictionary={}
+
+func expedition_phase(base: int,worker: int) -> int:
+	var row: Dictionary=_expeditions.get(base,{})
+	return row.get("phase",EXP_IDLE) if row.get("worker")==worker else EXP_IDLE
+
+func expedition_view(base: int) -> Dictionary:
+	return _expeditions.get(base,{}).duplicate()
+
+func _travel_margin(base: int,worker: int) -> int:
+	match expedition_phase(base,worker):
+		EXP_OUT: return RationRoute.EXPEDITION_MARGIN
+		EXP_RETURN: return RationRoute.RETURN_MARGIN
+	return RationRoute.FORAGE_MARGIN
+
+func _active_region() -> Rect2i:
+	var center: Vector2i=_actors.actor_view(_actors.player_id())["chunk"]
+	var low:=Vector2i(maxi(center.x-Terrain.ACTIVE_RADIUS,Terrain.MIN_CHUNK),maxi(center.y-Terrain.ACTIVE_RADIUS,Terrain.MIN_CHUNK))
+	var high:=Vector2i(mini(center.x+Terrain.ACTIVE_RADIUS,Terrain.MAX_CHUNK),mini(center.y+Terrain.ACTIVE_RADIUS,Terrain.MAX_CHUNK))+Vector2i.ONE
+	return Rect2i(low*Terrain.CHUNK_SIZE,(high-low)*Terrain.CHUNK_SIZE)
+
+func _travel_region(base: int,worker: int) -> Rect2i:
+	return _active_region() if expedition_phase(base,worker)!=EXP_IDLE else Rect2i()
+
+func _finish_expedition(base: int) -> void:
+	if not _expeditions.has(base) or _expeditions[base]["phase"]==EXP_IDLE:
+		return
+	_expeditions[base]={"base":base,"worker":0,"phase":EXP_IDLE,"target":Vector2i.ZERO,"tick":_scout_now()}
+
+func request_expedition_return(base: int,worker: int=0) -> void:
+	var row: Dictionary=_expeditions.get(base,{})
+	if row.get("phase")==EXP_OUT and (worker==0 or row["worker"]==worker):
+		row["phase"]=EXP_RETURN
+
+func prune_expeditions(member: Callable) -> void:
+	for base in _expeditions.keys():
+		var row: Dictionary=_expeditions[base]
+		if row["phase"]==EXP_IDLE:
+			continue
+		var actor: Dictionary=_actors.actor_view(row["worker"])
+		if not _bases.base_view(base).get("claimed",false) or actor.get("state",-1) not in [Registry.State.ROUTINE,Registry.State.FLEE] or member.call(row["worker"])!=base:
+			_finish_expedition(base)
+			continue
+		if not scout_enabled(base) or _scout_now()-row["tick"]>=EXP_OUT_TICKS:
+			request_expedition_return(base,row["worker"])
+
+func _expedition_ready(base: int,worker: int) -> bool:
+	if not scout_enabled(base) or not _forage_actor(base,worker) or not _repair_member(base,worker) or not _bases.worker_inside(base,worker) or _supply_cargo.has(worker):
+		return false
+	var row: Dictionary=_expeditions.get(base,{})
+	if not row.is_empty() and (row["phase"]!=EXP_IDLE or _scout_now()-row["tick"]<EXP_COOLDOWN):
+		return false
+	var count:=0
+	for mission in _expeditions.values():
+		if mission["phase"]!=EXP_IDLE:
+			count+=1
+	if count>=EXP_MAX_ACTIVE:
+		return false
+	# Start after at least three local waypoint neighborhoods were actually
+	# traversed; no magic map knowledge at recruitment.
+	var claim:=RationRoute.bounds_pixels(_bases.base_view(base)["bounds"])
+	var center:=claim.get_center()
+	var visited:=0
+	for offset in [48,112]:
+		for target in [Vector2i(claim.end.x+offset,center.y),Vector2i(center.x,claim.end.y+offset),Vector2i(claim.position.x-offset,center.y),Vector2i(center.x,claim.position.y-offset)]:
+			if _scout_memory.last_visit(worker,target)>=0:
+				visited+=1
+	return visited>=3
+
+func start_expedition(base: int,worker: int) -> bool:
+	if not _expedition_ready(base,worker):
+		return false
+	var territory: Rect2i=_bases.base_view(base)["bounds"]
+	var claim:=RationRoute.bounds_pixels(territory)
+	var region:=_active_region()
+	var origin: Vector2i=_actors.actor_view(worker)["pixel"]
+	var now:=_scout_now()
+	var center:=claim.get_center()
+	var candidates: Array[Dictionary]=[]
+	for row in _scout_memory.remembered(worker,now):
+		var target: Vector2i=row["pixel"]
+		if claim.grow(RationRoute.FORAGE_MARGIN).has_point(target) or not claim.grow(RationRoute.EXPEDITION_MARGIN).has_point(target):
+			continue
+		for i in range(SUPPLY_ITEMS.size()):
+			if (row["mask"]&(1<<i))!=0 and _supply_need(base,SUPPLY_ITEMS[i]):
+				candidates.append({"pixel":target,"rank":-2,"tie":row["value"]})
+				break
+	var cycle:=floori(float(now+worker*137)/SCOUT_CYCLE_TICKS)
+	for offset in [224,320]:
+		var points: Array[Vector2i]=[Vector2i(claim.end.x+offset,center.y),Vector2i(center.x,claim.end.y+offset),Vector2i(claim.position.x-offset,center.y),Vector2i(center.x,claim.position.y-offset)]
+		for i in range(points.size()):
+			var target:=points[posmod(cycle+worker+i,points.size())]
+			candidates.append({"pixel":target,"rank":_scout_memory.last_visit(worker,target),"tie":offset*4+i})
+	candidates.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
+		return a["rank"]<b["rank"] or (a["rank"]==b["rank"] and a["tie"]<b["tie"]))
+	var attempts:=0
+	for entry in candidates:
+		var target: Vector2i=entry["pixel"]
+		if not region.has_point(target) or not Movement.walkable(target,0) or _site.blocked_at(target,0) or _bases.base_at(RationRoute.cell(target))!=0 or _scout_memory.risky(worker,target,now):
+			continue
+		if attempts>=3:
+			break
+		attempts+=1
+		var route:=RationRoute.next_step(_site,_bases,base,territory,origin,target,false,SCOUT_REACH,true,RationRoute.EXPEDITION_MARGIN,region)
+		if route.get("status")!="walking" or _scout_memory.risky(worker,origin+route["delta"],now):
+			continue
+		_expeditions[base]={"base":base,"worker":worker,"phase":EXP_OUT,"target":target,"tick":now}
+		return true
+	return false
+
+func expedition_route(base: int,worker: int) -> Dictionary:
+	var phase:=expedition_phase(base,worker)
+	if phase==EXP_IDLE or not _repair_member(base,worker) or not _forage_actor(base,worker):
+		return {}
+	var now:=_scout_now()
+	var row: Dictionary=_expeditions[base]
+	var origin: Vector2i=_actors.actor_view(worker)["pixel"]
+	var territory: Rect2i=_bases.base_view(base)["bounds"]
+	if phase==EXP_OUT:
+		if not scout_enabled(base) or now-row["tick"]>=EXP_OUT_TICKS or _supply_cargo.has(worker) or _scout_memory.risky(worker,row["target"],now):
+			request_expedition_return(base,worker)
+		else:
+			var route:=RationRoute.next_step(_site,_bases,base,territory,origin,row["target"],false,SCOUT_REACH,true,RationRoute.EXPEDITION_MARGIN,_active_region())
+			if route.get("status")=="walking" and not _scout_memory.risky(worker,origin+route["delta"],now):
+				route["mode"]="expedition"
+				return route
+			# At destination, or obstructed: return without inventing success.
+			request_expedition_return(base,worker)
+	var home:=ration_point(base)
+	if home.is_empty():
+		return {}
+	var route:=RationRoute.next_step(_site,_bases,base,territory,origin,home["pixel"],true,RationRoute.ACCESS,false,RationRoute.RETURN_MARGIN,_active_region())
+	if route.get("status")=="access":
+		_finish_expedition(base)
+		return {"status":"home","mode":"expedition_return"}
+	if route.get("status")=="walking":
+		route["mode"]="expedition_return"
+		return route
+	return {}
+
+func expedition_checkpoint() -> Array:
+	var rows: Array=[]
+	var keys:=_expeditions.keys()
+	keys.sort()
+	for base in keys:
+		rows.append(expedition_view(base))
+	return rows
+
+func restore_expeditions(rows: Array,membership: Callable) -> bool:
+	if rows.size()>Bases.MAX_BASES:
+		return false
+	var staged: Dictionary={}
+	var workers: Dictionary={}
+	var last:=0
+	var active:=0
+	for row in rows:
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=5 or typeof(row.get("base"))!=TYPE_INT or typeof(row.get("worker"))!=TYPE_INT or typeof(row.get("phase"))!=TYPE_INT or typeof(row.get("target"))!=TYPE_VECTOR2I or typeof(row.get("tick"))!=TYPE_INT:
+			return false
+		var base: int=row["base"]
+		var worker: int=row["worker"]
+		var phase: int=row["phase"]
+		var claim: Dictionary=_bases.base_view(base)
+		if base<=last or claim.is_empty() or not autonomy_initialized(base) or row["tick"]<0 or row["tick"]>_scout_now() or phase not in [EXP_IDLE,EXP_OUT,EXP_RETURN]:
+			return false
+		if phase==EXP_IDLE:
+			if worker!=0 or row["target"]!=Vector2i.ZERO:
+				return false
+		else:
+			var actor: Dictionary=_actors.actor_view(worker)
+			var target: Vector2i=row["target"]
+			var bounds:=RationRoute.bounds_pixels(claim["bounds"])
+			if worker<=1 or workers.has(worker) or not claim.get("claimed",false) or actor.is_empty() or membership.call(worker)!=base or not Movement.in_world(target) or not bounds.grow(RationRoute.EXPEDITION_MARGIN).has_point(target):
+				return false
+			# A save immediately following death or infection is legitimate;
+			# pruning in the next AI interval ends that mission without credit.
+			if phase==EXP_OUT and (not scout_enabled(base) or _supply_cargo.has(worker)):
+				return false
+			workers[worker]=true
+			active+=1
+			if active>EXP_MAX_ACTIVE:
+				return false
+		staged[base]=row.duplicate()
+		last=base
+	_expeditions=staged
+	return true
