@@ -515,7 +515,7 @@ func _refresh_preview() -> void:
 					_outbreak_label.add_theme_stylebox_override("normal",_community_result.get_theme_stylebox("normal"))
 				_outbreak_label.position.y = 6
 				if _escort.panel:
-					_outbreak_label.text = _escort.summary(registry)
+					_outbreak_label.text = _escort.summary(registry,_simulation.npc_defenses())
 				else:
 					_outbreak_label.text = _talk_text() if talking else _community_text()
 			elif not _shelter_perf:

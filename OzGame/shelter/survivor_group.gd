@@ -165,12 +165,12 @@ func advance(actors: RefCounted,bases: RefCounted,farm: RefCounted,site: RefCoun
 		rally.clear()
 		notice = "Reagrupamento concluído. Use 2 para seguir."
 
-func summary(actors: RefCounted) -> String:
+func summary(actors: RefCounted, defenses: Dictionary = {}) -> String:
 	var lines := PackedStringArray(["GRUPO   %d/%d     Líder • você     F2 fechar" % [members.size(),LIMIT],
 		"2 Seguir   3 Aguardar   4 Voltar à base   6 Reagrupar"])
 	for id in members:
 		var a: Dictionary = actors.actor_view(id)
-		var label: String = members[id].status
+		var label: String = "defendendo" if defenses.has(id) and a.get("state") == Registry.State.FLEE else members[id].status
 		if not can_hear(actors,id):
 			label = "separado • " + label
 		var care := " • proteger" if a["health"] <= VULNERABLE else ""

@@ -1,6 +1,7 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
 const NpcObserver = preload("res://survival/npc_observer.gd")
+const Defense = preload("res://shelter/npc_defense_policy.gd")
 const RestPolicy = preload("res://shelter/npc_rest_policy.gd")
 const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
@@ -35,6 +36,8 @@ var _npc_observer: RefCounted
 var _npc_resting: Dictionary = {}
 var _npc_rest_selected: Dictionary = {}
 var _npc_rest_used: bool = false
+# Transient UI events, never saved or replayed.
+var _npc_defenses: Dictionary = {}
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -49,6 +52,7 @@ func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted
 
 func _civilian_cycle() -> void:
 	_npc_rest_selected.clear()
+	_npc_defenses.clear()
 	var active: Array = registry.active_ids()
 	var views: Dictionary = {}
 	for id in active:
@@ -64,7 +68,7 @@ func _civilian_cycle() -> void:
 		var best: int = FLEE_RANGE * FLEE_RANGE + 1
 		for other in active:
 			var target: Dictionary = views[other]
-			if target["state"] != Registry.State.TRANSFORMED:
+			if target["state"] != Registry.State.TRANSFORMED or registry.actor_view(other)["state"] != Registry.State.TRANSFORMED:
 				continue
 			var distance: int = (pixel - Vector2i(target["pixel"])).length_squared()
 			if distance >= best:
@@ -74,6 +78,8 @@ func _civilian_cycle() -> void:
 				nearest = other
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
+			if _npc_try_defense(id,active):
+				continue
 			if not _npc_seek_threat_cover(id,views):
 				registry.steer(id, views[nearest]["pixel"])
 		elif escort != null and (escort.members.has(id) or escort.contact == id):
@@ -222,6 +228,49 @@ func _npc_forage_base(id: int) -> int:
 	if board.busy(id) or (escort != null and (escort.members.has(id) or escort.contact == id)):
 		return 0
 	return board.member_base(id)
+
+# Only current party allies or residents of the same live claim. Neither a
+# stranger nor a resident of another base is implicitly a party member.
+func _npc_defense_allies(id: int) -> Array[int]:
+	var allies: Array[int] = []
+	if _npc_observer == null or _agriculture == null or not _agriculture.has_community_board():
+		return allies
+	var board: RefCounted = _agriculture.planting_orders()
+	if board.busy(id) or (escort != null and escort.contact == id):
+		return allies
+	if escort != null and escort.members.has(id):
+		allies.append(registry.player_id())
+		for other in escort.members:
+			if other != id:
+				allies.append(other)
+	var bounds: Rect2i = board.member_bounds(id)
+	if bounds.has_area():
+		var scope := Maintenance.RationRoute.bounds_pixels(bounds)
+		var actor: Dictionary = registry.actor_view(id)
+		if scope.has_point(actor["pixel"]):
+			for other in board.members_at(board.member_base(id)):
+				var candidate: Dictionary = registry.actor_view(other)
+				if other != id and not candidate.is_empty() and scope.has_point(candidate["pixel"]) and not allies.has(other):
+					allies.append(other)
+	allies.sort()
+	return allies
+
+func _npc_try_defense(id: int,active: Array) -> bool:
+	if _npc_observer == null or not Defense.ready(registry.actor_view(id),_npc_observer.view(id)):
+		return false
+	var allies := _npc_defense_allies(id)
+	if allies.is_empty():
+		return false
+	var selected := Defense.select(registry,id,allies,active)
+	if selected.is_empty() or not registry.attack(id,selected["enemy"]):
+		return false
+	_npc_defenses[id] = selected
+	# Keep FLEE so existing escort and worker schedulers cannot move or plant
+	# in the same decision interval. They resume the preserved order on safety.
+	return true
+
+func npc_defenses() -> Dictionary:
+	return _npc_defenses.duplicate(true)
 
 func _npc_seek_threat_cover(id: int,views: Dictionary) -> bool:
 	var base := _npc_forage_base(id)
