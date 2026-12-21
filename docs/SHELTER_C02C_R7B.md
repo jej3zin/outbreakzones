@@ -35,5 +35,7 @@ O lançador executa aceites headless e abre o jogo normal, em XDG isolado. Sem i
 
 - Godot 4.8 stable oficial. Regressão completa: 82/82 scripts test_*.gd PASS (primeiro ciclo); a suíte de memória ampliada depois passou com 44 verificações, zero falhas. Suíte anterior de autonomia: 74/74. Casos: descoberta real de fonte inicialmente fora de visão, isolamento do conhecimento, memória persistente, rejeição atômica de dados incorretos, F5/F9, replay, ameaça, pausa, migração, múltiplos destinos externos, capacidade e expiração.
 - Probes isolados: descoberta 10/10; perigo 11/11. Ambos os boots headless normais durante 120 frames passaram sem erros.
-- Não executado: teste gráfico local do proprietário, benchmark de grande escala com muitos residentes e exploração de regiões distantes fora da margem. Não se presume memória de mapa completa, partilha social de conhecimento, viagem entre regiões inativas ou planejamento de expedições. Valores DEV sujeitos à homologação posterior.
+- Não executado: benchmark de grande escala com muitos residentes e exploração de regiões distantes fora da margem. Não se presume memória de mapa completa, partilha social de conhecimento, viagem entre regiões inativas ou planejamento de expedições. Valores DEV sujeitos à homologação posterior.
 - Lançadores Linux: validação de sintaxe e importação PASS; execução real do aceite R7b: 15/15 suítes PASS, incluindo a suíte de memória de 44 verificações.
+
+- **Homologação física R7b: PASS**. Proprietário confirmou em 21/12/2026: "Funciona! prossiga para a proxima etapa". Autorizou explicitamente a integração da PR #136 após os checks. Revisão testada: 91bec9218ba0b48fd1a194485ccac992c4cecbd5; mudança posterior apenas documental.
