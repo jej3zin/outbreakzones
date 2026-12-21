@@ -31,12 +31,12 @@ static func _allowed(point: Vector2i,base: int,bases: RefCounted,limit: Rect2i) 
 
 ## Known deterministic local building: no stairs, no global search.
 ## Use an exterior side/door approach before entering its roof envelope.
-static func cover_target(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,pixel: Vector2i,threat: bool) -> Dictionary:
+static func cover_target(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,pixel: Vector2i,threat: bool,margin: int = Route.FORAGE_MARGIN) -> Dictionary:
 	var building := Layout.descriptor(Terrain.chunk_at(Vector2(pixel)))
 	if building.is_empty():
 		return {}
 	var b: Vector2i = building["origin"]
-	var limit := Route.bounds_pixels(territory).grow(Route.FORAGE_MARGIN)
+	var limit := Route.bounds_pixels(territory).grow(margin)
 	var interior := b+Vector2i(96,48 if threat else 112)
 	if not _allowed(interior,base,bases,limit) or not covered(interior,0) or site.blocked_at(interior,0):
 		return {}
