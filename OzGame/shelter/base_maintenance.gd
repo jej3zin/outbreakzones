@@ -9,6 +9,7 @@ const Placement = preload("res://shelter/placement.gd")
 const Construction = preload("res://shelter/construction.gd")
 const Inventory = preload("res://survival/inventory.gd")
 const Containers = preload("res://survival/container_registry.gd")
+const ScoutMemory = preload("res://shelter/scout_memory.gd")
 
 # Provisional DEV policy, not final difficulty or simulated NPC labor.
 const SCHEMA: int = 1
@@ -149,6 +150,7 @@ func restore(state: Dictionary) -> bool:
 	_supply_cargo.clear()
 	_autonomy_initialized.clear()
 	_scout_bases.clear()
+	_scout_memory.clear()
 	_last_day = state["day"]
 	return true
 
@@ -770,6 +772,7 @@ const SCOUT_REACH := 16
 const SCOUT_OFFSET := 48
 var _autonomy_initialized: Dictionary = {}
 var _scout_bases: Dictionary = {}
+var _scout_memory = ScoutMemory.new()
 
 func autonomy_initialized(base: int) -> bool:
 	return _autonomy_initialized.has(base)
@@ -855,41 +858,110 @@ func restore_autonomy(initialized: Array,scouts: Array) -> bool:
 	_scout_bases=staged_scouts
 	return true
 
-# Deterministic local scout cycles are derived from the saved clock and NPC ID.
-# No hidden source coordinates: only a geometric waypoint outside the claim.
-# Higher-priority jobs may interrupt immediately; the next cycle replans.
+# R7b: individual memory is fed only by position, line of sight and actual
+# sensed danger. Pausing communal work does not delete learned information.
+func _scout_now() -> int:
+	return _clock.day_index()*Clock.TICKS_PER_DAY+_clock.tick_of_day()
+
+func scout_observe(base: int,worker: int) -> void:
+	if not scout_enabled(base) or not _forage_actor(base,worker) or not _repair_member(base,worker):
+		return
+	var now:=_scout_now()
+	var first: bool=_scout_memory.summary(worker,now)["visited"]==0
+	_scout_memory.visit(worker,_actors.actor_view(worker)["pixel"],now)
+	if first or now%30==0:
+		for row in _supplies.npc_scout_sources(worker):
+			_scout_memory.source(worker,row["pixel"],row["source"],row["mask"],now)
+
+func scout_observe_danger(base: int,worker: int,enemy: int) -> void:
+	if not scout_enabled(base) or not _repair_member(base,worker) or worker not in _actors.active_ids() or enemy not in _actors.active_ids():
+		return
+	var actor: Dictionary=_actors.actor_view(worker)
+	var threat: Dictionary=_actors.actor_view(enemy)
+	if actor.get("floor")!=0 or threat.get("state")!=Registry.State.TRANSFORMED or not _actors.can_sense(actor["pixel"],0,threat["pixel"],threat["floor"],80):
+		return
+	_scout_memory.danger(worker,threat["pixel"],_scout_now())
+
+func scout_memory_checkpoint() -> Array:
+	return _scout_memory.checkpoint()
+
+func restore_scout_memory(rows: Array) -> bool:
+	return _scout_memory.restore(rows,_actors,_supplies,_bases,_scout_now())
+
+func scout_memory_summary(worker: int) -> Dictionary:
+	return _scout_memory.summary(worker,_scout_now())
+
+# Remembered containers are navigational hints only. Their latest stock is
+# unknown until sensed again; regular supply_sources/commit must authorize
+# any debit. No route may enter another claim or a recently sensed hazard.
+func _scout_safe_route(base: int,worker: int,territory: Rect2i,origin: Vector2i,target: Vector2i) -> Dictionary:
+	var now:=_scout_now()
+	if _scout_memory.risky(worker,target,now) or _bases.base_at(RationRoute.cell(target))!=0:
+		return {}
+	var route:=RationRoute.next_step(_site,_bases,base,territory,origin,target,false,SCOUT_REACH,true)
+	if route.get("status")=="walking" and not _scout_memory.risky(worker,origin,now) and _scout_memory.risky(worker,origin+route["delta"],now):
+		return {}
+	return route
+
 func scout_route(base: int,worker: int) -> Dictionary:
 	if not scout_enabled(base) or not _forage_actor(base,worker) or not _repair_member(base,worker) or _supply_cargo.has(worker):
 		return {}
 	var territory: Rect2i=_bases.base_view(base)["bounds"]
-	var claim := RationRoute.bounds_pixels(territory)
-	var absolute: int=_clock.day_index()*Clock.TICKS_PER_DAY+_clock.tick_of_day()+worker*137
-	var cycle: int= floori(float(absolute)/SCOUT_CYCLE_TICKS)
-	var phase: int=posmod(absolute,SCOUT_CYCLE_TICKS)
+	var claim:=RationRoute.bounds_pixels(territory)
+	var now:=_scout_now()
+	var absolute:=now+worker*137
+	var cycle:=floori(float(absolute)/SCOUT_CYCLE_TICKS)
+	var phase:=posmod(absolute,SCOUT_CYCLE_TICKS)
+	var origin: Vector2i=_actors.actor_view(worker)["pixel"]
 	if phase>=SCOUT_OUT_TICKS:
-		var home := ration_point(base)
+		var home:=ration_point(base)
 		if home.is_empty():
 			return {}
-		var route := RationRoute.next_step(_site,_bases,base,territory,_actors.actor_view(worker)["pixel"],home["pixel"],true)
-		if not route.is_empty() and route.get("status")=="walking":
+		var route:=RationRoute.next_step(_site,_bases,base,territory,origin,home["pixel"],true)
+		if route.get("status")=="walking":
 			route["mode"]="return"
 			return route
 		return {}
-	var center := claim.get_center()
-	var candidates: Array[Vector2i]=[
-		Vector2i(claim.end.x+SCOUT_OFFSET,center.y),
-		Vector2i(center.x,claim.end.y+SCOUT_OFFSET),
-		Vector2i(claim.position.x-SCOUT_OFFSET,center.y),
-		Vector2i(center.x,claim.position.y-SCOUT_OFFSET)
-	]
-	var actor: Dictionary=_actors.actor_view(worker)
-	for i in range(3):
-		var target: Vector2i=candidates[posmod(cycle+worker+i,candidates.size())]
-		if _bases.base_at(RationRoute.cell(target))!=0 or not Movement.walkable(target,0) or _site.blocked_at(target,0):
-			continue
-		var route := RationRoute.next_step(_site,_bases,base,territory,actor["pixel"],target,false,SCOUT_REACH,true)
+	# Keep a chosen destination for the whole outward phase, even as newly
+	# visited cells enter memory. Replan only on route failure or danger.
+	var plan: Dictionary=_scout_memory.planned(worker)
+	if plan.get("value")==base and floori(float(plan["tick"]+worker*137)/SCOUT_CYCLE_TICKS)==cycle and claim.grow(RationRoute.FORAGE_MARGIN).has_point(plan["pixel"]):
+		var route:=_scout_safe_route(base,worker,territory,origin,plan["pixel"])
 		if not route.is_empty():
 			route["mode"]="scout"
-			route["target"]=target
+			return route
+	var center:=claim.get_center()
+	var candidates: Array[Dictionary]=[]
+	for row in _scout_memory.remembered(worker,now):
+		var target: Vector2i=row["pixel"]
+		if not claim.grow(RationRoute.FORAGE_MARGIN).has_point(target) or _actors.can_sense(origin,0,target,0,Containers.NPC_DISCOVERY_RANGE):
+			continue
+		var needed:=false
+		for index in range(SUPPLY_ITEMS.size()):
+			if (row["mask"]&(1<<index))!=0 and _supply_need(base,SUPPLY_ITEMS[index]):
+				needed=true
+		if needed:
+			candidates.append({"pixel":target,"rank":-2,"tie":row["value"]})
+	for offset in [48,112]:
+		var points: Array[Vector2i]=[
+			Vector2i(claim.end.x+offset,center.y),Vector2i(center.x,claim.end.y+offset),
+			Vector2i(claim.position.x-offset,center.y),Vector2i(center.x,claim.position.y-offset)]
+		for i in range(points.size()):
+			var target:=points[posmod(cycle+worker+i,points.size())]
+			candidates.append({"pixel":target,"rank":_scout_memory.last_visit(worker,target),"tie":offset*4+i})
+	candidates.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
+		return a["rank"]<b["rank"] or (a["rank"]==b["rank"] and a["tie"]<b["tie"]))
+	var attempts:=0
+	for entry in candidates:
+		var target: Vector2i=entry["pixel"]
+		if not Movement.walkable(target,0) or _site.blocked_at(target,0) or _scout_memory.risky(worker,target,now) or _bases.base_at(RationRoute.cell(target))!=0:
+			continue
+		if attempts>=3:
+			break
+		attempts+=1
+		var route:=_scout_safe_route(base,worker,territory,origin,target)
+		if not route.is_empty():
+			_scout_memory.goal(worker,target,base,now)
+			route["mode"]="scout"
 			return route
 	return {}
