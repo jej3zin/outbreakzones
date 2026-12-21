@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/auto_resident_codec.gd")
+const ShelterCodec = preload("res://shelter/scout_memory_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -1173,6 +1173,9 @@ func _community_text() -> String:
 		var action: Dictionary = _simulation.npc_farm_actions().get(_worker,{})
 		if not action.is_empty():
 			state += " | "+["Colheu","Regou","Plantou"][action["kind"]]
+		var memory: Dictionary=_maintenance.scout_memory_summary(_worker)
+		if memory["visited"]>0 or memory["sources"]>0 or memory["danger"]>0:
+			state += " | Visit. %d Fontes %d Riscos %d"%[memory["visited"],memory["sources"],memory["danger"]]
 		var scouting: String=_simulation.npc_scouting(_worker)
 		if scouting=="scout" or scouting=="observe":
 			state += " | Explorando"

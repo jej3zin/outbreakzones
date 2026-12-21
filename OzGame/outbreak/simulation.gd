@@ -115,6 +115,8 @@ func _civilian_cycle() -> void:
 				nearest = other
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
+			if _maintenance!=null:
+				_maintenance.scout_observe_danger(_npc_forage_base(id),id,nearest)
 			if _npc_try_defense(id,active):
 				continue
 			if not _npc_seek_threat_cover(id,views):
@@ -856,6 +858,7 @@ func _npc_seek_supply(id: int,carrying_only: bool) -> bool:
 		return route.get("status")=="walking" and registry.move_step(id,route["delta"])
 	if not cargo.is_empty() or _maintenance.supply_mark_count(base)==0 or not _npc_farm_ready(id):
 		return false
+	_maintenance.scout_observe(base,id)
 	var attempts := 0
 	for target in _maintenance.supply_sources(base,id,_npc_supply_reserved):
 		if attempts>=NPC_ROUTE_TARGET_LIMIT:
@@ -895,6 +898,8 @@ func _npc_seek_scout(id: int) -> bool:
 	var base := _npc_forage_base(id)
 	if base==0 or not _maintenance.scout_enabled(base) or not _npc_farm_ready(id):
 		return false
+	if _maintenance.supply_mark_count(base)==0:
+		_maintenance.scout_observe(base,id)
 	var route: Dictionary=_maintenance.scout_route(base,id)
 	if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
 		_npc_scouting[id]=route["mode"]
