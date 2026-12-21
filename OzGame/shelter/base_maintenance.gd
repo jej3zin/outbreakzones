@@ -115,35 +115,13 @@ func snapshot() -> Dictionary:
 	ids.sort()
 	for id in ids:
 		rows.append({"id":id,"inventory":_stocks[id].snapshot()})
-	var enabled: Array = []
-	for id in _worker_repair_bases.keys():
-		if worker_repair_enabled(id):
-			enabled.append(id)
-	enabled.sort()
-	var result := {"schema":SCHEMA,"day":_last_day,"stocks":rows}
-	if not enabled.is_empty():
-		result["schema"] = 2
-		result["repair_bases"] = enabled
-	return result
+	return {"schema":SCHEMA,"day":_last_day,"stocks":rows}
 
 # Stage all stock inventories against restored territorial identities and clock.
 # Empty legacy state is supplied by the future composite checkpoint migration.
 func restore(state: Dictionary) -> bool:
-	if _clock == null or typeof(state.get("schema")) != TYPE_INT:
+	if _clock == null or state.size() != 3 or typeof(state.get("schema")) != TYPE_INT or state["schema"] != SCHEMA:
 		return false
-	var version: int = state["schema"]
-	if (version != SCHEMA and version != 2) or state.size() != (4 if version == 2 else 3):
-		return false
-	var repair_candidate: Dictionary = {}
-	if version == 2:
-		if typeof(state.get("repair_bases")) != TYPE_ARRAY or state["repair_bases"].is_empty() or state["repair_bases"].size() > Bases.MAX_BASES:
-			return false
-		var last_id: int = 0
-		for id in state["repair_bases"]:
-			if typeof(id) != TYPE_INT or id <= last_id or not _bases.base_view(id).get("claimed",false):
-				return false
-			repair_candidate[id] = true
-			last_id = id
 	if typeof(state.get("day")) != TYPE_INT or state["day"] != _clock.day_index() or typeof(state.get("stocks")) != TYPE_ARRAY:
 		return false
 	var rows: Array = state["stocks"]
@@ -166,7 +144,7 @@ func restore(state: Dictionary) -> bool:
 		candidate[id] = stock
 		previous = id
 	_stocks = candidate
-	_worker_repair_bases = repair_candidate
+	_worker_repair_bases.clear()
 	_last_day = state["day"]
 	return true
 
@@ -573,3 +551,24 @@ func prune_worker_repair() -> void:
 	for id in _worker_repair_bases.keys():
 		if not _bases.base_view(id).get("claimed",false):
 			_worker_repair_bases.erase(id)
+
+func repair_checkpoint() -> Array:
+	var ids: Array = []
+	for id in _worker_repair_bases:
+		if worker_repair_enabled(id):
+			ids.append(id)
+	ids.sort()
+	return ids
+
+func restore_repair_bases(ids: Array) -> bool:
+	if _bases == null or ids.size() > Bases.MAX_BASES:
+		return false
+	var candidate: Dictionary = {}
+	var previous: int = 0
+	for id in ids:
+		if typeof(id) != TYPE_INT or id <= previous or not _bases.base_view(id).get("claimed",false):
+			return false
+		candidate[id] = true
+		previous = id
+	_worker_repair_bases = candidate
+	return true
