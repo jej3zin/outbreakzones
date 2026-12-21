@@ -1,9 +1,10 @@
 extends RefCounted
-## C02c R1 observation only. No movement, inventory, sleep or task mutations.
+## C02c: bounded observation; local rations are a separate paid transaction.
 const Needs = preload("res://survival/npc_needs.gd")
 const P = preload("res://survival/physiology.gd")
 const Priority = preload("res://survival/npc_priority.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
 const Clock = preload("res://core/world_clock.gd")
 var _needs := Needs.new()
 var _samples: Dictionary = {}
@@ -60,3 +61,96 @@ func view(id: int) -> Dictionary:
 
 func snapshot() -> Dictionary:
 	return _needs.snapshot()
+
+## Complete continuation state, including the previous movement sample and
+## hysteresis. Dead/transformed actors can disappear between observer cycles.
+func checkpoint(actors: RefCounted) -> Dictionary:
+	var rows: Array = []
+	for id in actors.all_ids():
+		var actor: Dictionary = actors.actor_view(id)
+		if id == actors.player_id() or actor["state"] not in [Registry.State.ROUTINE,Registry.State.FLEE]:
+			continue
+		var entry: Dictionary = _needs.view(id)
+		if entry.is_empty():
+			# Explicit unsampled marker: a newly spawned actor may exist
+			# between observer cycles. Preserve that fact across saves.
+			rows.append({"id":id,"tick":-1,"hunger":0,"thirst":0,"energy":P.LIMIT,"stamina":P.LIMIT,
+				"intent":-1,"pixel":actor["pixel"],"floor":actor["floor"],"active":id in actors.active_ids()})
+			continue
+		if not _samples.has(id) or not _intents.has(id):
+			return {}
+		var v: Vector4i = entry["values"]
+		var sample: Dictionary = _samples[id]
+		rows.append({"id":id,"tick":entry["tick"],"hunger":v.x,"thirst":v.y,"energy":v.z,"stamina":v.w,
+			"intent":_intents[id],"pixel":sample["pixel"],"floor":sample["floor"],"active":sample["active"]})
+	return {"tick":_last_tick,"records":rows}
+
+func restore_checkpoint(data: Dictionary, clock: RefCounted, actors: RefCounted) -> bool:
+	if not clock is Clock or not actors is Registry or data.size() != 2 or typeof(data.get("tick")) != TYPE_INT or typeof(data.get("records")) != TYPE_ARRAY:
+		return false
+	var now: int = clock.day_index()*Clock.TICKS_PER_DAY + clock.tick_of_day()
+	var tick: int = data["tick"]
+	if tick < 0 or tick > now or data["records"].size() > Needs.MAX_ACTORS:
+		return false
+	var staged_samples: Dictionary = {}
+	var staged_intents: Dictionary = {}
+	var needs_rows: Array = []
+	var expected: Array[int] = []
+	for id in actors.all_ids():
+		if id != actors.player_id() and actors.actor_view(id)["state"] in [Registry.State.ROUTINE,Registry.State.FLEE]:
+			expected.append(id)
+	if data["records"].size() != expected.size():
+		return false
+	for i in range(expected.size()):
+		var row: Variant = data["records"][i]
+		if not row is Dictionary or row.size() != 10:
+			return false
+		for key in ["id","tick","hunger","thirst","energy","stamina","intent","floor"]:
+			if typeof(row.get(key)) != TYPE_INT:
+				return false
+		if row["id"] != expected[i] or row["floor"] not in [0,1]:
+			return false
+		if typeof(row.get("pixel")) != TYPE_VECTOR2I or not Movement.in_world(row["pixel"]) or typeof(row.get("active")) != TYPE_BOOL:
+			return false
+		if row["tick"] == -1:
+			var newcomer: Dictionary = actors.actor_view(row["id"])
+			if row["intent"] != -1 or row["hunger"] != 0 or row["thirst"] != 0 or row["energy"] != P.LIMIT or row["stamina"] != P.LIMIT or row["pixel"] != newcomer["pixel"] or row["floor"] != newcomer["floor"] or row["active"] != (row["id"] in actors.active_ids()):
+				return false
+			continue
+		if row["tick"] != tick or row["intent"] < Priority.Intent.TASK or row["intent"] > Priority.Intent.FLEE:
+			return false
+		needs_rows.append({"id":row["id"],"tick":tick,"hunger":row["hunger"],"thirst":row["thirst"],"energy":row["energy"],"stamina":row["stamina"]})
+		staged_samples[row["id"]] = {"pixel":row["pixel"],"floor":row["floor"],"active":row["active"]}
+		staged_intents[row["id"]] = row["intent"]
+	var staged := Needs.new()
+	if not staged.restore({"schema":1,"records":needs_rows},now):
+		return false
+	_needs = staged
+	_samples = staged_samples
+	_intents = staged_intents
+	_last_tick = tick
+	return true
+
+## At most one ration per scheduler cycle, from the actor's enrolled base.
+## Resource selection is deterministic; no pathfinding or order changes.
+func consume_local_ration(id: int,base: int,upkeep: RefCounted) -> bool:
+	var entry: Dictionary = view(id)
+	if entry.is_empty() or entry["intent"] == Priority.Intent.FLEE:
+		return false
+	var values: Vector4i = entry["values"]
+	if values.x < Needs.RATION_TRIGGER and values.y < Needs.RATION_TRIGGER:
+		return false
+	var stock: Dictionary = upkeep.stock_view(base)
+	if stock.is_empty():
+		return false
+	var food: String = Needs.FoodCatalog.earliest(stock.get("freshness",{}))
+	if food.is_empty() and stock["counts"].get("food",0) > 0:
+		food = "food"
+	var items: Array = ["water",food] if values.y >= values.x else [food,"water"]
+	for item in items:
+		if item.is_empty() or stock["counts"].get(item,0) <= 0:
+			continue
+		if _needs.consume_ration(id,item,upkeep.consume_worker_ration.bind(base,id,item)):
+			_intents[id] = Priority.choose(_needs.view(id)["values"],false,100 if id%4 == 0 else 0,entry["intent"],true)
+			return true
+	return false

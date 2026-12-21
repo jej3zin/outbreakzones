@@ -75,3 +75,26 @@ func restore(data: Dictionary, current_tick: int) -> bool:
 		candidate[actor_id] = {"tick": int(row["tick"]), "values": Vector4i(int(row["hunger"]),int(row["thirst"]),int(row["energy"]),int(row["stamina"]))}
 	_records = candidate
 	return true
+
+## R2 DEV ration threshold; exact relief shared with the player's needs.
+const FoodCatalog = preload("res://survival/food_catalog.gd")
+const PlayerNeeds = preload("res://survival/needs.gd")
+const RATION_TRIGGER: int = P.LIMIT*9/10
+
+func consume_ration(id: int, item: String, debit: Callable) -> bool:
+	if not _records.has(id) or not debit.is_valid():
+		return false
+	var old: Vector4i = _records[id]["values"]
+	var next := old
+	if item == "water" and old.y >= RATION_TRIGGER:
+		next.y = maxi(0,old.y-PlayerNeeds.WATER_RELIEF)
+	elif FoodCatalog.RELIEF.has(item) and old.x >= RATION_TRIGGER:
+		next.x = maxi(0,old.x-FoodCatalog.RELIEF[item])
+	else:
+		return false
+	# Single-threaded debit is the only fallible operation after validation.
+	# No relief without a successful physical stock mutation.
+	if not debit.call():
+		return false
+	_records[id]["values"] = next
+	return true

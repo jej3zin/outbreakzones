@@ -1,4 +1,5 @@
 extends SceneTree
+const NpcCodec = preload("res://shelter/npc_codec.gd")
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Codec = preload("res://shelter/treatment_codec.gd")
@@ -92,7 +93,7 @@ func _run() -> void:
 	body.set_physics_process(false)
 	check(scene._enable_shelter(),"shelter profile")
 	var dir_path := ProjectSettings.globalize_path("user://oz-agriculture-scene-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
-	var store = Store.new(dir_path,Codec)
+	var store = Store.new(dir_path,NpcCodec)
 	scene.set("_outbreak_store",store)
 	var actors: RefCounted = scene.simulation().registry
 	var survival: RefCounted = scene.get("_survival")
@@ -129,11 +130,11 @@ func _run() -> void:
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 16 and store.load_latest().get("state") == saved,"queued F5 with plot")
+	check(saved.get("schema") == 20 and saved["world"].get("schema") == 16 and store.load_latest().get("state") == saved,"queued F5 with plot")
 	check(scene._shelter_command(KEY_N,CELL) and not scene._shelter_command(KEY_K,CELL),"abandoned plot controls")
 	var before: Dictionary = scene.capture_play_state()
 	var bad: Dictionary = saved.duplicate(true)
-	bad["agriculture_state"]["agriculture"]["plots"][0]["moisture"] = 100
+	bad["world"]["agriculture_state"]["agriculture"]["plots"][0]["moisture"] = 100
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before and projection.visible_count() == 1,"atomic rejected save")
 	scene.set("_pending_save_action","load")
 	scene._physics_process(0.0)

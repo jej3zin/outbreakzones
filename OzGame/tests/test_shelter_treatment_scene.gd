@@ -1,4 +1,5 @@
 extends SceneTree
+const NpcCodec = preload("res://shelter/npc_codec.gd")
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Codec = preload("res://shelter/community_codec.gd")
@@ -134,7 +135,7 @@ func companion_checks() -> void:
 	body.set_physics_process(false)
 	check(scene._enable_shelter(),"start C02")
 	var directory := ProjectSettings.globalize_path("user://oz-c02-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
-	var store = Store.new(directory,EscortCodec)
+	var store = Store.new(directory,NpcCodec)
 	scene.set("_outbreak_store",store)
 	var actors: RefCounted = scene.simulation().registry
 	var escort: RefCounted = scene.get("_escort")
@@ -142,7 +143,7 @@ func companion_checks() -> void:
 	talk_key(scene,KEY_E)
 	check(escort.contact == 4 and scene.get_node("SelectedCivilian").visible,"nearest civil")
 	talk_key(scene,KEY_1)
-	check(escort.worker == 0 and escort.notice.contains("confio") and scene.capture_play_state()["schema"] == 16,"provisional refusal, no state mutation")
+	check(escort.worker == 0 and escort.notice.contains("confio") and scene.capture_play_state()["world"]["schema"] == 16,"provisional refusal, no state mutation")
 	talk_key(scene,KEY_TAB)
 	check(escort.contact == 5,"cycle nearby civilians")
 	talk_key(scene,KEY_1)
@@ -163,14 +164,14 @@ func companion_checks() -> void:
 	check(at == actors.actor_view(5)["pixel"],"no drift while waiting")
 	var saved: Dictionary = scene.capture_play_state()
 	scene._handle_save_action("save")
-	check(saved.get("schema") == 18 and store.load_latest().get("state") == saved,"F5 persists agreement")
+	check(saved.get("schema") == 20 and saved["world"].get("schema") == 18 and store.load_latest().get("state") == saved,"F5 persists agreement")
 	var bad := saved.duplicate(true)
-	bad["worker"] = 1
-	check(not scene.restore_play_state(bad) and EscortCodec.encode(bad,1).is_empty(),"reject player as companion")
-	var encoded := EscortCodec.encode(saved,1)
+	bad["world"]["worker"] = 1
+	check(not scene.restore_play_state(bad) and NpcCodec.encode(bad,1).is_empty(),"reject player as companion")
+	var encoded := NpcCodec.encode(saved,1)
 	if not encoded.is_empty():
 		encoded[12] ^= 1
-		check(EscortCodec.decode(encoded,1)["status"] == "corrupt","reject corrupt record")
+		check(NpcCodec.decode(encoded,1)["status"] == "corrupt","reject corrupt record")
 	talk_key(scene,KEY_2)
 	check(escort.mode == Escort.Mode.FOLLOW,"resume")
 	scene._handle_save_action("load")
@@ -198,7 +199,7 @@ func companion_checks() -> void:
 	talk_key(scene,KEY_5)
 	check(escort.worker == 0 and escort.mode == Escort.Mode.FREE,"dismiss")
 	scene._handle_save_action("save")
-	check(store.load_latest().get("generation") == 2 and store.load_latest()["state"].get("worker") == 0,"dismissal does not downgrade save")
+	check(store.load_latest().get("generation") == 2 and store.load_latest()["state"]["world"].get("worker") == 0,"dismissal does not downgrade save")
 	scene.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)
@@ -243,8 +244,8 @@ func companion_boundary_checks() -> void:
 	check(escort.status == "em fuga" and actors.actor_view(id)["pixel"] == before,"flight takes priority")
 	actors.set_threat(id,false)
 	var combined: Dictionary = scene.capture_play_state()
-	var raw := EscortCodec.encode(combined,3)
-	check(not raw.is_empty() and EscortCodec.decode(raw,3).get("state") == combined,"community and escort round trip")
+	var raw := NpcCodec.encode(combined,3)
+	check(not raw.is_empty() and NpcCodec.decode(raw,3).get("state") == combined,"community and escort round trip")
 	check(Codec.decode(raw,3).get("status") == "incompatible","old client rejects newer generation")
 	check(actors.mark_dead(id),"death fixture")
 	escort.advance(actors,bases,farm,scene.get("_shelter"))
@@ -262,7 +263,7 @@ func group_checks() -> void:
 	body.set_physics_process(false)
 	check(scene._enable_shelter(),"C02b start")
 	var directory := ProjectSettings.globalize_path("user://oz-c02b-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
-	var store = Store.new(directory,GroupCodec)
+	var store = Store.new(directory,NpcCodec)
 	scene.set("_outbreak_store",store)
 	var actors: RefCounted = scene.simulation().registry
 	var group: RefCounted = scene.get("_escort")
@@ -270,7 +271,7 @@ func group_checks() -> void:
 	talk_key(scene,KEY_E)
 	talk_key(scene,KEY_1)
 	var single: Dictionary = scene.capture_play_state()
-	check(single.get("schema") == 18 and GroupCodec.restore(single)["escort"].members.size() == 1,"load old escort")
+	check(single.get("schema") == 20 and single["world"].get("schema") == 18 and GroupCodec.restore(single["world"])["escort"].members.size() == 1,"load old escort")
 	for expected in [7,8,9]:
 		talk_key(scene,KEY_TAB)
 		check(group.contact == expected,"cycle to next recruit")
@@ -289,22 +290,22 @@ func group_checks() -> void:
 	check(scene._group_command(KEY_2) and group.members[7].mode == Escort.Mode.WAIT and group.members[6].mode == Escort.Mode.FOLLOW,"individual safety overrides leader")
 	check(actors.set_threat(7,false),"clear threat")
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 19,"group schema")
+	check(saved.get("schema") == 20 and saved["world"].get("schema") == 19,"group schema")
 	scene._handle_save_action("save")
 	check(store.load_latest().get("state") == saved,"save mixed orders")
-	var raw := GroupCodec.encode(saved,1)
+	var raw := NpcCodec.encode(saved,1)
 	check(not raw.is_empty() and EscortCodec.decode(raw,1).get("status") == "incompatible","older reader rejects group")
 	if not raw.is_empty():
 		raw[16] ^= 1
-		check(GroupCodec.decode(raw,1)["status"] == "corrupt","bad digest rejected")
+		check(NpcCodec.decode(raw,1)["status"] == "corrupt","bad digest rejected")
 	for mutation in ["duplicate","player","base","mode","excess"]:
 		var bad := saved.duplicate(true)
 		match mutation:
-			"duplicate": bad["group"][1]["worker"] = 6
-			"player": bad["group"][0]["worker"] = 1
-			"base": bad["group"][0]["base"] = 999
-			"mode": bad["group"][1]["mode"] = 42
-			"excess": bad["group"].append(bad["group"][0])
+			"duplicate": bad["world"]["group"][1]["worker"] = 6
+			"player": bad["world"]["group"][0]["worker"] = 1
+			"base": bad["world"]["group"][0]["base"] = 999
+			"mode": bad["world"]["group"][1]["mode"] = 42
+			"excess": bad["world"]["group"].append(bad["world"]["group"][0])
 		check(not scene.restore_play_state(bad) and scene.capture_play_state() == saved,"atomic rejection "+mutation)
 	scene._handle_save_action("load")
 	body.set_physics_process(false)
@@ -330,7 +331,7 @@ func group_checks() -> void:
 	check(walk_to(scene,Vector2i(222,32)),"move within voice")
 	talk_key(scene,KEY_6)
 	var rally_state: Dictionary = scene.capture_play_state()
-	check(group.rally.size() == 4 and GroupCodec.restore(rally_state)["escort"].rally.size() == 4,"rally intent restored")
+	check(group.rally.size() == 4 and NpcCodec.restore(rally_state)["escort"].rally.size() == 4,"rally intent restored")
 	for i in range(75):
 		scene._physics_process(0.0)
 	check(group.rally.is_empty() and group.members[9].mode == Escort.Mode.WAIT,"regroup then wait")
@@ -347,7 +348,7 @@ func group_checks() -> void:
 		check(group.command(KEY_5,actors,scene.get("_bases"),scene.get("_agriculture")),"dismiss one companion")
 	scene._handle_save_action("save")
 	var empty := store.load_latest()
-	check(empty.get("generation") == 2 and empty["state"]["schema"] == 19 and empty["state"]["group"].is_empty(),"empty group cannot downgrade format")
+	check(empty.get("generation") == 2 and empty["state"]["schema"] == 20 and empty["state"]["world"]["schema"] == 19 and empty["state"]["world"]["group"].is_empty(),"empty group cannot downgrade format")
 	scene.queue_free()
 	await process_frame
 	var dir := DirAccess.open(directory)
@@ -368,7 +369,7 @@ func _run() -> void:
 	body.set_physics_process(false)
 	check(scene._enable_shelter(),"isolated playable profile")
 	var directory := ProjectSettings.globalize_path("user://oz-treatment-scene-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
-	var store = Store.new(directory,Codec)
+	var store = Store.new(directory,NpcCodec)
 	scene.set("_outbreak_store",store)
 	# Check an unmodified spawn and a community 8x4 claim, without injecting a worker.
 	check(walk_to(scene,Vector2i(160,80)) and scene._shelter_command(KEY_F6,Vector3i.ZERO) and scene._base_command(KEY_B),"community claim")
@@ -437,10 +438,10 @@ func _run() -> void:
 	scene.set("_pending_save_action","save")
 	scene._physics_process(0.0)
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 16 and store.load_latest().get("state") == saved,"F5 exact in-flight batch")
+	check(saved.get("schema") == 20 and saved["world"].get("schema") == 16 and store.load_latest().get("state") == saved,"F5 exact in-flight batch")
 	var before: Dictionary = saved.duplicate(true)
 	var bad: Dictionary = saved.duplicate(true)
-	bad["agriculture_state"]["agriculture"]["treatments"][0]["ready_tick"] = Farm.MAX_TICK+1
+	bad["world"]["agriculture_state"]["agriculture"]["treatments"][0]["ready_tick"] = Farm.MAX_TICK+1
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before,"invalid deadline restore atomic")
 	check(scene._shelter_command(KEY_N,scene._player_base_cell()) and not scene._shelter_command(KEY_0,scene._player_base_cell()),"abandoned operation denied")
 	scene.set("_pending_save_action","load")
@@ -481,7 +482,7 @@ func _run() -> void:
 		check(queue_key(scene,key),"queue community key")
 		scene._physics_process(0.0)
 	check(result_label.text.contains("selecionado"),"selection confirmed")
-	check(scene.get("_worker") == worker and scene.capture_play_state()["schema"] == 16,"select without enrollment")
+	check(scene.get("_worker") == worker and scene.capture_play_state()["world"]["schema"] == 16,"select without enrollment")
 	check(not scene._shelter_command(KEY_F10,target) and scene._community_text().contains("Custo"),"cost before explicit enrollment")
 	check(result_label.text.contains("Use F8"),"enrollment hint")
 	check(queue_key(scene,KEY_F8),"bind key")
@@ -501,10 +502,10 @@ func _run() -> void:
 	check(board.latest(worker).get("state") == "walking" and scene._community_text().contains("a caminho"),"runtime starts walking")
 	scene._handle_save_action("save")
 	var pending: Dictionary = scene.capture_play_state()
-	check(pending.get("schema") == 17 and store.load_latest().get("state") == pending,"F5 community and treatment together")
-	if pending.get("schema") == 17:
+	check(pending.get("schema") == 20 and pending["world"].get("schema") == 17 and store.load_latest().get("state") == pending,"F5 community and treatment together")
+	if pending.get("schema") == 20 and pending["world"].get("schema") == 17:
 		var invalid := pending.duplicate(true)
-		invalid["community"]["orders"][0]["worker"] = 1
+		invalid["world"]["community"]["orders"][0]["worker"] = 1
 		check(not scene.restore_play_state(invalid) and scene.capture_play_state() == pending,"invalid actor keeps live scene intact")
 		check(scene._shelter_command(KEY_BACKSPACE,target) and board.view(1)["state"] == "cancelled","cancel via panel")
 		check(result_label.text.contains("cancelada"),"cancel confirmed")

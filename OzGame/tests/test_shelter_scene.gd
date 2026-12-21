@@ -1,4 +1,5 @@
 extends SceneTree
+const NpcCodec = preload("res://shelter/npc_codec.gd")
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Codec = preload("res://shelter/treatment_codec.gd")
@@ -59,16 +60,16 @@ func _run() -> void:
 	check(scene.capture_play_state().get("schema") == 3, "legacy default")
 	check(scene._enable_shelter() and not scene._enable_survival() and not scene._enable_shelter(), "isolated opt-in")
 	var directory := ProjectSettings.globalize_path("user://oz-shelter-scene-fixture-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
-	var store = Store.new(directory,Codec)
+	var store = Store.new(directory,NpcCodec)
 	scene.set("_outbreak_store",store)
 	var start: Dictionary = scene.capture_play_state()
-	var water_start: Dictionary = TreatmentCheckpoint.split(start)["legacy"]
+	var water_start: Dictionary = TreatmentCheckpoint.split(start["world"])["legacy"]
 	var thermal_start: Dictionary = WaterCheckpoint.split(water_start)["legacy"]
 	var food_start: Dictionary = ThermalCheckpoint.split(thermal_start)["legacy"]
 	var variety_start: Dictionary = FoodCheckpoint.split(food_start)["legacy"]
 	var seed_start: Dictionary = VarietyCheckpoint.split(variety_start)["legacy"]
 	var old_start: Dictionary = SeedCheckpoint.split(seed_start)["legacy"]
-	check(start.get("schema") == 16 and old_start["agriculture"]["plots"].is_empty() and old_start["power_state"]["power"]["grids"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]["structures"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["territory"]["bases"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["maintenance"]["stocks"].is_empty() and old_start["power_state"]["reinforcement_state"]["reinforced"].is_empty(), "initial shelter state")
+	check(start.get("schema") == 20 and start["world"].get("schema") == 16 and old_start["agriculture"]["plots"].is_empty() and old_start["power_state"]["power"]["grids"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]["structures"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["territory"]["bases"].is_empty() and old_start["power_state"]["reinforcement_state"]["maintenance_state"]["maintenance"]["stocks"].is_empty() and old_start["power_state"]["reinforcement_state"]["reinforced"].is_empty(), "initial shelter state")
 	var old_store = Store.new(directory,OldCodec)
 	check(old_store.save(old_start["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]).get("generation") == 1, "legacy fixture save")
 	scene._handle_save_action("load")
@@ -194,16 +195,16 @@ func _run() -> void:
 	check(projection.visible_count() == 0, "destroyed structure removed")
 	var before: Dictionary = scene.capture_play_state()
 	var bad: Dictionary = saved.duplicate(true)
-	bad["agriculture_state"]["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]["structures"][cell]["hp"] = 999
+	bad["world"]["agriculture_state"]["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["shelter"]["structures"][cell]["hp"] = 999
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before, "invalid load atomic")
 	bad = saved.duplicate(true)
-	bad["agriculture_state"]["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["territory"]["active_id"] = 999
+	bad["world"]["agriculture_state"]["power_state"]["reinforcement_state"]["maintenance_state"]["bases"]["territory"]["active_id"] = 999
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before, "invalid territory load atomic")
 	bad = saved.duplicate(true)
-	bad["agriculture_state"]["power_state"]["reinforcement_state"]["maintenance_state"]["maintenance"]["stocks"][0]["inventory"]["counts"]["wood"] = 999
+	bad["world"]["agriculture_state"]["power_state"]["reinforcement_state"]["maintenance_state"]["maintenance"]["stocks"][0]["inventory"]["counts"]["wood"] = 999
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before,"invalid stock load atomic")
 	bad = saved.duplicate(true)
-	bad["agriculture_state"]["power_state"]["reinforcement_state"]["reinforced"].append(cell)
+	bad["world"]["agriculture_state"]["power_state"]["reinforcement_state"]["reinforced"].append(cell)
 	check(not scene.restore_play_state(bad) and scene.capture_play_state() == before,"invalid reinforcement load atomic")
 	scene.set("_pending_save_action","load")
 	scene._physics_process(0.0)

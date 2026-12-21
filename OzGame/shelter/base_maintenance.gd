@@ -257,3 +257,12 @@ func _store_treated_water(id: int) -> bool:
 		return false
 	_stocks[id] = stock
 	return true
+
+## Trusted NPC scheduler only: one real ration from the claimed base the
+## worker physically occupies. The simulation verifies membership and orders.
+func consume_worker_ration(base: int,worker: int,item: String) -> bool:
+	if item != "water" and not Foods.RELIEF.has(item):
+		return false
+	if not _aligned() or not _bases.worker_inside(base,worker) or worker not in _actors.active_ids():
+		return false
+	return _debit(base,{item:1})

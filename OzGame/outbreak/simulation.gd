@@ -187,8 +187,20 @@ func _after_clock_tick(center: Vector2i) -> bool:
 	if phase % REGION_INTERVAL == 0:
 		regions.refresh()
 	if _npc_observer != null and phase % AI_INTERVAL == 0:
-		return _npc_observer.observe(clock,registry)
+		if not _npc_observer.observe(clock,registry):
+			return false
+		_npc_ration_cycle()
 	return true
+
+func _npc_ration_cycle() -> void:
+	if _agriculture == null or not _agriculture.has_community_board():
+		return
+	var board: RefCounted = _agriculture.planting_orders()
+	for id in registry.active_ids():
+		var base: int = board.member_base(id)
+		if base == 0 or board.busy(id) or (escort != null and escort.members.has(id)):
+			continue
+		_npc_observer.consume_local_ration(id,base,_maintenance)
 
 func groups() -> Array:
 	if registry == null:
@@ -337,3 +349,9 @@ func owns_agriculture(farm: RefCounted) -> bool:
 
 func npc_needs_view(id: int) -> Dictionary:
 	return {} if _npc_observer == null else _npc_observer.view(id)
+
+func npc_needs_checkpoint() -> Dictionary:
+	return {} if _npc_observer == null else _npc_observer.checkpoint(registry)
+
+func restore_npc_needs(data: Dictionary) -> bool:
+	return _npc_observer != null and _npc_observer.restore_checkpoint(data,clock,registry)
