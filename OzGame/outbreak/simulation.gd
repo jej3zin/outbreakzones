@@ -50,6 +50,9 @@ var _npc_farm_actions: Dictionary = {}
 var _npc_repair_selected: Dictionary = {}
 var _npc_repair_reserved: Dictionary = {}
 var _npc_repair_actions: Dictionary = {}
+var _npc_supply_selected: Dictionary = {}
+var _npc_supply_reserved: Dictionary = {}
+var _npc_supply_actions: Dictionary = {}
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -74,8 +77,12 @@ func _civilian_cycle() -> void:
 	_npc_repair_selected.clear()
 	_npc_repair_reserved.clear()
 	_npc_repair_actions.clear()
+	_npc_supply_selected.clear()
+	_npc_supply_reserved.clear()
+	_npc_supply_actions.clear()
 	if _maintenance != null:
 		_maintenance.prune_worker_repair()
+		_maintenance.prune_supply_bases()
 	if _agriculture != null and _agriculture.auto_has_cells():
 		_agriculture.prune_auto_cells()
 	var active: Array = registry.active_ids()
@@ -118,9 +125,13 @@ func _civilian_cycle() -> void:
 				continue
 			if _npc_seek_ration(id):
 				continue
+			if _npc_seek_supply(id,true):
+				continue
 			if _npc_seek_repair_job(id):
 				continue
 			if _npc_seek_farm_job(id):
+				continue
+			if _npc_seek_supply(id,false) or _npc_return_home(id):
 				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
@@ -257,6 +268,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 				_npc_resting.erase(id)
 		_npc_commit_repair_jobs()
 		_npc_commit_farm_jobs()
+		_npc_commit_supply_jobs()
 		_npc_ration_cycle()
 	return true
 
@@ -610,8 +622,13 @@ func _npc_seek_ration(id: int) -> bool:
 				return true
 			if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
 				return true
-	# A member who has foraged outside returns by the same physical route,
-	# even when the need was relieved or no valid source remains.
+	return false
+
+func _npc_return_home(id: int) -> bool:
+	# Return after valid external procurement opportunities are evaluated.
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
 	var home: Dictionary = _maintenance.ration_return_target(base,id)
 	if not home.is_empty():
 		var route: Dictionary = _maintenance.ration_route(base,id,home)
@@ -632,7 +649,7 @@ func _npc_resource_safe(id: int) -> bool:
 func _npc_ration_cycle() -> void:
 	for id in registry.active_ids():
 		var base := _npc_forage_base(id)
-		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id) or _npc_farm_actions.has(id) or _npc_repair_actions.has(id):
+		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id) or _npc_farm_actions.has(id) or _npc_repair_actions.has(id) or _npc_supply_actions.has(id):
 			continue
 		var categories: Array = _npc_observer.ration_categories(id)
 		if categories.is_empty() or not _npc_resource_safe(id):
@@ -813,3 +830,58 @@ func npc_needs_checkpoint() -> Dictionary:
 
 func restore_npc_needs(data: Dictionary) -> bool:
 	return _npc_observer != null and _npc_observer.restore_checkpoint(data,clock,registry)
+
+# R6c: committed cargo returns before other community work; gathering
+# new resources is lower priority than authorized repair and farming.
+func _npc_seek_supply(id: int,carrying_only: bool) -> bool:
+	if _maintenance == null:
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var cargo: Dictionary = _maintenance.supply_cargo(id)
+	if carrying_only:
+		if cargo.is_empty() or cargo["base"]!=base or not _npc_farm_ready(id):
+			return false
+		var home: Dictionary = _maintenance.supply_deposit_target(base,id)
+		if home.is_empty():
+			return false
+		var route: Dictionary = _maintenance.ration_route(base,id,home)
+		if route.get("status")=="access":
+			_npc_supply_selected[id]={"base":base,"deposit":true}
+			return true
+		return route.get("status")=="walking" and registry.move_step(id,route["delta"])
+	if not cargo.is_empty() or _maintenance.supply_mark_count(base)==0 or not _npc_farm_ready(id):
+		return false
+	var attempts := 0
+	for target in _maintenance.supply_sources(base,id,_npc_supply_reserved):
+		if attempts>=NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts+=1
+		var route: Dictionary = _maintenance.supply_pickup_route(base,id,target)
+		if route.get("status")=="access":
+			_npc_supply_reserved[target["source"]]=id
+			_npc_supply_selected[id]={"base":base,"deposit":false,"target":target}
+			return true
+		if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
+			_npc_supply_reserved[target["source"]]=id
+			return true
+	return false
+
+func _npc_commit_supply_jobs() -> void:
+	for id in _npc_supply_selected:
+		var row: Dictionary = _npc_supply_selected[id]
+		if _npc_forage_base(id)!=row["base"] or not _npc_farm_ready(id) or _npc_resting.has(id):
+			continue
+		if row["deposit"]:
+			var cargo: Dictionary = _maintenance.supply_cargo(id)
+			if _maintenance.commit_supply_deposit(row["base"],id):
+				cargo["action"]="deposit"
+				_npc_supply_actions[id]=cargo
+		elif _maintenance.commit_supply_pickup(row["base"],id,row["target"]):
+			var cargo: Dictionary = _maintenance.supply_cargo(id)
+			cargo["action"]="pickup"
+			_npc_supply_actions[id]=cargo
+
+func npc_supply_actions() -> Dictionary:
+	return _npc_supply_actions.duplicate(true)
