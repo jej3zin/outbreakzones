@@ -1,4 +1,5 @@
 extends SceneTree
+const AutoResidentCodec = preload("res://shelter/auto_resident_codec.gd")
 const NpcCodec = preload("res://shelter/npc_codec.gd")
 const Preview = preload("res://outbreak/outbreak.tscn")
 const Store = preload("res://outbreak/checkpoint_store.gd")
@@ -244,8 +245,8 @@ func companion_boundary_checks() -> void:
 	check(escort.status == "em fuga" and actors.actor_view(id)["pixel"] == before,"flight takes priority")
 	actors.set_threat(id,false)
 	var combined: Dictionary = scene.capture_play_state()
-	var raw := NpcCodec.encode(combined,3)
-	check(not raw.is_empty() and NpcCodec.decode(raw,3).get("state") == combined,"community and escort round trip")
+	var raw := AutoResidentCodec.encode(combined,3)
+	check(not raw.is_empty() and AutoResidentCodec.decode(raw,3).get("state") == combined,"community and escort round trip")
 	check(Codec.decode(raw,3).get("status") == "incompatible","old client rejects newer generation")
 	check(actors.mark_dead(id),"death fixture")
 	escort.advance(actors,bases,farm,scene.get("_shelter"))
@@ -369,7 +370,7 @@ func _run() -> void:
 	body.set_physics_process(false)
 	check(scene._enable_shelter(),"isolated playable profile")
 	var directory := ProjectSettings.globalize_path("user://oz-treatment-scene-%d-%d" % [OS.get_process_id(),Time.get_ticks_usec()])
-	var store = Store.new(directory,NpcCodec)
+	var store = Store.new(directory,AutoResidentCodec)
 	scene.set("_outbreak_store",store)
 	# Check an unmodified spawn and a community 8x4 claim, without injecting a worker.
 	check(walk_to(scene,Vector2i(160,80)) and scene._shelter_command(KEY_F6,Vector3i.ZERO) and scene._base_command(KEY_B),"community claim")
@@ -489,6 +490,7 @@ func _run() -> void:
 	scene._physics_process(0.0)
 	var board: RefCounted = scene.get("_agriculture").planting_orders()
 	check(result_label.text.contains("vinculado à base #2"),"enrollment confirmed")
+	check(scene._shelter_command(KEY_F4,target),"pause autonomous tasks for explicit order regression")
 	var idle: Vector2i = scene.simulation().registry.actor_view(worker)["pixel"]
 	for i in range(18):
 		scene._physics_process(0.0)
@@ -502,10 +504,10 @@ func _run() -> void:
 	check(board.latest(worker).get("state") == "walking" and scene._community_text().contains("a caminho"),"runtime starts walking")
 	scene._handle_save_action("save")
 	var pending: Dictionary = scene.capture_play_state()
-	check(pending.get("schema") == 20 and pending["world"].get("schema") == 17 and store.load_latest().get("state") == pending,"F5 community and treatment together")
-	if pending.get("schema") == 20 and pending["world"].get("schema") == 17:
+	check(pending.get("schema") == 26 and pending["world"].get("schema") == 20 and pending["world"]["world"].get("schema") == 17 and store.load_latest().get("state") == pending,"F5 community and treatment together")
+	if pending.get("schema") == 26 and pending["world"].get("schema") == 20 and pending["world"]["world"].get("schema") == 17:
 		var invalid := pending.duplicate(true)
-		invalid["world"]["community"]["orders"][0]["worker"] = 1
+		invalid["world"]["world"]["community"]["orders"][0]["worker"] = 1
 		check(not scene.restore_play_state(invalid) and scene.capture_play_state() == pending,"invalid actor keeps live scene intact")
 		check(scene._shelter_command(KEY_BACKSPACE,target) and board.view(1)["state"] == "cancelled","cancel via panel")
 		check(result_label.text.contains("cancelada"),"cancel confirmed")
