@@ -94,8 +94,14 @@ func _civilian_cycle() -> void:
 	if _npc_wounds != null:
 		_npc_bleeders = _npc_wounds.bleeding_ids().filter(func(id: int) -> bool: return id in active)
 	var views: Dictionary = {}
+	var transformed: Array[int] = []
 	for id in active:
-		views[id] = registry.actor_view(id)
+		var view: Dictionary = registry.actor_view(id)
+		views[id] = view
+		if view["state"] == Registry.State.TRANSFORMED:
+			transformed.append(id)
+	# Preserve the exact active-ID order and live state recheck below,
+	# but avoid scanning every non-infected actor for every civilian.
 	for id in active:
 		if id == registry.player_id():
 			continue
@@ -105,9 +111,9 @@ func _civilian_cycle() -> void:
 		var pixel: Vector2i = actor["pixel"]
 		var nearest: int = 0
 		var best: int = FLEE_RANGE * FLEE_RANGE + 1
-		for other in active:
+		for other in transformed:
 			var target: Dictionary = views[other]
-			if target["state"] != Registry.State.TRANSFORMED or registry.actor_view(other)["state"] != Registry.State.TRANSFORMED:
+			if registry.actor_view(other)["state"] != Registry.State.TRANSFORMED:
 				continue
 			var distance: int = (pixel - Vector2i(target["pixel"])).length_squared()
 			if distance >= best:

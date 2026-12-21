@@ -10,7 +10,7 @@ permissions:
 jobs:
   core-linux:
     runs-on: ubuntu-24.04
-    timeout-minutes: 12
+    timeout-minutes: 18
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -737,3 +737,20 @@ jobs:
           timeout 180s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script res://tests/test_shelter_visibility_broadphase.gd 2>&1 | tee "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"
           grep -Fx 'OZ_SHELTER_VISIBILITY_BROADPHASE_PASS' "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"; then exit 1; fi
+
+      - name: Shelter community NPC physiology, autonomy, memory and expeditions (15 required suites)
+        shell: bash
+        run: |
+          set -euo pipefail
+          root="$(mktemp -d "$RUNNER_TEMP/oz-community.XXXXXXXX")"
+          export XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
+          mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
+          suites=(physiology npc_observer npc_checkpoint npc_foraging npc_rest npc_defense npc_injuries auto_farm auto_repair_policy auto_repair_behavior auto_supply auto_resident scout_memory scout_memory_index expedition)
+          for suite in "${suites[@]}"; do
+            test -s "OzGame/tests/test_$suite.gd"
+            log="$RUNNER_TEMP/oz-community-$suite.log"
+            timeout 180s Godot_v4.7.2-stable_linux.x86_64 --headless --fixed-fps 60 --path OzGame --script "res://tests/test_$suite.gd" 2>&1 | tee "$log"
+            grep -Eq '^[[:alnum:] ]+: [1-9][0-9]* checks, 0 failures$' "$log"
+            if grep -E 'SCRIPT ERROR:|^ERROR:' "$log"; then exit 1; fi
+          done
+          echo 'OZ_COMMUNITY_REGRESSION_PASS 15/15'

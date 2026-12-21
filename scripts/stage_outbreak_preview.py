@@ -21,8 +21,8 @@ for target, executable in (("linux", "OzGame"), ("windows", "OzGame.exe")):
     command = "./OzGame" if target == "linux" else ".\\OzGame.exe"
     prep = "sha256sum -c SHA256SUMS.txt && chmod +x OzGame\n" if target == "linux" else "Verifique SHA256SUMS.txt com ferramenta SHA-256 confiavel.\n"
     (folder / "LEIA-ME.txt").write_text(
-        "Outbreak Zones Survival 0.4.0 - build DEV; a assinatura de distribuicao, se houver, cobre o inventario externo.\n"
-        "Extraia em uma pasta separada; nao substitua a instalacao Foundation.\n"
+        "Outbreak Zones 0.5.0 DEV - modos Foundation, World, Outbreak e Survival; a assinatura de distribuicao, se houver, cobre o inventario externo.\n"
+        "Extraia em pasta separada; mantenha cada slot independente.\n"
         + prep
         + f"Outbreak: {command} -- --oz-outbreak\n"
         + f"Survival DEV: {command} -- --oz-outbreak --oz-survival\n"

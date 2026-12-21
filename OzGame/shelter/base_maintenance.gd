@@ -871,7 +871,7 @@ func scout_observe(base: int,worker: int) -> void:
 	if not scout_enabled(base) or not _forage_actor(base,worker) or not _repair_member(base,worker):
 		return
 	var now:=_scout_now()
-	var first: bool=_scout_memory.summary(worker,now)["visited"]==0
+	var first: bool=not _scout_memory.has_visits(worker)
 	_scout_memory.visit(worker,_actors.actor_view(worker)["pixel"],now)
 	if first or now%30==0:
 		for row in _supplies.npc_scout_sources(worker):

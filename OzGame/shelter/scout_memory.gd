@@ -56,11 +56,34 @@ func goal(worker: int,pixel: Vector2i,base: int,tick: int) -> void:
 func _rows(worker: int,kind: int) -> Dictionary:
 	return _workers.get(worker,{}).get(kind,{})
 
+func has_visits(worker: int) -> bool:
+	return not _rows(worker,VISIT).is_empty()
+
 func last_visit(worker: int,pixel: Vector2i) -> int:
+	var rows := _rows(worker,VISIT)
 	var newest: int=-1
-	for row in _rows(worker,VISIT).values():
-		if pixel.distance_squared_to(row["pixel"])<=32*32:
-			newest=maxi(newest,row["tick"])
+	# Tiny memories are cheaper to scan. A full memory has up to 64
+	# visited cells; the 32px radius intersects at most 3x3 32px cells.
+	# The existing checkpoint key is already a spatial index, so no
+	# new state, ordering, or restore obligations are introduced.
+	if rows.size()<=9:
+		for row in rows.values():
+			if pixel.distance_squared_to(row["pixel"])<=32*32:
+				newest=maxi(newest,row["tick"])
+		return newest
+	var low := Route.cell(pixel-Vector2i(32,32))
+	var high := Route.cell(pixel+Vector2i(32,32))
+	var origin := Terrain.MIN_CHUNK*Terrain.CHUNK_TILES
+	var side := (Terrain.MAX_CHUNK-Terrain.MIN_CHUNK+1)*Terrain.CHUNK_TILES
+	for y in range(low.y,high.y+1):
+		var offset := (y-origin)*side-origin
+		for x in range(low.x,high.x+1):
+			var key := offset+x
+			if not rows.has(key):
+				continue
+			var row: Dictionary=rows[key]
+			if pixel.distance_squared_to(row["pixel"])<=32*32:
+				newest=maxi(newest,row["tick"])
 	return newest
 
 func risky(worker: int,pixel: Vector2i,now: int) -> bool:
