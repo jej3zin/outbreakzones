@@ -1147,9 +1147,9 @@ func _community_text() -> String:
 		var injury: Dictionary = _simulation.npc_injury_view(_worker)
 		if injury.get("bleeding",0)>0:
 			state += " | Sang. %d"%injury["bleeding"]
-			var action: Dictionary = _simulation.npc_farm_actions().get(_worker,{})
-			if not action.is_empty():
-				state += " | "+["Colheu","Regou","Plantou"][action["kind"]]
+		var action: Dictionary = _simulation.npc_farm_actions().get(_worker,{})
+		if not action.is_empty():
+			state += " | "+["Colheu","Regou","Plantou"][action["kind"]]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
 	if bound:
 		var row: Dictionary = board.latest(_worker)
