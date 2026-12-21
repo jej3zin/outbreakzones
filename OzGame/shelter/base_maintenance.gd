@@ -463,7 +463,7 @@ func consume_medical_bandage(base: int,helper: int,patient: int,target: Dictiona
 # The caller owns community authorization, membership and task priorities.
 # Reuse the construction authority's atomic material debit and HP update.
 func worker_repair_access(id: int,cell: Vector3i,worker: int) -> bool:
-	if not _aligned() or not _stocks.has(id) or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+	if not _aligned() or not worker_repair_enabled(id) or not _stocks.has(id) or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
 		return false
 	var row: Dictionary = _site.structure_view(cell)
 	if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"] < Construction.REPAIR_HP:
@@ -486,7 +486,7 @@ func commit_worker_repair(id: int,cell: Vector3i,worker: int) -> bool:
 # affiliation and survival priorities before requesting or committing work.
 func worker_repair_jobs(id: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
 	var jobs: Array[Dictionary] = []
-	if not _aligned() or not _stocks.has(id) or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+	if not _aligned() or not worker_repair_enabled(id) or not _stocks.has(id) or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
 		return jobs
 	var counts: Dictionary = _stocks[id].snapshot()["counts"]
 	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
@@ -527,3 +527,26 @@ func worker_repair_route(id: int,worker: int,cell: Vector3i) -> Dictionary:
 	if not eligible:
 		return {}
 	return RepairRoute.next_step(_site,_bases.base_view(id)["bounds"],_actors.actor_view(worker)["pixel"],cell,true)
+
+# Explicit opt-in per claimed community. Default off for legacy sessions.
+var _worker_repair_bases: Dictionary = {}
+
+func worker_repair_enabled(id: int) -> bool:
+	return _bases != null and _worker_repair_bases.has(id) and _bases.base_view(id).get("claimed",false)
+
+func toggle_worker_repair(id: int) -> bool:
+	if not _aligned() or not _bases.can_access_stock(id):
+		return false
+	if _worker_repair_bases.has(id):
+		_worker_repair_bases.erase(id)
+	else:
+		_worker_repair_bases[id] = true
+	return true
+
+func clear_worker_repair(id: int) -> void:
+	_worker_repair_bases.erase(id)
+
+func prune_worker_repair() -> void:
+	for id in _worker_repair_bases.keys():
+		if not _bases.base_view(id).get("claimed",false):
+			_worker_repair_bases.erase(id)
