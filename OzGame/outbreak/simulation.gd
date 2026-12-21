@@ -44,6 +44,9 @@ var _npc_wounds: RefCounted
 var _npc_medical_actions: Dictionary = {}
 var _npc_medical_involved: Dictionary = {}
 var _npc_bleeders: Array[int] = []
+var _npc_farm_selected: Dictionary = {}
+var _npc_farm_reserved: Dictionary = {}
+var _npc_farm_actions: Dictionary = {}
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -62,6 +65,11 @@ func _civilian_cycle() -> void:
 	_npc_medical_actions.clear()
 	_npc_medical_involved.clear()
 	_npc_bleeders.clear()
+	_npc_farm_selected.clear()
+	_npc_farm_reserved.clear()
+	_npc_farm_actions.clear()
+	if _agriculture != null and _agriculture.auto_has_cells():
+		_agriculture.prune_auto_cells()
 	var active: Array = registry.active_ids()
 	if _npc_wounds != null:
 		_npc_bleeders = _npc_wounds.bleeding_ids().filter(func(id: int) -> bool: return id in active)
@@ -101,6 +109,8 @@ func _civilian_cycle() -> void:
 			if _npc_seek_rest(id):
 				continue
 			if _npc_seek_ration(id):
+				continue
+			if _npc_seek_farm_job(id):
 				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
@@ -235,6 +245,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 			var entry: Dictionary = _npc_observer.view(id)
 			if entry.is_empty() or not RestPolicy.wants_rest(entry["values"],true):
 				_npc_resting.erase(id)
+		_npc_commit_farm_jobs()
 		_npc_ration_cycle()
 	return true
 
@@ -416,6 +427,52 @@ func npc_injury_checkpoint() -> Dictionary:
 func restore_npc_injuries(data: Dictionary) -> bool:
 	return _npc_wounds != null and _npc_wounds.restore(data)
 
+# Community autonomy is opt-in per soil cell. The manual order board,
+# danger, medical care, rest, rations and explicit party orders all win.
+func _npc_farm_ready(id: int) -> bool:
+	if _npc_medical_involved.has(id) or (_npc_wounds != null and _npc_wounds.bleeding(id)>0) or not _npc_resource_safe(id):
+		return false
+	var actor: Dictionary = registry.actor_view(id)
+	var entry: Dictionary = _npc_observer.view(id)
+	if actor.get("health",0)<=Defense.WOUNDED or entry.is_empty():
+		return false
+	var v: Vector4i = entry["values"]
+	return v.x<NpcNeeds.RATION_TRIGGER and v.y<NpcNeeds.RATION_TRIGGER and v.z>RestPolicy.REST_START and v.w>Defense.MIN_ENERGY
+
+func _npc_seek_farm_job(id: int) -> bool:
+	if _agriculture == null or not _agriculture.auto_has_cells():
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0 or not _npc_farm_ready(id):
+		return false
+	var attempts := 0
+	for job in _agriculture.auto_jobs(base,id,_npc_farm_reserved):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		if _agriculture.auto_job_access(base,id,job):
+			_npc_farm_reserved[job["cell"]] = id
+			_npc_farm_selected[id] = {"base":base,"job":job}
+			return true
+		var route: Dictionary = _agriculture.auto_job_route(base,id,job)
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			_npc_farm_reserved[job["cell"]] = id
+			return true
+	return false
+
+func _npc_commit_farm_jobs() -> void:
+	# A route never itself performs a task. Revalidate after combat, wound
+	# care and needs update; ordered synchronous debits cannot double spend.
+	for id in _npc_farm_selected:
+		var row: Dictionary = _npc_farm_selected[id]
+		if _npc_forage_base(id) != row["base"] or not _npc_farm_ready(id) or _npc_resting.has(id):
+			continue
+		if _agriculture.commit_auto_job(row["base"],id,row["job"]):
+			_npc_farm_actions[id] = row["job"].duplicate()
+
+func npc_farm_actions() -> Dictionary:
+	return _npc_farm_actions.duplicate(true)
+
 func _npc_seek_threat_cover(id: int,views: Dictionary) -> bool:
 	var base := _npc_forage_base(id)
 	if base == 0:
@@ -529,7 +586,7 @@ func _npc_resource_safe(id: int) -> bool:
 func _npc_ration_cycle() -> void:
 	for id in registry.active_ids():
 		var base := _npc_forage_base(id)
-		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id):
+		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id) or _npc_farm_actions.has(id):
 			continue
 		var categories: Array = _npc_observer.ration_categories(id)
 		if categories.is_empty() or not _npc_resource_safe(id):

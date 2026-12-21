@@ -197,13 +197,10 @@ func crop_cell_available(cell: Variant) -> bool:
 func can_work_crop(id: int, cell: Variant, planting: bool) -> bool:
 	return _aligned() and typeof(cell) == TYPE_VECTOR3I and _bases.base_at(cell) == id and _bases.can_access_stock(id) and _site.can_tend_crop(_supplies,cell,planting)
 
-func _store_crop_harvest(id: int, cell: Vector3i, seed_id: String = "seed") -> bool:
+func _crop_yield(seed_id: String) -> Dictionary:
 	var crop: Dictionary = Crops.definition(seed_id)
-	if crop.is_empty() or (seed_id != "seed" and not _varieties) or not can_work_crop(id,cell,false):
-		return false
-	var stock: RefCounted = _stocks.get(id)
-	if stock == null:
-		stock = _new_stock()
+	if crop.is_empty() or (seed_id != "seed" and not _varieties):
+		return {}
 	var food_id: String = "food"
 	if _supplies.uses_food_profile():
 		food_id = "food_fresh"
@@ -211,13 +208,43 @@ func _store_crop_harvest(id: int, cell: Vector3i, seed_id: String = "seed") -> b
 			food_id = "food_carrot"
 		elif seed_id == "seed_corn":
 			food_id = "food_corn"
-	var yield_items: Dictionary = {food_id:crop["food"]}
+	var items: Dictionary = {food_id:crop["food"]}
 	if _seed_catalog:
-		yield_items[seed_id] = crop["seeds"]
-	if not stock.apply(yield_items):
+		items[seed_id] = crop["seeds"]
+	return items
+
+func _can_store_crop(id: int,seed_id: String) -> bool:
+	var items := _crop_yield(seed_id)
+	if items.is_empty():
+		return false
+	var stock: RefCounted = _stocks.get(id)
+	if stock == null:
+		stock = _new_stock()
+	return not stock._candidate(items).is_empty()
+
+# Only the farm's validated player/worker harvest paths call this credit.
+func _credit_crop_harvest(id: int,seed_id: String) -> bool:
+	var items := _crop_yield(seed_id)
+	if items.is_empty():
+		return false
+	var stock: RefCounted = _stocks.get(id)
+	if stock == null:
+		stock = _new_stock()
+	if not stock.apply(items):
 		return false
 	_stocks[id] = stock
 	return true
+
+func _store_crop_harvest(id: int, cell: Vector3i, seed_id: String = "seed") -> bool:
+	return can_work_crop(id,cell,false) and _credit_crop_harvest(id,seed_id)
+
+func _worker_can_tend(id: int,cell: Vector3i,worker: int) -> bool:
+	if not _aligned() or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids() or not _site.crop_cell_available(_supplies,cell):
+		return false
+	return _site._can_interact(_actors.actor_view(worker),cell)
+
+func _store_worker_crop_harvest(id: int,cell: Vector3i,worker: int,seed_id: String) -> bool:
+	return _worker_can_tend(id,cell,worker) and _credit_crop_harvest(id,seed_id)
 
 func uses_seed_catalog() -> bool:
 	return _seed_catalog

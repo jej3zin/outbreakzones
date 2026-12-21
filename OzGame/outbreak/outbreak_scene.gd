@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/npc_injury_codec.gd")
+const ShelterCodec = preload("res://shelter/auto_farm_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -48,7 +48,7 @@ var _worker := 0
 var _community_result: Label
 var _selection: Line2D
 var _result_until := 0
-const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE]
+const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_BACKSPACE,KEY_DELETE]
 const ORDER_TEXT := {
 	"assigned":"atribuída","inactive":"região inativa","threat":"em fuga","access":"sem acesso",
 	"capacity":"limite de cultivos","materials":"faltam insumos","planning":"buscando caminho",
@@ -300,7 +300,7 @@ func capture_play_state() -> Dictionary:
 	if _shelter != null:
 		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
 		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
-		return ShelterCodec.wrap(snapshot,_escort,_simulation)
+		return ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture)
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -781,7 +781,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		return _talk_command(key)
 	var ok: bool = false
 	match key:
-		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE:
+		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_BACKSPACE,KEY_DELETE:
 			var accepted := _community_command(key,cell)
 			if key == KEY_F6:
 				_community_result.text = ""
@@ -852,7 +852,10 @@ func _base_command(key: int) -> bool:
 		return false
 	var id: int = _bases.base_at(cell)
 	if key == KEY_N:
-		return id != 0 and _bases.abandon(id)
+		if id == 0 or not _bases.abandon(id):
+			return false
+		_agriculture.clear_auto_base(id)
+		return true
 	if key != KEY_B:
 		return false
 	if id != 0:
@@ -964,6 +967,11 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 	if not _community_open or not _bases.can_access_stock(base):
 		return false
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+	if key == KEY_F11:
+		var ok: bool = _agriculture.toggle_auto_cell(base,cell,Crops.SEED_IDS[_crop_index])
+		if ok:
+			queue_redraw()
+		return ok
 	if key == KEY_F7:
 		var candidates: Array[int] = []
 		if board != null:
@@ -1012,6 +1020,7 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			KEY_B: message = "Base #%d ativa. F7 seleciona um civil." % base
 			KEY_F7: message = civil + " selecionado."
 			KEY_F8: message = civil + " vinculado à base #%d." % base
+			KEY_F11: message = "Cultivo automático %s em (%d, %d)." % ["removido" if _agriculture.auto_cell_view(cell).is_empty() else "autorizado",cell.x,cell.y]
 			KEY_F10: message = "Ordem #%d criada para %s em (%d, %d)." % [_agriculture.planting_orders().latest(_worker)["id"],civil,cell.x,cell.y]
 			KEY_BACKSPACE: message = "Ordem cancelada para " + civil + "."
 			KEY_DELETE: message = civil + " desvinculado."
@@ -1031,6 +1040,8 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			message = item + (" em falta na mochila. Use G para coletar." if key == KEY_8 else " em falta na base.")
 		else:
 			message = "Transferência recusada. Confira espaço e acesso."
+	elif key == KEY_F11:
+		message = "Cultivo automático recusado: solo, limite ou território."
 	elif key == KEY_F7:
 		message = "Nenhum civil disponível nesta base. Aguarde e use F7."
 	elif _worker == 0:
@@ -1065,6 +1076,11 @@ func _draw() -> void:
 	var area := Rect2(Vector2(_territory.position)*Terrain.TILE_SIZE,Vector2(_territory.size)*Terrain.TILE_SIZE)
 	draw_rect(area,Color("#43deb51a"))
 	draw_rect(area,Color("#55efcf"),false,2.0)
+	for row in _agriculture.auto_checkpoint():
+		var cell: Vector3i = row["cell"]
+		if _territory.has_point(Vector2i(cell.x,cell.y)):
+			var tile := Rect2(Vector2(cell.x,cell.y)*Terrain.TILE_SIZE,Vector2.ONE*Terrain.TILE_SIZE)
+			draw_rect(tile.grow(-5),Color("#e3c15b"),false,2.0)
 	var aim := Rect2(Vector2(_aim.x,_aim.y)*Terrain.TILE_SIZE,Vector2.ONE*Terrain.TILE_SIZE)
 	draw_rect(aim.grow(-3),Color("#71ff8d") if _aim_valid else Color("#ff8169"),false,2.0)
 
@@ -1113,7 +1129,9 @@ func _community_text() -> String:
 	if not bounds.has_point(Vector2i(cursor)):
 		reason = "fora da base"
 	lines.append("C trocar   Custo 1 semente (%s) + 1 água   |   Estoque %d / %d" % [Crops.definition(seed)["label"],stock.get(seed,0),stock.get("water",0)])
-	lines.append("F10 plantar em (%d, %d) • %s    Backspace cancelar" % [cursor.x,cursor.y,reason])
+	var authorized: Dictionary = _agriculture.auto_cell_view(Vector3i(int(cursor.x),int(cursor.y),_floor))
+	lines.append("F10 plantar (%d, %d) • %s | Backspace cancelar" % [cursor.x,cursor.y,reason])
+	lines.append("F11 cultivo automático: %s | %d/%d células" % ["marcado" if not authorized.is_empty() else "livre",_agriculture.auto_cell_count(base),_agriculture.MAX_PER_BASE])
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
 	var bound: bool = board != null and board.member_base(_worker) == base
 	if _worker == 0:
@@ -1129,6 +1147,9 @@ func _community_text() -> String:
 		var injury: Dictionary = _simulation.npc_injury_view(_worker)
 		if injury.get("bleeding",0)>0:
 			state += " | Sang. %d"%injury["bleeding"]
+			var action: Dictionary = _simulation.npc_farm_actions().get(_worker,{})
+			if not action.is_empty():
+				state += " | "+["Colheu","Regou","Plantou"][action["kind"]]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
 	if bound:
 		var row: Dictionary = board.latest(_worker)
