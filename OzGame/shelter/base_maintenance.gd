@@ -463,8 +463,19 @@ func consume_medical_bandage(base: int,helper: int,patient: int,target: Dictiona
 # C02c R6b foundation: physical repair transaction for an authorized worker.
 # The caller owns community authorization, membership and task priorities.
 # Reuse the construction authority's atomic material debit and HP update.
+var _repair_membership: Callable
+
+func bind_repair_membership(check: Callable) -> bool:
+	if _repair_membership.is_valid() or not check.is_valid():
+		return false
+	_repair_membership = check
+	return true
+
+func _repair_member(id: int,worker: int) -> bool:
+	return _repair_membership.is_valid() and _repair_membership.call(worker) == id
+
 func worker_repair_access(id: int,cell: Vector3i,worker: int) -> bool:
-	if not _aligned() or not worker_repair_enabled(id) or not _stocks.has(id) or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
 		return false
 	var row: Dictionary = _site.structure_view(cell)
 	if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"] < Construction.REPAIR_HP:
@@ -487,7 +498,7 @@ func commit_worker_repair(id: int,cell: Vector3i,worker: int) -> bool:
 # affiliation and survival priorities before requesting or committing work.
 func worker_repair_jobs(id: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
 	var jobs: Array[Dictionary] = []
-	if not _aligned() or not worker_repair_enabled(id) or not _stocks.has(id) or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
 		return jobs
 	var counts: Dictionary = _stocks[id].snapshot()["counts"]
 	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
