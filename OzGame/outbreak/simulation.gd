@@ -47,6 +47,9 @@ var _npc_bleeders: Array[int] = []
 var _npc_farm_selected: Dictionary = {}
 var _npc_farm_reserved: Dictionary = {}
 var _npc_farm_actions: Dictionary = {}
+var _npc_repair_selected: Dictionary = {}
+var _npc_repair_reserved: Dictionary = {}
+var _npc_repair_actions: Dictionary = {}
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -68,6 +71,11 @@ func _civilian_cycle() -> void:
 	_npc_farm_selected.clear()
 	_npc_farm_reserved.clear()
 	_npc_farm_actions.clear()
+	_npc_repair_selected.clear()
+	_npc_repair_reserved.clear()
+	_npc_repair_actions.clear()
+	if _maintenance != null:
+		_maintenance.prune_worker_repair()
 	if _agriculture != null and _agriculture.auto_has_cells():
 		_agriculture.prune_auto_cells()
 	var active: Array = registry.active_ids()
@@ -109,6 +117,8 @@ func _civilian_cycle() -> void:
 			if _npc_seek_rest(id):
 				continue
 			if _npc_seek_ration(id):
+				continue
+			if _npc_seek_repair_job(id):
 				continue
 			if _npc_seek_farm_job(id):
 				continue
@@ -245,6 +255,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 			var entry: Dictionary = _npc_observer.view(id)
 			if entry.is_empty() or not RestPolicy.wants_rest(entry["values"],true):
 				_npc_resting.erase(id)
+		_npc_commit_repair_jobs()
 		_npc_commit_farm_jobs()
 		_npc_ration_cycle()
 	return true
@@ -439,6 +450,41 @@ func _npc_farm_ready(id: int) -> bool:
 	var v: Vector4i = entry["values"]
 	return v.x<NpcNeeds.RATION_TRIGGER and v.y<NpcNeeds.RATION_TRIGGER and v.z>RestPolicy.REST_START and v.w>Defense.MIN_ENERGY
 
+
+# Urgent structural work follows survival and explicit orders, before farming.
+func _npc_seek_repair_job(id: int) -> bool:
+	if _maintenance == null:
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0 or not _maintenance.worker_repair_enabled(base) or not _npc_farm_ready(id):
+		return false
+	var attempts := 0
+	for job in _maintenance.worker_repair_jobs(base,id,_npc_repair_reserved):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		var cell: Vector3i = job["cell"]
+		if _maintenance.worker_repair_access(base,cell,id):
+			_npc_repair_reserved[cell] = id
+			_npc_repair_selected[id] = {"base":base,"cell":cell}
+			return true
+		var route: Dictionary = _maintenance.worker_repair_route(base,id,cell)
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			_npc_repair_reserved[cell] = id
+			return true
+	return false
+
+func _npc_commit_repair_jobs() -> void:
+	for id in _npc_repair_selected:
+		var row: Dictionary = _npc_repair_selected[id]
+		if _npc_forage_base(id) != row["base"] or not _npc_farm_ready(id) or _npc_resting.has(id):
+			continue
+		if _maintenance.commit_worker_repair(row["base"],row["cell"],id):
+			_npc_repair_actions[id] = row.duplicate()
+
+func npc_repair_actions() -> Dictionary:
+	return _npc_repair_actions.duplicate(true)
+
 func _npc_seek_farm_job(id: int) -> bool:
 	if _agriculture == null or not _agriculture.auto_has_cells():
 		return false
@@ -586,7 +632,7 @@ func _npc_resource_safe(id: int) -> bool:
 func _npc_ration_cycle() -> void:
 	for id in registry.active_ids():
 		var base := _npc_forage_base(id)
-		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id) or _npc_farm_actions.has(id):
+		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id) or _npc_farm_actions.has(id) or _npc_repair_actions.has(id):
 			continue
 		var categories: Array = _npc_observer.ration_categories(id)
 		if categories.is_empty() or not _npc_resource_safe(id):
