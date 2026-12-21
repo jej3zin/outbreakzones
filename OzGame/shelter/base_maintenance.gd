@@ -481,3 +481,36 @@ func commit_worker_repair(id: int,cell: Vector3i,worker: int) -> bool:
 	if stock.snapshot()["counts"].is_empty():
 		_stocks.erase(id)
 	return true
+
+# Candidate discovery only; the scheduler must enforce authorization,
+# affiliation and survival priorities before requesting or committing work.
+func worker_repair_jobs(id: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
+	var jobs: Array[Dictionary] = []
+	if not _aligned() or not _stocks.has(id) or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+		return jobs
+	var counts: Dictionary = _stocks[id].snapshot()["counts"]
+	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
+	for cell: Vector3i in _site.snapshot():
+		if cell.z != 0 or reserved.has(cell) or _bases.base_at(cell) != id:
+			continue
+		var row: Dictionary = _site.structure_view(cell)
+		if row.is_empty():
+			continue
+		var maximum: int = Construction.MAX_HP[row["kind"]]
+		if maximum-row["hp"] < Construction.REPAIR_HP or counts.get(Construction.REPAIR_ITEM[row["kind"]],0) <= 0:
+			continue
+		jobs.append({"cell":cell,"hp":row["hp"],"maximum":maximum})
+	# Lowest relative integrity first, then distance and stable coordinates.
+	jobs.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var left: int = a["hp"]*b["maximum"]
+		var right: int = b["hp"]*a["maximum"]
+		if left != right:
+			return left < right
+		var da: int = origin.distance_squared_to(Placement.center(a["cell"]))
+		var db: int = origin.distance_squared_to(Placement.center(b["cell"]))
+		if da != db:
+			return da < db
+		var ca: Vector3i = a["cell"]
+		var cb: Vector3i = b["cell"]
+		return ca.y < cb.y or (ca.y == cb.y and ca.x < cb.x))
+	return jobs
