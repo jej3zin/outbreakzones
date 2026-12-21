@@ -32,11 +32,11 @@ Executa o aceite headless e abre o Shelter normal. Nenhum dos scripts modifica s
 
 ## Limites
 
-Região ativa, térreo, fontes estáticas próximas/visíveis, cargas estáveis unitárias, metas fixas, reparos condicionados a materiais reais e limiar R6b. NPCs não vinculados não recebem trabalho comunitário. A exploração local não é navegação de mundo aberto, levantamento cartográfico ou sistema de memória espacial. Sem alteração da agricultura designada. Teste gráfico em hardware do proprietário e desempenho com muitos NPCs ainda pendentes; sem merge automático.
+Região ativa, térreo, fontes estáticas próximas/visíveis, cargas estáveis unitárias, metas fixas, reparos condicionados a materiais reais e limiar R6b. NPCs não vinculados não recebem trabalho comunitário. A exploração local não é navegação de mundo aberto, levantamento cartográfico ou sistema de memória espacial. Sem alteração da agricultura designada. Desempenho com muitos NPCs no hardware do proprietário ainda não aferido; sem merge automático.
 
 ## Evidências executadas
 
 - Godot 4.8 stable oficial, headless, diretórios XDG isolados; importação sem erros.
 - Regressão completa dos 81 scripts test_*.gd: 81/81 PASS, sem SCRIPT ERROR/ERROR. Nova suíte test_auto_resident: 74 verificações, zero falhas; test_shelter_treatment_scene: 200 verificações, zero falhas; test_auto_supply: 88 verificações, zero falhas.
 - Cenários de homologação: probes 15/15 (coleta) e 16/16 (reparo/exploração), incluindo F8, F4, F9, conservação e retorno. Ambos os cenários inicializados em modo headless por 120 frames sem erros. Lançadores Linux: sintaxe PASS e execução de aceite 14/14 PASS.
-- Quatro arquivos existentes conferidos pelos SHA dos blobs da revisão R6c ff2c678059d15dea5719a6c464b75e9b0574bcc7. Nenhuma modificação de main. A confirmação visual pelo proprietário é o próximo gate.
+- Quatro arquivos existentes conferidos pelos SHA dos blobs da revisão R6c ff2c678059d15dea5719a6c464b75e9b0574bcc7. Nenhuma modificação de main. **Homologação visual do R7a: PASS, confirmada pelo proprietário em 21/12/2026** ("Pass! Tudo funcionando."). A confirmação é referente aos cenários entregues na revisão 1f734cdbb9356ef121488484b1ff0913d27af198; não é evidência de benchmark de grande escala.
