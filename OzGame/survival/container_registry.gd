@@ -358,3 +358,27 @@ func take_npc_supply(worker: int, source: int, item: String) -> bool:
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],0,ACCESS_RANGE):
 		return false
 	return row["inventory"].apply({item:-1})
+
+func npc_scout_sources(worker: int) -> Array[Dictionary]:
+	var seen: Array[Dictionary]=[]
+	if not _sealed or worker==_owner or worker not in _registry.active_ids():
+		return seen
+	var actor: Dictionary=_registry.actor_view(worker)
+	if actor.get("state")!=Registry.State.ROUTINE or actor.get("floor")!=0:
+		return seen
+	for id in _containers:
+		var row: Dictionary=_containers[id]
+		if row["floor"]!=0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],0,NPC_DISCOVERY_RANGE):
+			continue
+		var mask:=0
+		var counts: Dictionary=row["inventory"].snapshot()["counts"]
+		for index in range(COMMUNITY_ITEMS.size()):
+			if counts.get(COMMUNITY_ITEMS[index],0)>0:
+				mask|=1<<index
+		seen.append({"source":id,"pixel":row["pixel"],"mask":mask})
+	return seen
+
+# Persistence verifies source identity and stationary geometry, never current
+# inventory. A memory may legitimately describe an outdated observation.
+func npc_supply_position_matches(source: int,pixel: Vector2i) -> bool:
+	return npc_supply_source_exists(source) and _containers[source]["pixel"]==pixel
