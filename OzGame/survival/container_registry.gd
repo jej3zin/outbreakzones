@@ -245,3 +245,41 @@ func _settle_food_slot() -> void:
 	_pack._settle_food_slot()
 	for row in _containers.values():
 		row["inventory"]._settle_food_slot()
+
+## NPCs perceive only nearby visible static caches. No player pack access.
+const Rations = preload("res://survival/ration_policy.gd")
+const NPC_DISCOVERY_RANGE: int = 192
+
+func npc_ration_sources(worker: int,category: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed or worker == _owner or worker not in _registry.active_ids():
+		return result
+	var actor: Dictionary = _registry.actor_view(worker)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return result
+	var ids: Array = _containers.keys()
+	ids.sort()
+	for id in ids:
+		var row: Dictionary = _containers[id]
+		if actor["floor"] != row["floor"] or (Vector2i(actor["pixel"])-Vector2i(row["pixel"])).length_squared() > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE:
+			continue
+		var item := Rations.select(row["inventory"].snapshot(),category)
+		if item.is_empty() or not _registry.can_sense(actor["pixel"],actor["floor"],row["pixel"],row["floor"],NPC_DISCOVERY_RANGE):
+			continue
+		result.append({"source":id,"pixel":row["pixel"],"item":item,"floor":row["floor"]})
+	var origin: Vector2i = actor["pixel"]
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var da: int = (a["pixel"]-origin).length_squared()
+		var db: int = (b["pixel"]-origin).length_squared()
+		return da < db or (da == db and a["source"] < b["source"]))
+	return result
+
+func consume_npc_ration(worker: int,source: int,item: String) -> bool:
+	if not _sealed or worker == _owner or worker not in _registry.active_ids() or not _containers.has(source):
+		return false
+	var actor: Dictionary = _registry.actor_view(worker)
+	var row: Dictionary = _containers[source]
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],actor["floor"],row["pixel"],row["floor"],ACCESS_RANGE):
+		return false
+	var stock: RefCounted = row["inventory"]
+	return Rations.can_take(stock.snapshot(),item) and stock.apply({item:-1})

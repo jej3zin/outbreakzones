@@ -19,6 +19,7 @@ const REGION_INTERVAL: int = 60
 const FLEE_RANGE: int = 80
 const PLAYER_PICK_RADIUS: int = 16
 const KNOCKBACK_PIXELS: int = 4
+const NPC_ROUTE_TARGET_LIMIT: int = 3
 const DIRECTIONAL_DOT: float = 0.5
 var clock: RefCounted
 var registry: RefCounted
@@ -72,6 +73,8 @@ func _civilian_cycle() -> void:
 		elif escort != null and (escort.members.has(id) or escort.contact == id):
 			continue
 		elif actor["floor"] == 0:
+			if _npc_seek_ration(id):
+				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
 				_shelter_routine(id,pixel,chunk)
@@ -192,15 +195,74 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		_npc_ration_cycle()
 	return true
 
-func _npc_ration_cycle() -> void:
-	if _agriculture == null or not _agriculture.has_community_board():
-		return
+# Only idle community members can forage. The same gate is used for
+# movement and final debit. Conversation/escort/planting and danger win.
+func _npc_forage_base(id: int) -> int:
+	if _npc_observer == null or _agriculture == null or not _agriculture.has_community_board():
+		return 0
 	var board: RefCounted = _agriculture.planting_orders()
+	if board.busy(id) or (escort != null and (escort.members.has(id) or escort.contact == id)):
+		return 0
+	return board.member_base(id)
+
+func _npc_seek_ration(id: int) -> bool:
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var attempts := 0
+	for category in _npc_observer.ration_categories(id):
+		for target in _maintenance.ration_sources(base,id,category):
+			if attempts >= NPC_ROUTE_TARGET_LIMIT:
+				break
+			attempts += 1
+			var route: Dictionary = _maintenance.ration_route(base,id,target)
+			if route.get("status") == "access":
+				return true
+			if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+				return true
+	# A member who has foraged outside returns by the same physical route,
+	# even when the need was relieved or no valid source remains.
+	var home: Dictionary = _maintenance.ration_return_target(base,id)
+	if not home.is_empty():
+		var route: Dictionary = _maintenance.ration_route(base,id,home)
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			return true
+	return false
+
+func _npc_resource_safe(id: int) -> bool:
+	var actor: Dictionary = registry.actor_view(id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	for other in registry.active_ids():
+		var target: Dictionary = registry.actor_view(other)
+		if target["state"] == Registry.State.TRANSFORMED and (Vector2i(actor["pixel"])-Vector2i(target["pixel"])).length_squared() <= FLEE_RANGE*FLEE_RANGE and registry.can_sense(actor["pixel"],actor["floor"],target["pixel"],target["floor"],FLEE_RANGE):
+			return false
+	return true
+
+func _npc_ration_cycle() -> void:
 	for id in registry.active_ids():
-		var base: int = board.member_base(id)
-		if base == 0 or board.busy(id) or (escort != null and escort.members.has(id)):
+		var base := _npc_forage_base(id)
+		if base == 0:
 			continue
-		_npc_observer.consume_local_ration(id,base,_maintenance)
+		var categories: Array = _npc_observer.ration_categories(id)
+		if categories.is_empty() or not _npc_resource_safe(id):
+			continue
+		var consumed := false
+		var actor: Dictionary = registry.actor_view(id)
+		for category in categories:
+			for target in _maintenance.ration_sources(base,id,category):
+				if not registry.can_sense(actor["pixel"],actor["floor"],target["pixel"],0,Maintenance.RationRoute.ACCESS):
+					continue
+				var debit: Callable
+				if target["source"] == 0:
+					debit = _maintenance.consume_worker_ration.bind(base,id,target["item"])
+				else:
+					debit = _maintenance.consume_worker_cache.bind(base,id,target["source"],target["item"])
+				if _npc_observer.consume_ration(id,target["item"],debit):
+					consumed = true
+					break
+			if consumed:
+				break
 
 func groups() -> Array:
 	if registry == null:

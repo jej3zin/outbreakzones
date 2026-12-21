@@ -131,26 +131,30 @@ func restore_checkpoint(data: Dictionary, clock: RefCounted, actors: RefCounted)
 	_last_tick = tick
 	return true
 
-## At most one ration per scheduler cycle, from the actor's enrolled base.
-## Resource selection is deterministic; no pathfinding or order changes.
-func consume_local_ration(id: int,base: int,upkeep: RefCounted) -> bool:
+## Critical categories, highest need first, water on ties.
+func ration_categories(id: int) -> Array[String]:
+	var result: Array[String] = []
+	var entry: Dictionary = view(id)
+	if entry.is_empty() or entry["intent"] == Priority.Intent.FLEE:
+		return result
+	var v: Vector4i = entry["values"]
+	if v.y >= v.x:
+		if v.y >= Needs.RATION_TRIGGER:
+			result.append("water")
+		if v.x >= Needs.RATION_TRIGGER:
+			result.append("food")
+	else:
+		if v.x >= Needs.RATION_TRIGGER:
+			result.append("food")
+		if v.y >= Needs.RATION_TRIGGER:
+			result.append("water")
+	return result
+
+func consume_ration(id: int,item: String,debit: Callable) -> bool:
 	var entry: Dictionary = view(id)
 	if entry.is_empty() or entry["intent"] == Priority.Intent.FLEE:
 		return false
-	var values: Vector4i = entry["values"]
-	if values.x < Needs.RATION_TRIGGER and values.y < Needs.RATION_TRIGGER:
+	if not _needs.consume_ration(id,item,debit):
 		return false
-	var stock: Dictionary = upkeep.stock_view(base)
-	if stock.is_empty():
-		return false
-	var food: String = Needs.FoodCatalog.earliest(stock.get("freshness",{}))
-	if food.is_empty() and stock["counts"].get("food",0) > 0:
-		food = "food"
-	var items: Array = ["water",food] if values.y >= values.x else [food,"water"]
-	for item in items:
-		if item.is_empty() or stock["counts"].get(item,0) <= 0:
-			continue
-		if _needs.consume_ration(id,item,upkeep.consume_worker_ration.bind(base,id,item)):
-			_intents[id] = Priority.choose(_needs.view(id)["values"],false,100 if id%4 == 0 else 0,entry["intent"],true)
-			return true
-	return false
+	_intents[id] = Priority.choose(_needs.view(id)["values"],false,100 if id%4 == 0 else 0,entry["intent"],true)
+	return true

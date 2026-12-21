@@ -258,11 +258,88 @@ func _store_treated_water(id: int) -> bool:
 	_stocks[id] = stock
 	return true
 
-## Trusted NPC scheduler only: one real ration from the claimed base the
-## worker physically occupies. The simulation verifies membership and orders.
+## C02c R3: stock has a deterministic accessible interaction point. The
+## claim still owns the same abstract inventory; no new inventory is created.
+const Rations = preload("res://survival/ration_policy.gd")
+const RationRoute = preload("res://shelter/ration_route.gd")
+const Movement = preload("res://outbreak/civilian_movement.gd")
+const Terrain = preload("res://world/terrain.gd")
+
+func ration_point(base: int) -> Dictionary:
+	var claim: Dictionary = _bases.base_view(base)
+	if not claim.get("claimed",false):
+		return {}
+	var bounds: Rect2i = claim["bounds"]
+	var center: Vector2i = bounds.get_center()*Terrain.TILE_SIZE + Vector2i.ONE*(Terrain.TILE_SIZE/2)
+	if Movement.walkable(center,0) and not _site.blocked_at(center,0):
+		return {"pixel":center}
+	var best: int = 2147483647
+	var chosen := {}
+	for y in range(bounds.position.y,bounds.end.y):
+		for x in range(bounds.position.x,bounds.end.x):
+			var pixel := Vector2i(x,y)*Terrain.TILE_SIZE + Vector2i.ONE*(Terrain.TILE_SIZE/2)
+			var distance: int = (pixel-center).length_squared()
+			if distance < best and Movement.walkable(pixel,0) and not _site.blocked_at(pixel,0):
+				best = distance
+				chosen = {"pixel":pixel}
+	return chosen
+
+func _forage_actor(base: int,worker: int) -> bool:
+	if not _aligned() or worker == _actors.player_id() or worker not in _actors.active_ids():
+		return false
+	var claim: Dictionary = _bases.base_view(base)
+	var actor: Dictionary = _actors.actor_view(worker)
+	if not claim.get("claimed",false) or actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return false
+	var bounds: Rect2i = RationRoute.bounds_pixels(claim["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+	var owner: int = _bases.base_at(RationRoute.cell(actor["pixel"]))
+	return bounds.has_point(actor["pixel"]) and (owner == 0 or owner == base)
+
+func ration_sources(base: int,worker: int,category: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _forage_actor(base,worker):
+		return result
+	var claim: Dictionary = _bases.base_view(base)
+	var limit: Rect2i = RationRoute.bounds_pixels(claim["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+	if _stocks.has(base):
+		var item := Rations.select(stock_view(base),category)
+		if not item.is_empty():
+			var point := ration_point(base)
+			if not point.is_empty():
+				result.append({"source":0,"pixel":point["pixel"],"item":item})
+	for row in _supplies.npc_ration_sources(worker,category):
+		var owner: int = _bases.base_at(RationRoute.cell(row["pixel"]))
+		if limit.has_point(row["pixel"]) and (owner == 0 or owner == base):
+			result.append(row)
+	return result
+
+func ration_return_target(base: int,worker: int) -> Dictionary:
+	if not _forage_actor(base,worker) or _bases.worker_inside(base,worker):
+		return {}
+	var point := ration_point(base)
+	if point.is_empty():
+		return {}
+	return {"source":0,"pixel":point["pixel"]}
+
+func ration_route(base: int,worker: int,target: Dictionary) -> Dictionary:
+	if not _forage_actor(base,worker):
+		return {}
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0)
+
 func consume_worker_ration(base: int,worker: int,item: String) -> bool:
-	if item != "water" and not Foods.RELIEF.has(item):
+	if not _forage_actor(base,worker) or not _bases.worker_inside(base,worker):
 		return false
-	if not _aligned() or not _bases.worker_inside(base,worker) or worker not in _actors.active_ids():
+	var point := ration_point(base)
+	if point.is_empty() or not _actors.can_sense(_actors.actor_view(worker)["pixel"],0,point["pixel"],0,RationRoute.ACCESS):
 		return false
-	return _debit(base,{item:1})
+	return Rations.can_take(stock_view(base),item) and _debit(base,{item:1})
+
+func consume_worker_cache(base: int,worker: int,source: int,item: String) -> bool:
+	if not _forage_actor(base,worker):
+		return false
+	# Revalidate the visible source and territorial permission at debit.
+	var category := "water" if item == "water" else "food"
+	for row in ration_sources(base,worker,category):
+		if row["source"] == source and row["item"] == item:
+			return _supplies.consume_npc_ration(worker,source,item)
+	return false

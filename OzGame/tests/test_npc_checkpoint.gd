@@ -43,6 +43,18 @@ func _run() -> void:
 	check(survival.transfer_base_stock(1,"water",2,true) and survival.transfer_base_stock(1,"food",2,true),"deposit exact stock")
 	var board: RefCounted = farm.planting_orders()
 	check(board.enroll(1,6) and board.enroll(1,7),"two enrolled")
+	# R3 requires physical access to the stock point. This fixture starts
+	# within reach so the earlier R2 transaction/serialization checks stand.
+	var point: Dictionary = upkeep.ration_point(1)
+	var arrived := false
+	for i in range(80):
+		var route: Dictionary = upkeep.ration_route(1,6,{"source":0,"pixel":point["pixel"]})
+		if route.get("status") == "access":
+			arrived = true
+			break
+		if route.get("status") != "walking" or not sim.registry.move_step(6,route["delta"]):
+			break
+	check(arrived,"worker physically reaches stock point")
 	var civil := Civil.new()
 	civil.set_order(7,Civil.Mode.WAIT)
 	scene.get("_escort").add(civil)
@@ -131,6 +143,8 @@ func _run() -> void:
 	check(scene.restore_play_state(after),"restore after ration scenario")
 	body.set_physics_process(false)
 	# Preserve direct orders and threat safety while rations are available.
+	survival = scene.get("_survival")
+	check(survival.transfer_base_stock(1,"water",1,true),"restore available surplus for safety checks")
 	var urgent: Dictionary = scene.capture_play_state()
 	row_for(urgent,6)["thirst"] = P.LIMIT
 	check(scene.restore_play_state(urgent),"urgent fixture")
