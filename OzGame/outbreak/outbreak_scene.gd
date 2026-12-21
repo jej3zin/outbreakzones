@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/auto_farm_codec.gd")
+const ShelterCodec = preload("res://shelter/auto_repair_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -300,7 +300,7 @@ func capture_play_state() -> Dictionary:
 	if _shelter != null:
 		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
 		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
-		return ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture)
+		return ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture,_maintenance)
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
