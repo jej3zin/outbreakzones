@@ -458,3 +458,26 @@ func consume_medical_bandage(base: int,helper: int,patient: int,target: Dictiona
 	if target["source"] == 0:
 		return _debit(base,{"bandage":1})
 	return _supplies.consume_npc_bandage(helper,target["source"])
+
+# C02c R6b foundation: physical repair transaction for an authorized worker.
+# The caller owns community authorization, membership and task priorities.
+# Reuse the construction authority's atomic material debit and HP update.
+func worker_repair_access(id: int,cell: Vector3i,worker: int) -> bool:
+	if not _aligned() or not _stocks.has(id) or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+		return false
+	var row: Dictionary = _site.structure_view(cell)
+	if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"] < Construction.REPAIR_HP:
+		return false
+	if _stocks[id].snapshot()["counts"].get(Construction.REPAIR_ITEM[row["kind"]],0) <= 0:
+		return false
+	return _site._can_interact(_actors.actor_view(worker),cell)
+
+func commit_worker_repair(id: int,cell: Vector3i,worker: int) -> bool:
+	if not worker_repair_access(id,cell,worker):
+		return false
+	var stock: RefCounted = _stocks[id]
+	if not _site.maintain_structure(stock,cell):
+		return false
+	if stock.snapshot()["counts"].is_empty():
+		_stocks.erase(id)
+	return true
