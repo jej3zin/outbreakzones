@@ -3,6 +3,7 @@ extends RefCounted
 const P = preload("res://survival/physiology.gd")
 enum Intent { TASK, REST, FOOD, WATER, FLEE }
 const SWITCH_MARGIN: int = 10
+const CRITICAL: int = 90
 
 static func choose(values: Vector4i, threat: bool, cautiousness: int, previous: int, task_available: bool) -> int:
 	if threat:
@@ -14,6 +15,13 @@ static func choose(values: Vector4i, threat: bool, cautiousness: int, previous: 
 		int(values.x*100/P.LIMIT),
 		int(values.y*100/P.LIMIT)
 	]
+	# Critical physical needs outrank personality and task hysteresis.
+	var critical_best: int = -1
+	for candidate in [Intent.WATER,Intent.FOOD,Intent.REST]:
+		if scores[candidate] >= CRITICAL and (critical_best == -1 or scores[candidate] > scores[critical_best]):
+			critical_best = candidate
+	if critical_best != -1:
+		return critical_best
 	# Cautious survivors prioritize recovery sooner.
 	scores[Intent.REST] += int(caution/10)
 	var best: int = Intent.REST

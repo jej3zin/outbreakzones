@@ -5,7 +5,7 @@ const MAX_ACTORS: int = 256
 var _records: Dictionary = {}
 
 func register_actor(actor_id: int, tick: int) -> bool:
-	if actor_id <= 0 or tick < 0 or _records.has(actor_id) or _records.size() >= MAX_ACTORS:
+	if actor_id <= 0 or actor_id > 2147483647 or tick < 0 or _records.has(actor_id) or _records.size() >= MAX_ACTORS:
 		return false
 	_records[actor_id] = {"tick": tick, "values": Vector4i(0,0,P.LIMIT,P.LIMIT)}
 	return true
@@ -23,6 +23,11 @@ func advance(actor_id: int, tick: int, activity: int) -> bool:
 		return false
 	var record: Dictionary = _records[actor_id]
 	var elapsed: int = tick - int(record["tick"])
+	if elapsed < 0:
+		return false
+	# Every unchanged activity saturates all four meters within one day.
+	# Bound arithmetic even after a long coarse simulation interval.
+	elapsed = mini(elapsed,P.LIMIT)
 	var old: Vector4i = record["values"]
 	var next := P.advance(old.x,old.y,old.z,old.w,elapsed,activity)
 	if next.x < 0:

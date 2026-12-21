@@ -1,5 +1,6 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const NpcObserver = preload("res://survival/npc_observer.gd")
 const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
@@ -28,6 +29,7 @@ var _maintenance: RefCounted
 var _power: RefCounted
 var _agriculture: RefCounted
 var escort: RefCounted
+var _npc_observer: RefCounted
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -184,6 +186,8 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		controller.resolve_attacks()
 	if phase % REGION_INTERVAL == 0:
 		regions.refresh()
+	if _npc_observer != null and phase % AI_INTERVAL == 0:
+		return _npc_observer.observe(clock,registry)
 	return true
 
 func groups() -> Array:
@@ -320,8 +324,16 @@ func attach_agriculture(farm: RefCounted, survival: RefCounted) -> bool:
 		return false
 	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(_maintenance) or not survival.owns_agriculture(farm) or not farm.owns_runtime(clock,_maintenance,_shelter_site) or farm.snapshot().is_empty():
 		return false
+	# Observation is opt-in for Shelter; legacy modes stay unchanged.
+	var observer := NpcObserver.new()
+	if not observer.observe(clock,registry):
+		return false
+	_npc_observer = observer
 	_agriculture = farm
 	return true
 
 func owns_agriculture(farm: RefCounted) -> bool:
 	return _agriculture != null and _agriculture == farm
+
+func npc_needs_view(id: int) -> Dictionary:
+	return {} if _npc_observer == null else _npc_observer.view(id)
