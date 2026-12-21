@@ -15,9 +15,14 @@ static func initialize(actors: RefCounted,bases: RefCounted,farm: RefCounted,upk
 		return false
 	for chunk in CHUNKS:
 		var origin: Vector2i = chunk*Terrain.CHUNK_TILES
-		var bounds := Rect2i(origin,Vector2i(3,3))
+		var farming: bool = chunk == CHUNKS[1]
+		# The eastern settlement has safe soil outside the building footprint.
+		var anchor := origin+Vector2i(10,1) if farming else origin
+		var bounds := Rect2i(anchor,Vector2i(4,4) if farming else Vector2i(3,3))
 		var ids: Array[int] = []
-		for cell in [origin+Vector2i(1,0),origin+Vector2i(0,1),origin+Vector2i(1,1)]:
+		var offsets := [Vector2i(1,2),Vector2i(2,1),Vector2i(2,2)] if farming else [Vector2i(1,0),Vector2i(0,1),Vector2i(1,1)]
+		for offset in offsets:
+			var cell: Vector2i = anchor+offset
 			var pixel: Vector2i = cell*Terrain.TILE_SIZE+Vector2i.ONE*(Terrain.TILE_SIZE/2)
 			if not Movement.walkable(pixel,0):
 				push_error("Living world seed failed at terrain")
@@ -37,5 +42,8 @@ static func initialize(actors: RefCounted,bases: RefCounted,farm: RefCounted,upk
 				return false
 		if not upkeep.initialize_independent(base):
 			push_error("Living world seed failed at stock")
+			return false
+		if farming and not farm.mark_independent_crop(base,Vector3i(anchor.x+3,anchor.y+2,0),"seed"):
+			push_error("Living world seed failed at farm planning")
 			return false
 	return true

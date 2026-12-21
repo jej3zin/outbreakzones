@@ -696,6 +696,7 @@ func _npc_ration_cycle() -> void:
 # path only settles paid actions; it never advances life/clock a second time.
 func _remote_ration_cycle() -> void:
 	var board: RefCounted = _agriculture.planting_orders()
+	var reserved := {}
 	for id in registry.all_ids():
 		if not registry.outside_active_region(id):
 			continue
@@ -707,9 +708,20 @@ func _remote_ration_cycle() -> void:
 		# work skips dangerous regions rather than inventing safe routes.
 		if regions.region(actor["chunk"]).get("transformed",1) != 0:
 			continue
+		var consumed := false
 		for category in _npc_observer.ration_categories(id):
 			var item: String = _maintenance.remote_ration(base,id,category)
 			if not item.is_empty() and _npc_observer.consume_ration(id,item,_maintenance.consume_remote_ration.bind(base,id,category,item)):
+				consumed = true
+				break
+		# Reuse the same needs threshold, physical reach, reserved-cell and
+		# inventory transaction as local agriculture. At most one successful
+		# action per worker per coarse interval; no offscreen path invention.
+		if consumed or not _npc_farm_ready(id) or not _agriculture.auto_has_cells():
+			continue
+		for job in _agriculture.auto_jobs(base,id,reserved,true):
+			if _agriculture.commit_auto_job(base,id,job,true):
+				reserved[job["cell"]] = id
 				break
 
 func groups() -> Array:

@@ -192,8 +192,16 @@ func consume_base_materials(id: int, costs: Dictionary) -> bool:
 func _worker_target(id: int, cell: Vector3i) -> bool:
 	return synchronized_with_clock() and _bases.base_at(cell) == id and _site.crop_cell_available(_supplies,cell) and not _site.crop_occupied(cell)
 
-func _worker_can_plant(id: int, cell: Vector3i, worker: int) -> bool:
-	return _worker_target(id,cell) and _bases.worker_inside(id,worker) and worker in _actors.active_ids() and _site._can_place_as(_supplies,cell,worker)
+# Shared interaction gate: physical and coarse worker paths are mutually exclusive.
+func _worker_location(id: int,worker: int,remote: bool = false) -> bool:
+	if not _bases.worker_inside(id,worker):
+		return false
+	if remote:
+		return _bases.is_independent(id) and _repair_member(id,worker) and _actors.outside_active_region(worker)
+	return worker in _actors.active_ids()
+
+func _worker_can_plant(id: int, cell: Vector3i, worker: int, remote: bool = false) -> bool:
+	return _worker_target(id,cell) and _worker_location(id,worker,remote) and _site._can_place_as(_supplies,cell,worker)
 
 func _debit(id: int, costs: Dictionary) -> bool:
 	if not _stocks.has(id) or costs.is_empty():
@@ -265,13 +273,13 @@ func _credit_crop_harvest(id: int,seed_id: String) -> bool:
 func _store_crop_harvest(id: int, cell: Vector3i, seed_id: String = "seed") -> bool:
 	return can_work_crop(id,cell,false) and _credit_crop_harvest(id,seed_id)
 
-func _worker_can_tend(id: int,cell: Vector3i,worker: int) -> bool:
-	if not _aligned() or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids() or not _site.crop_cell_available(_supplies,cell):
+func _worker_can_tend(id: int,cell: Vector3i,worker: int,remote: bool = false) -> bool:
+	if not _aligned() or _bases.base_at(cell) != id or not _worker_location(id,worker,remote) or not _site.crop_cell_available(_supplies,cell):
 		return false
 	return _site._can_interact(_actors.actor_view(worker),cell)
 
-func _store_worker_crop_harvest(id: int,cell: Vector3i,worker: int,seed_id: String) -> bool:
-	return _worker_can_tend(id,cell,worker) and _credit_crop_harvest(id,seed_id)
+func _store_worker_crop_harvest(id: int,cell: Vector3i,worker: int,seed_id: String,remote: bool = false) -> bool:
+	return _worker_can_tend(id,cell,worker,remote) and _credit_crop_harvest(id,seed_id)
 
 func uses_seed_catalog() -> bool:
 	return _seed_catalog

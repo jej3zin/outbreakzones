@@ -7,6 +7,8 @@ const Session = preload("res://survival/session.gd")
 const P = preload("res://survival/physiology.gd")
 const Priority = preload("res://survival/npc_priority.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
+const Crops = preload("res://shelter/crop_catalog.gd")
+const Farm = preload("res://shelter/base_agriculture.gd")
 var checks := 0
 var fails := 0
 
@@ -33,6 +35,53 @@ func walk_to(actors: RefCounted,target: Vector2i) -> bool:
 		if not actors.sync_player_position(origin+step,0):
 			return false
 	return false
+
+func coarse_ticks(sim: RefCounted,survival: RefCounted,center: Vector2i,count: int) -> bool:
+	for i in range(count):
+		if not sim.tick_survival(center,survival,Session.Activity.REST,true,false,false):
+			return false
+	return true
+
+func test_farming(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var farm: RefCounted = scene.get("_agriculture")
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var survival: RefCounted = scene.get("_survival")
+	var actor: RefCounted = sim.registry
+	var cell := Vector3i(29,19,0)
+	check(farm.auto_cell_count(2) == 1 and farm.plot_view(cell).is_empty(),"new eastern farm plan, no free planted crop")
+	check(walk_to(actor,Vector2i(48,48)) and walk_to(actor,Vector2i(-2000,48)) and walk_to(actor,Vector2i(-2000,-2000)),"player travels away on roads")
+	scene.get_node("Actors/Player").position = Vector2(actor.actor_view(1)["pixel"])
+	check(actor.sync_active(Vector2i(-4,-4)) and actor.outside_active_region(15),"farm is genuinely outside streaming")
+	var jobs: Array = farm.auto_jobs(2,15,{},true)
+	check(jobs.size() == 1 and jobs[0]["kind"] == Farm.AutoJob.PLANT,"remote authorized planting")
+	if jobs.is_empty():
+		return
+	var before: Dictionary = upkeep.stock_view(2)
+	check(not farm.commit_auto_job(2,15,jobs[0]) and upkeep.stock_view(2) == before,"physical action rejected outside streaming")
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"remote planting scheduler")
+	var after: Dictionary = upkeep.stock_view(2)["counts"]
+	check(not farm.plot_view(cell).is_empty() and after["seed"] == before["counts"]["seed"]-1 and after["water"] == before["counts"]["water"]-1,"one seed and water paid for one real crop")
+	check(not farm.commit_auto_job(2,15,jobs[0],true),"stale planting cannot spend twice")
+	var checkpoint: Dictionary = scene.capture_play_state()
+	var raw := Codec.encode(checkpoint,2)
+	check(not raw.is_empty() and Codec.decode(raw,2).get("state") == checkpoint,"offscreen crop saved in same farm authority")
+	# Controlled test fixture for future day states; the existing farm suite
+	# separately verifies natural day growth, weather and maturity.
+	farm._plots[cell]["moisture"] = 0
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60) and farm.plot_view(cell)["moisture"] == 2 and upkeep.stock_view(2)["counts"]["water"] == after["water"]-1,"one paid remote watering")
+	farm._plots[cell]["growth"] = Crops.definition("seed")["maturity"]
+	var supply: Dictionary = upkeep.stock_view(2)["counts"]
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"remote harvest scheduler")
+	var harvest: Dictionary = upkeep.stock_view(2)["counts"]
+	check(farm.plot_view(cell).is_empty() and harvest["food_fresh"] == Crops.definition("seed")["food"] and harvest["seed"] == supply["seed"]+Crops.definition("seed")["seeds"],"one mature harvest, real yield, no same-interval replant")
+	check(actor.sync_active(Vector2i(1,1)) and farm.auto_jobs(2,15,{},true).is_empty(),"reactivation disables coarse farming")
+	var local_jobs: Array = farm.auto_jobs(2,15,{})
+	check(local_jobs.size() == 1 and not farm.commit_auto_job(2,15,local_jobs[0],true) and farm.commit_auto_job(2,15,local_jobs[0]),"only local path may plant after reactivation")
+	check(upkeep.stock_view(2)["counts"]["seed"] == harvest["seed"]-1 and upkeep.stock_view(2)["counts"]["water"] == harvest["water"]-1,"identical planted recipe after handoff")
+	check(scene.restore_play_state(checkpoint),"resume crop from checkpoint")
+	freeze(scene)
+	check(scene.capture_play_state() == checkpoint,"exact offscreen crop reload")
 
 func _run() -> void:
 	var scene = Preview.instantiate()
@@ -86,7 +135,8 @@ func _run() -> void:
 	bases = scene.get("_bases")
 	upkeep = scene.get("_maintenance")
 	survival = scene.get("_survival")
-	board = scene.get("_agriculture").planting_orders()
+	farm = scene.get("_agriculture")
+	board = farm.planting_orders()
 	check(not upkeep.initialize_independent(1),"no endowment after reload")
 	# Simulate a streaming handoff without moving the real player or rewriting
 	# any worker identity. Only the coarse ration path is eligible offscreen.
@@ -111,7 +161,8 @@ func _run() -> void:
 	for i in range(54):
 		tick_ok = sim.tick_survival(Vector2i(3,3),survival,Session.Activity.REST,true,false,false) and tick_ok
 	check(tick_ok,"remote settlement through real scheduler")
-	check(upkeep.stock_view(1)["counts"]["water"] == 9 and upkeep.stock_view(2)["counts"]["water"] == 12,"three paid rations in only remote community")
+	var east_cost := 0 if farm.plot_view(Vector3i(29,19,0)).is_empty() else 1
+	check(upkeep.stock_view(1)["counts"]["water"] == 9 and upkeep.stock_view(2)["counts"]["water"] == 12-east_cost,"three paid rations in only remote community; east pays only its own farm")
 	check(sim.npc_needs_view(10)["values"].y < P.LIMIT and sim.registry.actor_view(10) == before_actor,"physiology relieved, no teleport or duplicate actor")
 	check(survival.status_view()["pack"] == before_pack,"player pack untouched")
 	tick_ok = true
@@ -130,6 +181,12 @@ func _run() -> void:
 	check(not bases.player_may_modify(Vector3i(-31,-31,0)) and not bases.player_may_modify(Vector3i(-31,-31,1)),"property edit denied")
 	check(bases.create_base(Rect2i(-32,-32,3,3)) == 0,"overlap denied")
 	scene.queue_free()
+	await process_frame
+	var farming_scene = Preview.instantiate()
+	root.add_child(farming_scene)
+	freeze(farming_scene)
+	test_farming(farming_scene)
+	farming_scene.queue_free()
 	await process_frame
 	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
 	if fails == 0:

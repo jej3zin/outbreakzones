@@ -437,6 +437,15 @@ func toggle_auto_cell(base: int,cell: Vector3i,seed_id: String) -> bool:
 	if _auto_cells.has(cell):
 		_auto_cells.erase(cell)
 		return true
+	return _add_auto_cell(base,cell,seed_id)
+
+# Trusted initial community planning; player controls cannot invoke this.
+func mark_independent_crop(base: int,cell: Vector3i,seed_id: String) -> bool:
+	if not _treatment_profile or not _aligned() or not _bases.is_independent(base) or _bases.base_at(cell) != base or _auto_cells.has(cell):
+		return false
+	return _add_auto_cell(base,cell,seed_id)
+
+func _add_auto_cell(base: int,cell: Vector3i,seed_id: String) -> bool:
 	if _auto_cells.size() >= AUTO_MAX_CELLS or auto_cell_count(base) >= MAX_PER_BASE or Crops.definition(seed_id).is_empty() or not _auto_soil(cell) or not _upkeep.crop_cell_available(cell):
 		return false
 	_auto_cells[cell] = {"base":base,"cell":cell,"seed":seed_id}
@@ -491,8 +500,8 @@ func restore_auto_cells(rows: Array) -> bool:
 	_auto_used = true
 	return true
 
-func _auto_worker(base: int,worker: int) -> bool:
-	return _aligned() and _orders != null and _orders.member_base(worker) == base and not _orders.busy(worker) and _bases.worker_inside(base,worker) and worker in _actors.active_ids()
+func _auto_worker(base: int,worker: int,remote: bool = false) -> bool:
+	return _aligned() and _orders != null and _orders.member_base(worker) == base and not _orders.busy(worker) and _upkeep._worker_location(base,worker,remote)
 
 func _auto_raw_water(base: int) -> bool:
 	var collector: Dictionary = _collectors.get(base,{})
@@ -516,9 +525,9 @@ func _auto_job(base: int,cell: Vector3i) -> Dictionary:
 		return {"cell":cell,"kind":AutoJob.WATER,"seed":seed}
 	return {}
 
-func auto_jobs(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
+func auto_jobs(base: int,worker: int,reserved: Dictionary,remote: bool = false) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if not _auto_worker(base,worker):
+	if not _auto_worker(base,worker,remote):
 		return result
 	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
 	for cell in _auto_cells:
@@ -535,18 +544,18 @@ func auto_jobs(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
 		return da < db or (da == db and _cell_before(a["cell"],b["cell"])))
 	return result
 
-func auto_job_access(base: int,worker: int,job: Dictionary) -> bool:
-	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
+func auto_job_access(base: int,worker: int,job: Dictionary,remote: bool = false) -> bool:
+	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker,remote) or _auto_job(base,job["cell"]) != job:
 		return false
-	return _upkeep._worker_can_plant(base,job["cell"],worker) if job["kind"] == AutoJob.PLANT else _upkeep._worker_can_tend(base,job["cell"],worker)
+	return _upkeep._worker_can_plant(base,job["cell"],worker,remote) if job["kind"] == AutoJob.PLANT else _upkeep._worker_can_tend(base,job["cell"],worker,remote)
 
 func auto_job_route(base: int,worker: int,job: Dictionary) -> Dictionary:
 	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
 		return {}
 	return AutoRoute.next_step(_site,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],job["cell"])
 
-func commit_auto_job(base: int,worker: int,job: Dictionary) -> bool:
-	if not auto_job_access(base,worker,job):
+func commit_auto_job(base: int,worker: int,job: Dictionary,remote: bool = false) -> bool:
+	if not auto_job_access(base,worker,job,remote):
 		return false
 	var cell: Vector3i = job["cell"]
 	match job["kind"]:
@@ -555,7 +564,7 @@ func commit_auto_job(base: int,worker: int,job: Dictionary) -> bool:
 				return false
 			return _record_plant(base,cell,job["seed"])
 		AutoJob.HARVEST:
-			if not _upkeep._store_worker_crop_harvest(base,cell,worker,job["seed"]):
+			if not _upkeep._store_worker_crop_harvest(base,cell,worker,job["seed"],remote):
 				return false
 			_plots.erase(cell)
 		AutoJob.WATER:
