@@ -48,7 +48,7 @@ var _worker := 0
 var _community_result: Label
 var _selection: Line2D
 var _result_until := 0
-const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_BACKSPACE,KEY_DELETE]
+const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE]
 const ORDER_TEXT := {
 	"assigned":"atribuída","inactive":"região inativa","threat":"em fuga","access":"sem acesso",
 	"capacity":"limite de cultivos","materials":"faltam insumos","planning":"buscando caminho",
@@ -781,7 +781,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		return _talk_command(key)
 	var ok: bool = false
 	match key:
-		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_BACKSPACE,KEY_DELETE:
+		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE:
 			var accepted := _community_command(key,cell)
 			if key == KEY_F6:
 				_community_result.text = ""
@@ -855,6 +855,7 @@ func _base_command(key: int) -> bool:
 		if id == 0 or not _bases.abandon(id):
 			return false
 		_agriculture.clear_auto_base(id)
+		_maintenance.clear_worker_repair(id)
 		return true
 	if key != KEY_B:
 		return false
@@ -967,6 +968,8 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 	if not _community_open or not _bases.can_access_stock(base):
 		return false
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+	if key == KEY_F12:
+		return _maintenance.toggle_worker_repair(base)
 	if key == KEY_F11:
 		var ok: bool = _agriculture.toggle_auto_cell(base,cell,Crops.SEED_IDS[_crop_index])
 		if ok:
@@ -1020,6 +1023,7 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			KEY_B: message = "Base #%d ativa. F7 seleciona um civil." % base
 			KEY_F7: message = civil + " selecionado."
 			KEY_F8: message = civil + " vinculado à base #%d." % base
+			KEY_F12: message = "Reparos autônomos: %s." % ("autorizados" if _maintenance.worker_repair_enabled(base) else "desativados")
 			KEY_F11: message = "Cultivo automático %s em (%d, %d)." % ["removido" if _agriculture.auto_cell_view(cell).is_empty() else "autorizado",cell.x,cell.y]
 			KEY_F10: message = "Ordem #%d criada para %s em (%d, %d)." % [_agriculture.planting_orders().latest(_worker)["id"],civil,cell.x,cell.y]
 			KEY_BACKSPACE: message = "Ordem cancelada para " + civil + "."
@@ -1116,6 +1120,7 @@ func _community_text() -> String:
 		return "\n".join(lines)
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
+	lines.append("F12 reparos autônomos: %s" % ("autorizados" if _maintenance.worker_repair_enabled(base) else "desativados"))
 	var bounds: Rect2i = _bases.base_view(base)["bounds"]
 	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
 	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
