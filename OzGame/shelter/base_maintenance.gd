@@ -147,6 +147,8 @@ func restore(state: Dictionary) -> bool:
 	_worker_repair_bases.clear()
 	_supply_marks.clear()
 	_supply_cargo.clear()
+	_autonomy_initialized.clear()
+	_scout_bases.clear()
 	_last_day = state["day"]
 	return true
 
@@ -759,3 +761,135 @@ func restore_supply(marks: Array,cargo: Array) -> bool:
 	_supply_marks=staged_marks
 	_supply_cargo=staged_cargo
 	return true
+
+## R7a: the first resident initializes a default autonomy preset. Explicit
+## player changes remain authoritative; joining again never resets a pause.
+const SCOUT_OUT_TICKS := 360
+const SCOUT_CYCLE_TICKS := 600
+const SCOUT_REACH := 16
+const SCOUT_OFFSET := 48
+var _autonomy_initialized: Dictionary = {}
+var _scout_bases: Dictionary = {}
+
+func autonomy_initialized(base: int) -> bool:
+	return _autonomy_initialized.has(base)
+
+func scout_enabled(base: int) -> bool:
+	return _bases!=null and _bases.base_view(base).get("claimed",false) and _scout_bases.has(base)
+
+func autonomy_status(base: int) -> String:
+	if not _bases.base_view(base).get("claimed",false):
+		return "OFF"
+	var count:=supply_mark_count(base)
+	var repair:=worker_repair_enabled(base)
+	var scout:=scout_enabled(base)
+	if count==SUPPLY_ITEMS.size() and repair and scout:
+		return "AUTO"
+	return "PARCIAL" if count>0 or repair or scout else "OFF"
+
+func _set_autonomy(base: int,enabled: bool) -> void:
+	_autonomy_initialized[base]=true
+	if enabled:
+		_worker_repair_bases[base]=true
+		_scout_bases[base]=true
+		var marks: Dictionary={}
+		for item in SUPPLY_ITEMS:
+			if Crops.supports_item(item,_seed_catalog,_varieties):
+				marks[item]=true
+		_supply_marks[base]=marks
+	else:
+		_worker_repair_bases.erase(base)
+		_scout_bases.erase(base)
+		_supply_marks.erase(base)
+
+func initialize_autonomy(base: int) -> bool:
+	if not _aligned() or not _bases.can_access_stock(base):
+		return false
+	if not _autonomy_initialized.has(base):
+		_set_autonomy(base,true)
+	return true
+
+func toggle_autonomy(base: int) -> bool:
+	if not _aligned() or not _bases.can_access_stock(base):
+		return false
+	_set_autonomy(base,autonomy_status(base)!="AUTO")
+	return true
+
+func clear_scout_base(base: int) -> void:
+	_scout_bases.erase(base)
+	# Preserve initialized state: reclaiming or adding a resident must not
+	# silently re-enable a policy that the player has just revoked.
+
+func prune_scout_bases() -> void:
+	for id in _scout_bases.keys():
+		if not _bases.base_view(id).get("claimed",false):
+			_scout_bases.erase(id)
+
+func autonomy_checkpoint() -> Dictionary:
+	var ids: Array=_autonomy_initialized.keys()
+	ids.sort()
+	var scouts: Array=[]
+	for id in ids:
+		if scout_enabled(id):
+			scouts.append(id)
+	return {"initialized":ids,"scout_bases":scouts}
+
+func restore_autonomy(initialized: Array,scouts: Array) -> bool:
+	if _bases==null or initialized.size()>Bases.MAX_BASES or scouts.size()>initialized.size():
+		return false
+	var staged: Dictionary={}
+	var previous:=0
+	for id in initialized:
+		if typeof(id)!=TYPE_INT or id<=previous or _bases.base_view(id).is_empty():
+			return false
+		staged[id]=true
+		previous=id
+	var staged_scouts: Dictionary={}
+	previous=0
+	for id in scouts:
+		if typeof(id)!=TYPE_INT or id<=previous or not staged.has(id) or not _bases.base_view(id).get("claimed",false):
+			return false
+		staged_scouts[id]=true
+		previous=id
+	_autonomy_initialized=staged
+	_scout_bases=staged_scouts
+	return true
+
+# Deterministic local scout cycles are derived from the saved clock and NPC ID.
+# No hidden source coordinates: only a geometric waypoint outside the claim.
+# Higher-priority jobs may interrupt immediately; the next cycle replans.
+func scout_route(base: int,worker: int) -> Dictionary:
+	if not scout_enabled(base) or not _forage_actor(base,worker) or not _repair_member(base,worker) or _supply_cargo.has(worker):
+		return {}
+	var territory: Rect2i=_bases.base_view(base)["bounds"]
+	var claim := RationRoute.bounds_pixels(territory)
+	var absolute: int=_clock.day_index()*Clock.TICKS_PER_DAY+_clock.tick_of_day()+worker*137
+	var cycle: int= floori(float(absolute)/SCOUT_CYCLE_TICKS)
+	var phase: int=posmod(absolute,SCOUT_CYCLE_TICKS)
+	if phase>=SCOUT_OUT_TICKS:
+		var home := ration_point(base)
+		if home.is_empty():
+			return {}
+		var route := RationRoute.next_step(_site,_bases,base,territory,_actors.actor_view(worker)["pixel"],home["pixel"],true)
+		if not route.is_empty() and route.get("status")=="walking":
+			route["mode"]="return"
+			return route
+		return {}
+	var center := claim.get_center()
+	var candidates: Array[Vector2i]=[
+		Vector2i(claim.end.x+SCOUT_OFFSET,center.y),
+		Vector2i(center.x,claim.end.y+SCOUT_OFFSET),
+		Vector2i(claim.position.x-SCOUT_OFFSET,center.y),
+		Vector2i(center.x,claim.position.y-SCOUT_OFFSET)
+	]
+	var actor: Dictionary=_actors.actor_view(worker)
+	for i in range(3):
+		var target: Vector2i=candidates[posmod(cycle+worker+i,candidates.size())]
+		if _bases.base_at(RationRoute.cell(target))!=0 or not Movement.walkable(target,0) or _site.blocked_at(target,0):
+			continue
+		var route := RationRoute.next_step(_site,_bases,base,territory,actor["pixel"],target,false,SCOUT_REACH,true)
+		if not route.is_empty():
+			route["mode"]="scout"
+			route["target"]=target
+			return route
+	return {}
