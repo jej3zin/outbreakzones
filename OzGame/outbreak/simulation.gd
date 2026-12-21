@@ -34,6 +34,8 @@ var _maintenance: RefCounted
 var _power: RefCounted
 var _agriculture: RefCounted
 var escort: RefCounted
+const Social = preload("res://living/social_state.gd")
+var social: RefCounted
 var _npc_observer: RefCounted
 var _npc_resting: Dictionary = {}
 var _npc_rest_selected: Dictionary = {}
@@ -65,6 +67,16 @@ func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted
 	regions = regional
 	controller = ai
 	return true
+
+func attach_social(model: RefCounted) -> bool:
+	if social!=null or not model is Social or _agriculture==null or not _agriculture.has_community_board() or not model.owns_runtime(clock,registry,_agriculture.planting_orders()):
+		return false
+	social=model
+	return true
+
+func _social_work(id: int,skill: int) -> void:
+	if social!=null:
+		social.record_work(id,skill)
 
 func _civilian_cycle() -> void:
 	_npc_rest_selected.clear()
@@ -278,7 +290,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 				var now: int = clock.day_index()*Clock.TICKS_PER_DAY+clock.tick_of_day()
 				if _npc_wounds != null and _npc_observer.completed_sleep(id,registry.actor_view(id),true,now):
 					_npc_wounds.recover(id,AI_INTERVAL)
-		if not _npc_observer.observe(clock,registry,completed,_remote_member if _maintenance != null and _maintenance.has_independent() else Callable()):
+		if not _npc_observer.observe(clock,registry,completed,_remote_member if _maintenance != null and _maintenance.has_independent() else Callable(),social.caution if social!=null else Callable()):
 			return false
 		_npc_resting = still_resting
 		for id in _npc_resting.keys():
@@ -291,6 +303,8 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		_npc_ration_cycle()
 		if phase % REGION_INTERVAL == 0 and _maintenance != null and _maintenance.has_independent() and _agriculture.has_community_board():
 			_remote_work_cycle()
+		if social!=null and phase%Social.SAMPLE_INTERVAL==0 and not social.sample(_npc_observer):
+			return false
 	return true
 
 # Only idle community members can forage. The same gate is used for
@@ -449,6 +463,8 @@ func _npc_medical_cycle() -> void:
 					continue
 				if _npc_wounds.treat(patient,_maintenance.consume_medical_bandage.bind(base,helper,patient,target)):
 					_npc_medical_actions[helper] = patient
+					if social!=null:
+						social.record_aid(helper,patient)
 					_npc_medical_involved[helper] = true
 					_npc_medical_involved[patient] = true
 					treated = true
@@ -514,6 +530,7 @@ func _npc_commit_repair_jobs() -> void:
 			continue
 		if _maintenance.commit_worker_repair(row["base"],row["cell"],id):
 			_npc_repair_actions[id] = row.duplicate()
+			_social_work(id,Social.Skill.REPAIR)
 
 func npc_repair_actions() -> Dictionary:
 	return _npc_repair_actions.duplicate(true)
@@ -548,6 +565,7 @@ func _npc_commit_farm_jobs() -> void:
 			continue
 		if _agriculture.commit_auto_job(row["base"],id,row["job"]):
 			_npc_farm_actions[id] = row["job"].duplicate()
+			_social_work(id,Social.Skill.FARMING)
 
 func npc_farm_actions() -> Dictionary:
 	return _npc_farm_actions.duplicate(true)
@@ -686,7 +704,7 @@ func _npc_ration_cycle() -> void:
 					debit = _maintenance.consume_worker_ration.bind(base,id,target["item"])
 				else:
 					debit = _maintenance.consume_worker_cache.bind(base,id,target["source"],target["item"])
-				if _npc_observer.consume_ration(id,target["item"],debit):
+				if _npc_observer.consume_ration(id,target["item"],debit,social.caution(id) if social!=null else -1):
 					consumed = true
 					break
 			if consumed:
@@ -713,7 +731,11 @@ func _remote_repair(base: int,id: int,reserved: Dictionary) -> bool:
 			break
 		attempts += 1
 		var cell: Vector3i = job["cell"]
-		if _maintenance.commit_worker_repair(base,cell,id,true) or _remote_step(id,_maintenance.worker_repair_route(base,id,cell,true)):
+		if _maintenance.commit_worker_repair(base,cell,id,true):
+			_social_work(id,Social.Skill.REPAIR)
+			reserved[cell] = id
+			return true
+		if _remote_step(id,_maintenance.worker_repair_route(base,id,cell,true)):
 			reserved[cell] = id
 			return true
 	return false
@@ -726,7 +748,11 @@ func _remote_farm(base: int,id: int,reserved: Dictionary) -> bool:
 		if attempts >= NPC_ROUTE_TARGET_LIMIT:
 			break
 		attempts += 1
-		if _agriculture.commit_auto_job(base,id,job,true) or _remote_step(id,_agriculture.auto_job_route(base,id,job,true)):
+		if _agriculture.commit_auto_job(base,id,job,true):
+			_social_work(id,Social.Skill.FARMING)
+			reserved[job["cell"]] = id
+			return true
+		if _remote_step(id,_agriculture.auto_job_route(base,id,job,true)):
 			reserved[job["cell"]] = id
 			return true
 	return false
@@ -761,7 +787,7 @@ func _remote_work_cycle() -> void:
 		var categories: Array = _npc_observer.ration_categories(id)
 		for category in categories:
 			var item: String = _maintenance.remote_ration(base,id,category)
-			if not item.is_empty() and _npc_observer.consume_ration(id,item,_maintenance.consume_remote_ration.bind(base,id,category,item)):
+			if not item.is_empty() and _npc_observer.consume_ration(id,item,_maintenance.consume_remote_ration.bind(base,id,category,item),social.caution(id) if social!=null else -1):
 				consumed = true
 				break
 		if consumed:
@@ -774,8 +800,11 @@ func _remote_work_cycle() -> void:
 		# A carrier returns before producing or acquiring a second unit.
 		if not _maintenance.supply_cargo(id).is_empty():
 			var target: Dictionary = _maintenance.supply_deposit_target(base,id,true)
-			if not target.is_empty() and not _maintenance.commit_supply_deposit(base,id,true):
-				_remote_step(id,_maintenance.ration_route(base,id,target,true))
+			if not target.is_empty():
+				if _maintenance.commit_supply_deposit(base,id,true):
+					_social_work(id,Social.Skill.LOGISTICS)
+				else:
+					_remote_step(id,_maintenance.ration_route(base,id,target,true))
 			continue
 		if _remote_repair(base,id,cells) or _remote_farm(base,id,cells) or _remote_supply(base,id,sources):
 			continue
@@ -991,6 +1020,7 @@ func _npc_commit_supply_jobs() -> void:
 			if _maintenance.commit_supply_deposit(row["base"],id):
 				cargo["action"]="deposit"
 				_npc_supply_actions[id]=cargo
+				_social_work(id,Social.Skill.LOGISTICS)
 		elif _maintenance.commit_supply_pickup(row["base"],id,row["target"]):
 			var cargo: Dictionary = _maintenance.supply_cargo(id)
 			cargo["action"]="pickup"

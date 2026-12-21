@@ -12,7 +12,7 @@ var _samples: Dictionary = {}
 var _intents: Dictionary = {}
 var _last_tick: int = -1
 
-func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {},coarse_member: Callable = Callable()) -> bool:
+func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {},coarse_member: Callable = Callable(),personality: Callable = Callable()) -> bool:
 	if not clock is Clock or not actors is Registry:
 		return false
 	var now: int = clock.day_index()*Clock.TICKS_PER_DAY + clock.tick_of_day()
@@ -56,9 +56,9 @@ func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {},co
 				return false
 		_samples[id] = {"pixel":pixel,"floor":actor["floor"],"active":visible}
 		var values: Vector4i = _needs.view(id)["values"]
-		# Stable temporary caution, matching C02a's identity-derived trait.
-		# True personality and resource-aware arbitration are later work.
-		var caution := 100 if id%4 == 0 else 0
+		# Shelter retains the C02a fallback; Living World uses its stable
+		# identity profile. Critical needs still outrank personality.
+		var caution: int = personality.call(id) if personality.is_valid() else (100 if id%4 == 0 else 0)
 		var threatened: bool = visible and actor["state"] == Registry.State.FLEE
 		_intents[id] = Priority.choose(values,threatened,caution,_intents.get(id,-1),true)
 	_last_tick = now
@@ -166,11 +166,11 @@ func ration_categories(id: int) -> Array[String]:
 			result.append("water")
 	return result
 
-func consume_ration(id: int,item: String,debit: Callable) -> bool:
+func consume_ration(id: int,item: String,debit: Callable,caution: int = -1) -> bool:
 	var entry: Dictionary = view(id)
 	if entry.is_empty() or entry["intent"] == Priority.Intent.FLEE:
 		return false
 	if not _needs.consume_ration(id,item,debit):
 		return false
-	_intents[id] = Priority.choose(_needs.view(id)["values"],false,100 if id%4 == 0 else 0,entry["intent"],true)
+	_intents[id] = Priority.choose(_needs.view(id)["values"],false,caution if caution>=0 else (100 if id%4 == 0 else 0),entry["intent"],true)
 	return true

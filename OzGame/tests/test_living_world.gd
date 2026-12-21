@@ -1,6 +1,9 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
-const Codec = preload("res://living/living_codec.gd")
+const Codec = preload("res://living/social_codec.gd")
+const LegacyLiving = preload("res://living/living_codec.gd")
+const Social = preload("res://living/social_state.gd")
+const Digest = preload("res://outbreak/checkpoint_codec.gd")
 const Previous = preload("res://shelter/expedition_codec.gd")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Session = preload("res://survival/session.gd")
@@ -113,12 +116,17 @@ func test_remote_work(scene: Node) -> void:
 	check(actors.sync_active(Vector2i(-4,-4)) and actors.outside_active_region(13) and actors.outside_active_region(10),"both communities remote")
 	check(not upkeep.commit_worker_repair(2,damaged,13),"local repair cannot execute remote")
 	var initial_wood: int = upkeep.stock_view(2)["counts"]["wood"]
+	var repair_before := skill_total(sim,[13,14,15],"repair")
+	var farm_before := skill_total(sim,[13,14,15],"farming")
+	var logistics_before := skill_total(sim,[10,11,12],"logistics")
 	var initial_bandages := total_material(scene,"bandage")
 	var initial_stone := total_material(scene,"stone")
 	var origin: Vector2i = actors.actor_view(10)["pixel"]
 	var initial_pack: Dictionary = survival.status_view()["pack"]
 	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"first coarse repair/logistics interval")
 	check(site.structure_view(damaged)["hp"] == 75 and upkeep.stock_view(2)["counts"]["wood"] == initial_wood-1,"one real repair, one wood and one cell reservation")
+	check(skill_total(sim,[13,14,15],"repair")==repair_before+1 and skill_total(sim,[13,14,15],"farming")==farm_before+1,"actual repair and planting learn exactly once")
+	check(skill_total(sim,[10,11,12],"logistics")==logistics_before,"movement alone learns no delivery skill")
 	var next: Vector2i = actors.actor_view(10)["pixel"]
 	check(next != origin and (next-origin).length_squared() <= 64 and site.can_step(origin,next-origin,0),"remote route makes one legal step")
 	var needs: Vector4i = sim.npc_needs_view(10)["values"]
@@ -144,12 +152,14 @@ func test_remote_work(scene: Node) -> void:
 		return
 	check(not scene.get("_bases").worker_inside(1,carrier) and not upkeep.commit_supply_deposit(1,carrier,true),"no deposit from outside home")
 	check(total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone,"cache plus cargo plus stock conserved")
+	check(skill_total(sim,[10,11,12],"logistics")==logistics_before,"pickup alone learns no delivery skill")
 	check(upkeep.supply_sources(1,carrier,{},true).is_empty() and not upkeep.commit_supply_deposit(1,carrier),"single cargo, physical path denied")
 	var saved: Dictionary = scene.capture_play_state()
 	var bytes := Codec.encode(saved,3)
 	check(not bytes.is_empty() and Codec.decode(bytes,3).get("state") == saved,"remote cargo saved by existing schema")
 	var delivery := false
 	var stock_before: int = upkeep.stock_view(1)["counts"].get(carried["item"],0)
+	var carrier_skill: int = sim.social.person(carrier)["skills"]["logistics"]
 	var intervals := 0
 	for interval in range(30):
 		intervals += 1
@@ -159,6 +169,7 @@ func test_remote_work(scene: Node) -> void:
 			delivery = true
 			break
 	check(delivery and upkeep.stock_view(1)["counts"].get(carried["item"],0) > stock_before,"physical return deposits exactly existing cargo")
+	check(sim.social.person(carrier)["skills"]["logistics"]==carrier_skill+1,"paid delivery trains once")
 	check(total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone and survival.status_view()["pack"] == initial_pack,"delivery conserves material and player pack")
 	var delivered: Dictionary = scene.capture_play_state()
 	check(scene.restore_play_state(saved),"restore in-flight remote shipment")
@@ -185,6 +196,92 @@ func test_remote_work(scene: Node) -> void:
 			local_delivered = true
 			break
 	check(local_delivered and total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone,"one shared cargo delivered locally after handoff")
+	check(sim.social.person(carrier)["skills"]["logistics"]==carrier_skill+1,"identical practice reward after active handoff")
+
+func skill_total(sim: RefCounted,ids: Array,skill: String) -> int:
+	var total := 0
+	for id in ids:
+		total+=int(sim.social.person(id)["skills"][skill])
+	return total
+
+func test_social(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var social: RefCounted = sim.social
+	var board: RefCounted = scene.get("_agriculture").planting_orders()
+	var start: Dictionary = scene.capture_play_state()
+	check(start["schema"]==30 and start["social"]["people"].size()==14 and social.person(1).is_empty(),"one social record per NPC, no duplicate player")
+	check(social.person(10)["family"]==social.person(11)["family"] and social.person(10)["family"]!=social.person(13)["family"] and social.trust(10,11)==60 and social.trust(10,13)==0,"household history without global relationship")
+	check(social.person(10)["caution"]!=social.person(11)["caution"] and social.person(10)["age"]>=18 and social.person(10)["name"]!="","deterministic distinct identities")
+	check(social.leader(1)==10 and social.leader(2)==13,"founders initially lead")
+	for kind in ["duplicate_person","foreign_person","fear_limit","xp_limit","future_tick","duplicate_link","foreign_link","self_link","foreign_leader","bad_type","degree_limit"]:
+		var bad := start.duplicate(true)
+		match kind:
+			"duplicate_person": bad["social"]["people"][1]=bad["social"]["people"][0].duplicate(true)
+			"foreign_person": bad["social"]["people"][0]["id"]=1
+			"fear_limit": bad["social"]["people"][0]["fear"]=101
+			"xp_limit": bad["social"]["people"][0]["xp"][0]=1001
+			"future_tick": bad["social"]["tick"]+=1
+			"duplicate_link": bad["social"]["links"].append(bad["social"]["links"][0].duplicate())
+			"foreign_link": bad["social"]["links"][0]["a"]=1
+			"self_link": bad["social"]["links"][0]["a"]=bad["social"]["links"][0]["b"]
+			"foreign_leader": bad["social"]["leaders"][0]["leader"]=13
+			"bad_type": bad["schema"]=30.0
+			"degree_limit":
+				bad["social"]["links"]=[]
+				for id in range(3,12):
+					bad["social"]["links"].append({"a":2,"b":id,"trust":1})
+		check(Codec.encode(bad,1).is_empty() and not scene.restore_play_state(bad) and scene.capture_play_state()==start,"reject social "+kind+" atomically")
+	var legacy := {"schema":29,"world":start["world"],"independent":start["independent"]}
+	var raw := LegacyLiving.encode(legacy,1)
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==legacy,"legacy 29 decoded without rewrite")
+	var new_raw:=Codec.encode(start,1)
+	check(LegacyLiving.decode(new_raw,1).get("status")=="incompatible","legacy reader cannot silently downgrade social state")
+	var oversized:=new_raw.slice(0,new_raw.size()-Codec.DIGEST_SIZE)
+	oversized.encode_s32(20,int(Social.MAX_LINKS)+1)
+	oversized.append_array(Digest.digest(oversized))
+	check(Codec.decode(oversized,1).get("status")=="corrupt","bounded binary link count despite valid digest")
+	var path := "user://living-social-migration-test"
+	var old_store := Store.new(path,LegacyLiving)
+	check(old_store.save(legacy).get("status")=="ok","legacy generation written")
+	var before := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))
+	var new_store := Store.new(path,Codec)
+	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
+	freeze(scene)
+	var migrated: Dictionary = scene.capture_play_state()
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema30 saves a new generation")
+	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
+	sim=scene.simulation()
+	social=sim.social
+	var actors: RefCounted = sim.registry
+	var survival: RefCounted = scene.get("_survival")
+	board=scene.get("_agriculture").planting_orders()
+	# Keep this social fixture deterministic: remove all eight outbreak NPCs;
+	# actors remain in the registry and their identity history is retained.
+	for id in range(2,10):
+		actors.mark_dead(id)
+	check(actors.apply_npc_injury_damage(11,30),"injured resident fixture")
+	check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(-2000,-2000)),"social simulation offscreen")
+	scene.get_node("Actors/Player").position=Vector2(actors.actor_view(1)["pixel"])
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.person(11)["stress"]>0,"stress reacts to own injury remotely")
+	var same: Dictionary = social.checkpoint()
+	check(social.sample(sim.get("_npc_observer")) and social.checkpoint()==same,"same-tick social sample cannot repeat")
+	check(actors.set_threat(11,true) and coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.person(11)["fear"]==5,"fear responds to actual flee state")
+	check(actors.set_threat(11,false) and coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.person(11)["fear"]==0 and social.person(11)["stress"]>0,"fear recovers independently of injury stress")
+	var trust_before: int = social.trust(13,14)+social.trust(13,15)+social.trust(14,15)
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),600),"physical contact sampling")
+	var trust_after: int = social.trust(13,14)+social.trust(13,15)+social.trust(14,15)
+	check(trust_after>trust_before and social.trust(10,13)==0,"contact builds trust only among near community peers")
+	check(actors.mark_dead(10) and social.person(10)["family"]==1 and social.leader(1)==0,"death keeps identity and vacates leadership immediately")
+	# The real scene advances the board every frame after sim.tick_survival.
+	board.advance(false)
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.leader(1) in [11,12] and social.leader(2)==13 and not board.members_at(1).has(10),"deterministic succession after founder death")
+	var leader: int = social.leader(1)
+	var saved: Dictionary = scene.capture_play_state()
+	var encoded := Codec.encode(saved,4)
+	check(not encoded.is_empty() and Codec.decode(encoded,4).get("state")==saved,"succession and relationships persist")
+	check(scene.restore_play_state(saved),"restore successor")
+	freeze(scene)
+	check(scene.simulation().social.leader(1)==leader and scene.capture_play_state()==saved,"exact continuation of successor and emotions")
 
 func _run() -> void:
 	var scene = Preview.instantiate()
@@ -296,6 +393,12 @@ func _run() -> void:
 	freeze(work_scene)
 	test_remote_work(work_scene)
 	work_scene.queue_free()
+	await process_frame
+	var social_scene=Preview.instantiate()
+	root.add_child(social_scene)
+	freeze(social_scene)
+	test_social(social_scene)
+	social_scene.queue_free()
 	await process_frame
 	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
 	if fails == 0:

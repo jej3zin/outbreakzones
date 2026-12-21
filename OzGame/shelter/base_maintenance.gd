@@ -540,13 +540,19 @@ func bind_repair_membership(check: Callable) -> bool:
 func _repair_member(id: int,worker: int) -> bool:
 	return _repair_membership.is_valid() and _repair_membership.call(worker) == id
 
-func worker_repair_access(id: int,cell: Vector3i,worker: int,remote: bool = false) -> bool:
-	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or _bases.base_at(cell) != id or not _worker_location(id,worker,remote):
-		return false
+func _repair_worker_ready(id: int,worker: int,remote: bool) -> bool:
+	return _aligned() and worker_repair_enabled(id) and _repair_member(id,worker) and _stocks.has(id) and _worker_location(id,worker,remote)
+
+func _repair_candidate(id: int,cell: Vector3i,counts: Dictionary) -> Dictionary:
+	if cell.z!=0 or _bases.base_at(cell)!=id:
+		return {}
 	var row: Dictionary = _site.structure_view(cell)
-	if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"] < Construction.REPAIR_HP:
-		return false
-	if _stocks[id].snapshot()["counts"].get(Construction.REPAIR_ITEM[row["kind"]],0) <= 0:
+	if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"]<Construction.REPAIR_HP or counts.get(Construction.REPAIR_ITEM[row["kind"]],0)<=0:
+		return {}
+	return {"cell":cell,"hp":row["hp"],"maximum":Construction.MAX_HP[row["kind"]]}
+
+func worker_repair_access(id: int,cell: Vector3i,worker: int,remote: bool = false) -> bool:
+	if not _repair_worker_ready(id,worker,remote) or _repair_candidate(id,cell,_stocks[id].snapshot()["counts"]).is_empty():
 		return false
 	return _site._can_interact(_actors.actor_view(worker),cell)
 
@@ -564,20 +570,16 @@ func commit_worker_repair(id: int,cell: Vector3i,worker: int,remote: bool = fals
 # affiliation and survival priorities before requesting or committing work.
 func worker_repair_jobs(id: int,worker: int,reserved: Dictionary,remote: bool = false) -> Array[Dictionary]:
 	var jobs: Array[Dictionary] = []
-	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or not _worker_location(id,worker,remote):
+	if not _repair_worker_ready(id,worker,remote):
 		return jobs
 	var counts: Dictionary = _stocks[id].snapshot()["counts"]
 	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
 	for cell: Vector3i in _site.snapshot():
-		if cell.z != 0 or reserved.has(cell) or _bases.base_at(cell) != id:
+		if reserved.has(cell):
 			continue
-		var row: Dictionary = _site.structure_view(cell)
-		if row.is_empty():
-			continue
-		var maximum: int = Construction.MAX_HP[row["kind"]]
-		if maximum-row["hp"] < Construction.REPAIR_HP or counts.get(Construction.REPAIR_ITEM[row["kind"]],0) <= 0:
-			continue
-		jobs.append({"cell":cell,"hp":row["hp"],"maximum":maximum})
+		var candidate := _repair_candidate(id,cell,counts)
+		if not candidate.is_empty():
+			jobs.append(candidate)
 	# Lowest relative integrity first, then distance and stable coordinates.
 	jobs.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
 		var left: int = a["hp"]*b["maximum"]
@@ -596,13 +598,9 @@ func worker_repair_jobs(id: int,worker: int,reserved: Dictionary,remote: bool = 
 const RepairRoute = preload("res://shelter/auto_farm_route.gd")
 
 func worker_repair_route(id: int,worker: int,cell: Vector3i,remote: bool = false) -> Dictionary:
-	# Re-evaluate the target and materials before every movement sample.
-	var eligible := false
-	for job in worker_repair_jobs(id,worker,{},remote):
-		if job["cell"] == cell:
-			eligible = true
-			break
-	if not eligible:
+	# Revalidate just the selected target and stock. The discovery pass
+	# already sorted candidates; no full structure scan/sort per route.
+	if not _repair_worker_ready(id,worker,remote) or _repair_candidate(id,cell,_stocks[id].snapshot()["counts"]).is_empty():
 		return {}
 	return RepairRoute.next_step(_site,_bases.base_view(id)["bounds"],_actors.actor_view(worker)["pixel"],cell,true)
 

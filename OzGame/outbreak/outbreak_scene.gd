@@ -6,7 +6,8 @@ const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
 const ShelterCodec = preload("res://shelter/expedition_codec.gd")
-const LivingCodec = preload("res://living/living_codec.gd")
+const LivingCodec = preload("res://living/social_codec.gd")
+const Social = preload("res://living/social_state.gd")
 const CommunitySeed = preload("res://living/community_seed.gd")
 var _living_world := false
 const Party = preload("res://shelter/survivor_group.gd")
@@ -151,6 +152,10 @@ func _ready() -> void:
 		return
 	if OS.get_cmdline_user_args().has("--oz-living-world"):
 		if _shelter == null or not CommunitySeed.initialize(_simulation.registry,_bases,_agriculture,_maintenance,_shelter,_survival.snapshot()["supplies"]):
+			_fail_preview()
+			return
+		var social := Social.new()
+		if not social.configure(_clock,_simulation.registry,_bases,_agriculture.planting_orders()) or not _simulation.attach_social(social):
 			_fail_preview()
 			return
 		_living_world = true
@@ -312,7 +317,7 @@ func capture_play_state() -> Dictionary:
 		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
 		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
 		var payload: Dictionary = ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture,_maintenance)
-		return LivingCodec.wrap(payload,_bases) if _living_world else payload
+		return LivingCodec.wrap(payload,_bases,_simulation.social) if _living_world else payload
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -1245,6 +1250,15 @@ func _talk_command(key: int) -> bool:
 
 func _talk_text() -> String:
 	var lines := PackedStringArray(["CONVERSA   •   Civil #%d     Tab trocar     E fechar" % _escort.contact])
+	if _living_world and _simulation.social!=null:
+		var person: Dictionary = _simulation.social.person(_escort.contact)
+		if not person.is_empty():
+			var base: int = _agriculture.planting_orders().member_base(_escort.contact)
+			lines[0]="%s (%d anos) • #%d   Tab trocar   E fechar" % [person["name"],person["age"],_escort.contact]
+			var leader_text := " • Líder" if _simulation.social.leader(base)==_escort.contact else ""
+			lines.append("Comunidade %d%s • Medo %d • Estresse %d" % [base,leader_text,person["fear"],person["stress"]])
+			var skills: Dictionary = person["skills"]
+			lines.append("Cultivo %d | Reparo %d | Logística %d | Medicina %d" % [skills["farming"],skills["repair"],skills["logistics"],skills["medicine"]])
 	if _escort.members.has(_escort.contact):
 		lines.append("2 Siga-me     3 Aguarde aqui     4 Volte à base     5 Dispensar")
 		lines.append("Estado • "+_escort.members[_escort.contact].status)

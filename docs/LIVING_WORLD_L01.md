@@ -1,6 +1,6 @@
 # 0.6.0 Living World — L01, comunidades independentes (DEV)
 
-**Estado:** L01 e L02a–c (comunidades, agricultura, reparos e logística remota inicial) funcionais; não candidata de distribuição. Desenvolvida sobre a candidata Shelter 0.5.0 (PR #138, revisão `18616cea090b68970e09420d33b1d02ec69be234`), sem merge ou mudança de versão. A arte, o mapa, os estoques iniciais e os controles continuam provisórios.
+**Estado:** L01, L02a–c e L03a (comunidades, trabalho pago e núcleo social) funcionais; não candidata de distribuição. Desenvolvida sobre a candidata Shelter 0.5.0 (PR #138, revisão `18616cea090b68970e09420d33b1d02ec69be234`), sem merge ou mudança de versão. A arte, o mapa, os estoques iniciais e os controles continuam provisórios.
 
 ## Executar
 
@@ -10,7 +10,7 @@ A partir do repositório, com Godot instalado:
 godot --path OzGame -- --oz-outbreak --oz-shelter --oz-living-world
 ```
 
-O perfil usa os controles de Shelter e salva em `user://living-world-play/v1` (F5/F9). Os cinco perfis anteriores não são convertidos nem sobrescritos. O teste automatizado é:
+O perfil usa os controles de Shelter e salva em `user://living-world-play/v1` (F5/F9). O schema 30 aceita a geração 29 sem reescrever seus bytes; somente um novo F5 publica uma geração 30. Os cinco perfis anteriores não são convertidos nem sobrescritos. Faça backup do diretório antes de testar; o leitor 29 não abre a geração 30. O teste automatizado é:
 
 ```sh
 godot --headless --fixed-fps 60 --path OzGame --script res://tests/test_living_world.gd -- --oz-outbreak --oz-shelter --oz-living-world
@@ -30,12 +30,12 @@ godot --headless --fixed-fps 60 --path OzGame --script res://tests/test_living_w
 ## Próximos marcos (ordem de dependência)
 
 1. L02a–c: transações de trabalho remoto locais ao chunk (agricultura, reparo, logística), conservação e handoff implementados. Pendentes testes prolongados de equivalência temporal, segurança, sobrevivência remota e carga máxima; rotas entre chunks e ampliação da área de construção ficam para evolução versionada (atual: 64x64 células).
-2. L03: identidade e personalidade persistentes, relações, confiança, família, sucessão, autonomia de adesão/saída, emoções e especialização, sem IA externa.
+2. L03a: identidade, personalidade, medo/estresse, prática, confiança de contato e sucessão inicial implementados. L03b: vínculos direcionais, relações com jogador, famílias dinâmicas, adesão/saída, envelhecimento, especialização e efeito das habilidades nas decisões, sem IA externa. Consulte [L03a](LIVING_WORLD_L03.md).
 3. L04: economia e trocas conservativas, logística de trânsito, migração e facções; evitar conhecer estoques ou ameaças sem fonte observada.
 4. L05: eventos regionais, infraestrutura e eras com transições causais, diplomacia, objetivos, interface provisória.
 5. L06: revisão total, testes de equivalência, limites de memória/CPU, saves, regressão, candidato 0.6.0 e pacote Linux somente após disponibilidade da toolchain e integração autorizada da 0.5.0.
 
-A produção, o reparo e o transporte de suprimentos remotos dentro do chunk estão funcionais. Ainda não há cadeia econômica regional completa, travessia autônoma remota entre chunks, sucessão/migração, comércio, facções ou diplomacia. L01/L02a–c são incrementos funcionais, não o aceite da 0.6.0. Os testes headless não substituem o teste gráfico/físico em EndeavourOS e RTX 2050.
+A produção, o reparo e o transporte de suprimentos remotos dentro do chunk estão funcionais. Ainda não há cadeia econômica regional completa, travessia autônoma remota entre chunks, migração, comércio, facções ou diplomacia. A sucessão inicial funciona, sem adesão/migração dinâmica. L01/L02a–c/L03a são incrementos funcionais, não o aceite da 0.6.0. Os testes headless não substituem o teste gráfico/físico em EndeavourOS e RTX 2050.
 
 ## Evidências iniciais
 
@@ -53,4 +53,4 @@ A produção, o reparo e o transporte de suprimentos remotos dentro do chunk est
 - Compatibilidade testada cruzando a árvore L02a `57d1c73300440b2bdb0cc6042dcd112cbcf1ce08` e a revisão L02b–c: save binário gerado pelo executável anterior, lido/restaurado no atual, igualdade exata do estado, posição antiga do assentamento e ausência da barricada preservadas; SHA-256 da fixture `d0fbd5ea94b35231ed7a2ea706597c8c9e87fdbddb4b4f6ee515239c1d4078e1`. A fixture foi temporária, não faz parte do pacote.
 - A frequência remota é de 1/10 da frequência próxima, com limites de trabalho por trabalhador/intervalo; isso limita a quantidade de rotas, não constitui medição de ganho de FPS ou benchmark de carga. Ainda não há teste físico.
 - Python scripts: 53/54; mesma falha legada de pin de versão 0.4.0 já reproduzida em 0.5.0. Não foi alterada.
-- Regressão desta árvore: **84/84 suítes Godot anteriores** (XDG separado por teste, sem erros de script), mais Living World 79/79 e smoke Living World de 180 frames headless (saída 0). CI oficial 4.7.2 para o novo commit ainda pendente.
+- Regressão desta árvore: **84/84 suítes Godot anteriores** (XDG separado por teste, sem erros de script), mais Living World 79/79 e smoke Living World de 180 frames headless (saída 0). CI oficial 4.7.2 aprovada para L02b–c, run 50889612133 (head `3b7dea4b5db1615c87f177a9af79a6f4edf11660`).
