@@ -53,6 +53,7 @@ var _npc_repair_actions: Dictionary = {}
 var _npc_supply_selected: Dictionary = {}
 var _npc_supply_reserved: Dictionary = {}
 var _npc_supply_actions: Dictionary = {}
+var _npc_scouting: Dictionary = {}
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -80,9 +81,11 @@ func _civilian_cycle() -> void:
 	_npc_supply_selected.clear()
 	_npc_supply_reserved.clear()
 	_npc_supply_actions.clear()
+	_npc_scouting.clear()
 	if _maintenance != null:
 		_maintenance.prune_worker_repair()
 		_maintenance.prune_supply_bases()
+		_maintenance.prune_scout_bases()
 	if _agriculture != null and _agriculture.auto_has_cells():
 		_agriculture.prune_auto_cells()
 	var active: Array = registry.active_ids()
@@ -131,7 +134,7 @@ func _civilian_cycle() -> void:
 				continue
 			if _npc_seek_farm_job(id):
 				continue
-			if _npc_seek_supply(id,false) or _npc_return_home(id):
+			if _npc_seek_supply(id,false) or _npc_seek_scout(id) or _npc_return_home(id):
 				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
@@ -885,3 +888,21 @@ func _npc_commit_supply_jobs() -> void:
 
 func npc_supply_actions() -> Dictionary:
 	return _npc_supply_actions.duplicate(true)
+
+func _npc_seek_scout(id: int) -> bool:
+	if _maintenance==null:
+		return false
+	var base := _npc_forage_base(id)
+	if base==0 or not _maintenance.scout_enabled(base) or not _npc_farm_ready(id):
+		return false
+	var route: Dictionary=_maintenance.scout_route(base,id)
+	if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
+		_npc_scouting[id]=route["mode"]
+		return true
+	if route.get("status")=="access" and route.get("mode")=="scout":
+		_npc_scouting[id]="observe"
+		return true
+	return false
+
+func npc_scouting(id: int) -> String:
+	return _npc_scouting.get(id,"")
