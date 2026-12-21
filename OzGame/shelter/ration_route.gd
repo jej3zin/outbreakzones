@@ -20,19 +20,19 @@ static func _allowed(point: Vector2i,limit: Rect2i,bases: RefCounted,base: int) 
 	var owner: int = bases.base_at(cell(point))
 	return owner == 0 or owner == base
 
-static func _goal(site: RefCounted,pixel: Vector2i,target: Vector2i,claim: Rect2i,inside: bool,reach: int) -> bool:
-	return (not inside or claim.has_point(pixel)) and (pixel-target).length_squared() <= reach*reach and site.can_sense(pixel,0,target,0,reach)
+static func _goal(site: RefCounted,pixel: Vector2i,target: Vector2i,claim: Rect2i,inside: bool,reach: int,outside: bool) -> bool:
+	return (not inside or claim.has_point(pixel)) and (not outside or not claim.has_point(pixel)) and (pixel-target).length_squared() <= reach*reach and site.can_sense(pixel,0,target,0,reach)
 
 static func _heuristic(pixel: Vector2i,target: Vector2i,reach: int) -> int:
 	var d := target-pixel
 	return maxi(0,absi(d.x)+absi(d.y)-reach)
 
-static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,origin: Vector2i,target: Vector2i,inside: bool,reach: int = ACCESS) -> Dictionary:
+static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,origin: Vector2i,target: Vector2i,inside: bool,reach: int = ACCESS,outside: bool = false) -> Dictionary:
 	var claim := bounds_pixels(territory)
 	var limit := claim.grow(FORAGE_MARGIN)
-	if reach < 0 or reach > ACCESS or not _allowed(origin,limit,bases,base) or not _allowed(target,limit,bases,base):
+	if (inside and outside) or reach < 0 or reach > ACCESS or not _allowed(origin,limit,bases,base) or not _allowed(target,limit,bases,base):
 		return {}
-	if _goal(site,origin,target,claim,inside,reach):
+	if _goal(site,origin,target,claim,inside,reach,outside):
 		return {"status":"access"}
 	# When in a clear line, try a legal step reducing distance first.
 	if site.can_sense(origin,0,target,0,256):
@@ -65,7 +65,7 @@ static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Re
 		var point: Vector2i = open[best]
 		open.remove_at(best)
 		closed[point] = true
-		if _goal(site,point,target,claim,inside,reach):
+		if _goal(site,point,target,claim,inside,reach,outside):
 			while parent[point] != origin:
 				point = parent[point]
 			return {"status":"walking","delta":point-origin}
