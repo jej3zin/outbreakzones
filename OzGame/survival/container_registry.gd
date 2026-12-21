@@ -314,3 +314,47 @@ func consume_npc_bandage(worker: int,source: int) -> bool:
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],row["floor"],ACCESS_RANGE):
 		return false
 	return row["inventory"].apply({"bandage":-1})
+
+## R6c: only shelf-stable items can enter a one-unit NPC cargo record.
+## Perishable lots are excluded until carriers participate in thermal settlement.
+const COMMUNITY_ITEMS: Array[String] = ["water","food","bandage","wood","stone","scrap","cloth","seed","seed_carrot","seed_corn"]
+
+func npc_supply_source_exists(source: int) -> bool:
+	return _sealed and _containers.has(source) and _containers[source]["floor"]==0
+
+func npc_supply_sources(worker: int,items: Array[String]) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed or worker == _owner or worker not in _registry.active_ids() or items.is_empty():
+		return result
+	var actor: Dictionary = _registry.actor_view(worker)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return result
+	var origin: Vector2i = actor["pixel"]
+	for id in _containers:
+		var row: Dictionary = _containers[id]
+		if row["floor"] != 0 or origin.distance_squared_to(row["pixel"]) > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE or not _registry.can_sense(origin,0,row["pixel"],0,NPC_DISCOVERY_RANGE):
+			continue
+		var counts: Dictionary = row["inventory"].snapshot()["counts"]
+		for item in items:
+			if item in COMMUNITY_ITEMS and counts.get(item,0)>0:
+				result.append({"source":id,"pixel":row["pixel"],"item":item})
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var ia: int = items.find(a["item"])
+		var ib: int = items.find(b["item"])
+		if ia != ib:
+			return ia < ib
+		var da: int = origin.distance_squared_to(a["pixel"])
+		var db: int = origin.distance_squared_to(b["pixel"])
+		return da < db or (da == db and a["source"] < b["source"]))
+	return result
+
+# Internal authority, after maintenance verifies the resident, policy,
+# territorial permission, single cargo slot and destination capacity.
+func take_npc_supply(worker: int, source: int, item: String) -> bool:
+	if not npc_supply_source_exists(source) or item not in COMMUNITY_ITEMS or worker == _owner or worker not in _registry.active_ids():
+		return false
+	var actor: Dictionary = _registry.actor_view(worker)
+	var row: Dictionary = _containers[source]
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],0,ACCESS_RANGE):
+		return false
+	return row["inventory"].apply({item:-1})
