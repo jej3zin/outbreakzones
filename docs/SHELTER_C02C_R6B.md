@@ -40,3 +40,17 @@ bash scripts/accept_npc_c02c_r6b_linux.sh --play
 ## Limitações
 
 Sem homologação gráfica/física no hardware do proprietário; sem benchmark comparativo. Somente térreo e região ativa; sem construção autônoma, profissões/especializações, transporte de materiais ou abastecimento comunitário externo. A PR é DEV/draft e não deve ser integrada antes da autorização e homologação.
+
+## Cenário visual preparado (homologação rápida)
+
+Para evitar esperar desgaste ou ataques, execute:
+
+```bash
+bash scripts/play_npc_c02c_r6b_demo_linux.sh
+```
+
+O cenário separado cria uma base com um residente vinculado, a barricada-alvo marcada em amarelo com 30/100 HP e três madeiras no estoque. F12 começa OFF; pressione F6, F12 e observe o NPC andar até a estrutura. O painel de teste exibe HP e madeira em tempo real. Esperado: 30 → 55 → 80 HP; 3 → 2 → 1 madeira (os 20 HP restantes são inferiores à unidade mínima de reparo). F9 carrega o checkpoint inicial; não use F5 se quiser preservar esse ponto de retorno. Outra barricada com 80 HP não precisa de reparo. Use o lançador normal para iniciar o jogo sem a fixture.
+
+- Script próprio de teste, sem alterações nas regras de produção e com XDG e checkpoint isolados.
+- Godot 4.8 stable: 17 verificações PASS no probe, incluindo preparação, F12 desligado/ligado, reparos físicos, débito e F9. Importação e sintaxe do lançador PASS.
+- A sessão gráfica física permanece pendente; o probe pode ser repetido com `--probe`.
