@@ -145,6 +145,8 @@ func restore(state: Dictionary) -> bool:
 		previous = id
 	_stocks = candidate
 	_worker_repair_bases.clear()
+	_supply_marks.clear()
+	_supply_cargo.clear()
 	_last_day = state["day"]
 	return true
 
@@ -582,4 +584,178 @@ func restore_repair_bases(ids: Array) -> bool:
 		candidate[id] = true
 		previous = id
 	_worker_repair_bases = candidate
+	return true
+
+## R6c: explicit stock targets, one shelf-stable unit physically carried per NPC.
+## Policy and cargo are stored separately from the unchanged H05c stock schema.
+const SUPPLY_ITEMS = Containers.COMMUNITY_ITEMS
+const SUPPLY_TARGETS := {"water":4,"food":4,"bandage":2,"wood":4,"stone":4,"scrap":3,"cloth":2,"seed":3,"seed_carrot":3,"seed_corn":3}
+var _supply_marks: Dictionary = {}
+var _supply_cargo: Dictionary = {}
+
+func supply_enabled(base: int,item: String) -> bool:
+	return _bases != null and _bases.base_view(base).get("claimed",false) and _supply_marks.get(base,{}).has(item)
+
+func supply_mark_count(base: int) -> int:
+	return _supply_marks.get(base,{}).size() if _bases != null and _bases.base_view(base).get("claimed",false) else 0
+
+func toggle_supply(base: int,item: String) -> bool:
+	if not _aligned() or not _bases.can_access_stock(base) or item not in SUPPLY_ITEMS or not Crops.supports_item(item,_seed_catalog,_varieties):
+		return false
+	var marks: Dictionary = _supply_marks.get(base,{})
+	if marks.has(item):
+		marks.erase(item)
+	else:
+		marks[item]=true
+	if marks.is_empty():
+		_supply_marks.erase(base)
+	else:
+		_supply_marks[base]=marks
+	return true
+
+func clear_supply_base(base: int) -> void:
+	_supply_marks.erase(base)
+
+func prune_supply_bases() -> void:
+	for base in _supply_marks.keys():
+		if not _bases.base_view(base).get("claimed",false):
+			_supply_marks.erase(base)
+
+func supply_cargo(worker: int) -> Dictionary:
+	return _supply_cargo.get(worker,{}).duplicate(true)
+
+func _cargo_live(worker: int) -> bool:
+	return _actors.actor_view(worker).get("state",-1) in [Registry.State.ROUTINE,Registry.State.FLEE]
+
+func _incoming_supply(base: int) -> Dictionary:
+	var incoming := {}
+	for worker in _supply_cargo:
+		var row: Dictionary = _supply_cargo[worker]
+		if row["base"]==base and _cargo_live(worker):
+			var item: String = row["item"]
+			incoming[item]=incoming.get(item,0)+1
+	return incoming
+
+func supply_in_transit(base: int) -> int:
+	var count := 0
+	for value in _incoming_supply(base).values():
+		count += int(value)
+	return count
+
+func _supply_need(base: int,item: String) -> bool:
+	if not supply_enabled(base,item):
+		return false
+	var stock: RefCounted = _stocks.get(base)
+	if stock == null:
+		stock = _new_stock()
+	var incoming := _incoming_supply(base)
+	if stock.quantity(item)+incoming.get(item,0)>=SUPPLY_TARGETS[item]:
+		return false
+	incoming[item]=incoming.get(item,0)+1
+	return not stock._candidate(incoming).is_empty()
+
+func supply_sources(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _forage_actor(base,worker) or not _repair_member(base,worker) or _supply_cargo.has(worker) or supply_mark_count(base)==0:
+		return result
+	var items: Array[String] = []
+	for item in SUPPLY_ITEMS:
+		if _supply_need(base,item):
+			items.append(item)
+	if items.is_empty():
+		return result
+	var limit := RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+	for row in _supplies.npc_supply_sources(worker,items):
+		if reserved.has(row["source"]) or not limit.has_point(row["pixel"]) or _bases.base_at(RationRoute.cell(row["pixel"]))!=0:
+			continue
+		result.append(row)
+	return result
+
+func supply_pickup_route(base: int,worker: int,target: Dictionary) -> Dictionary:
+	if target not in supply_sources(base,worker,{}):
+		return {}
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],false,RationRoute.ACCESS,true)
+
+func commit_supply_pickup(base: int,worker: int,target: Dictionary) -> bool:
+	if target not in supply_sources(base,worker,{}) or _bases.worker_inside(base,worker):
+		return false
+	# Debit exactly one source unit; assignment is synchronous and infallible.
+	if not _supplies.take_npc_supply(worker,target["source"],target["item"]):
+		return false
+	_supply_cargo[worker]={"worker":worker,"base":base,"source":target["source"],"item":target["item"]}
+	return true
+
+func supply_deposit_target(base: int,worker: int) -> Dictionary:
+	var row := supply_cargo(worker)
+	if row.is_empty() or row["base"]!=base or not _forage_actor(base,worker) or not _repair_member(base,worker):
+		return {}
+	var stock: RefCounted = _stocks.get(base)
+	if stock != null and stock._candidate({row["item"]:1}).is_empty():
+		return {}
+	var point := ration_point(base)
+	return {} if point.is_empty() else {"source":0,"pixel":point["pixel"]}
+
+func commit_supply_deposit(base: int,worker: int) -> bool:
+	var target := supply_deposit_target(base,worker)
+	if target.is_empty() or not _bases.worker_inside(base,worker) or not _actors.can_sense(_actors.actor_view(worker)["pixel"],0,target["pixel"],0,RationRoute.ACCESS):
+		return false
+	var item: String = _supply_cargo[worker]["item"]
+	var stock: RefCounted = _stocks.get(base)
+	if stock == null:
+		stock = _new_stock()
+	# A full destination leaves the physical cargo with the carrier.
+	if not stock.apply({item:1}):
+		return false
+	_stocks[base]=stock
+	_supply_cargo.erase(worker)
+	return true
+
+func supply_checkpoint() -> Dictionary:
+	var marks: Array = []
+	var bases: Array = _supply_marks.keys()
+	bases.sort()
+	for base in bases:
+		for item in SUPPLY_ITEMS:
+			if supply_enabled(base,item):
+				marks.append({"base":base,"item":item})
+	var cargo: Array = []
+	var ids: Array = _supply_cargo.keys()
+	ids.sort()
+	for worker in ids:
+		cargo.append(supply_cargo(worker))
+	return {"marks":marks,"cargo":cargo}
+
+func restore_supply(marks: Array,cargo: Array) -> bool:
+	if _bases==null or marks.size()>Bases.MAX_BASES*SUPPLY_ITEMS.size() or cargo.size()>Registry.MAX_ENTITIES-1:
+		return false
+	var staged_marks := {}
+	var last_base := 0
+	var last_item := -1
+	for row in marks:
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=2 or typeof(row.get("base"))!=TYPE_INT or typeof(row.get("item"))!=TYPE_STRING:
+			return false
+		var base: int = row["base"]
+		var item: String = row["item"]
+		var index: int = SUPPLY_ITEMS.find(item)
+		if index<0 or not Crops.supports_item(item,_seed_catalog,_varieties) or not _bases.base_view(base).get("claimed",false) or base<last_base or (base==last_base and index<=last_item):
+			return false
+		var entries: Dictionary = staged_marks.get(base,{})
+		entries[item]=true
+		staged_marks[base]=entries
+		last_base=base
+		last_item=index
+	var staged_cargo := {}
+	var prior: int = _actors.player_id()
+	for row in cargo:
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=4 or typeof(row.get("worker"))!=TYPE_INT or typeof(row.get("base"))!=TYPE_INT or typeof(row.get("source"))!=TYPE_INT or typeof(row.get("item"))!=TYPE_STRING:
+			return false
+		var worker: int = row["worker"]
+		if worker<=prior or _actors.actor_view(worker).is_empty() or _bases.base_view(row["base"]).is_empty() or not _supplies.npc_supply_source_exists(row["source"]) or row["item"] not in SUPPLY_ITEMS or not Crops.supports_item(row["item"],_seed_catalog,_varieties):
+			return false
+		# A dead, transformed or reassigned carrier keeps its inaccessible
+		# cargo; no remote return, duplication or credit after abandonment.
+		staged_cargo[worker]=row.duplicate()
+		prior=worker
+	_supply_marks=staged_marks
+	_supply_cargo=staged_cargo
 	return true
