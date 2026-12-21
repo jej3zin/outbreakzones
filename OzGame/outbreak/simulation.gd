@@ -289,6 +289,8 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		_npc_commit_farm_jobs()
 		_npc_commit_supply_jobs()
 		_npc_ration_cycle()
+		if phase % REGION_INTERVAL == 0 and _maintenance != null and _maintenance.has_independent() and _agriculture.has_community_board():
+			_remote_ration_cycle()
 	return true
 
 # Only idle community members can forage. The same gate is used for
@@ -688,6 +690,26 @@ func _npc_ration_cycle() -> void:
 					consumed = true
 					break
 			if consumed:
+				break
+
+# Existing observation advances physiology once for everyone. The remote
+# path only settles paid actions; it never advances life/clock a second time.
+func _remote_ration_cycle() -> void:
+	var board: RefCounted = _agriculture.planting_orders()
+	for id in registry.all_ids():
+		if not registry.outside_active_region(id):
+			continue
+		var base := _npc_forage_base(id)
+		if base == 0 or board.busy(id):
+			continue
+		var actor: Dictionary = registry.actor_view(id)
+		# Regional counts were refreshed in this same interval. Coarse
+		# work skips dangerous regions rather than inventing safe routes.
+		if regions.region(actor["chunk"]).get("transformed",1) != 0:
+			continue
+		for category in _npc_observer.ration_categories(id):
+			var item: String = _maintenance.remote_ration(base,id,category)
+			if not item.is_empty() and _npc_observer.consume_ration(id,item,_maintenance.consume_remote_ration.bind(base,id,category,item)):
 				break
 
 func groups() -> Array:

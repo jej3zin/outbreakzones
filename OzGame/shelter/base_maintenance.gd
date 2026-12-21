@@ -56,6 +56,25 @@ func stock_view(id: int) -> Dictionary:
 		return _stocks[id].snapshot()
 	return _new_stock().snapshot()
 
+# Finite scenario endowment. A generation slot cannot be replayed on load.
+func initialize_independent(base: int) -> bool:
+	if not _aligned() or not _bases.is_independent(base) or _stocks.has(base) or _autonomy_initialized.has(base):
+		return false
+	var stock := _new_stock()
+	if not stock.apply({"water":12,"food":12,"wood":4,"seed":3}):
+		return false
+	if not _bases.take_generation_slot(base):
+		return false
+	_stocks[base] = stock
+	_set_autonomy(base,true)
+	return true
+
+func has_independent() -> bool:
+	return _bases != null and _bases.has_independent()
+
+func player_may_modify(cell: Variant) -> bool:
+	return _bases.player_may_modify(cell)
+
 func transfer(id: int, item: String, amount: Variant, deposit_to_base: Variant) -> bool:
 	if not Crops.supports_item(item,_seed_catalog,_varieties) or not _aligned() or typeof(deposit_to_base) != TYPE_BOOL or not _bases.can_access_stock(id):
 		return false
@@ -368,6 +387,21 @@ func consume_worker_ration(base: int,worker: int,item: String) -> bool:
 	if point.is_empty() or not _actors.can_sense(_actors.actor_view(worker)["pixel"],0,point["pixel"],0,RationRoute.ACCESS):
 		return false
 	return Rations.can_take(stock_view(base),item) and _debit(base,{item:1})
+
+# Coarse work is conservative: only physically-at-home, genuinely outside
+# the streamed region, with the same membership, inventory and ration recipe.
+func remote_ration(base: int,worker: int,category: String) -> String:
+	if not _aligned() or not _bases.is_independent(base) or not _repair_member(base,worker) or not _actors.outside_active_region(worker) or not _bases.worker_inside(base,worker):
+		return ""
+	if not _stocks.has(base):
+		return ""
+	var point := ration_point(base)
+	if point.is_empty() or not _actors.can_sense(_actors.actor_view(worker)["pixel"],0,point["pixel"],0,RationRoute.ACCESS):
+		return ""
+	return Rations.select(stock_view(base),category)
+
+func consume_remote_ration(base: int,worker: int,category: String,item: String) -> bool:
+	return not item.is_empty() and remote_ration(base,worker,category) == item and _debit(base,{item:1})
 
 func consume_worker_cache(base: int,worker: int,source: int,item: String) -> bool:
 	if not _forage_actor(base,worker):

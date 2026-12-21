@@ -60,6 +60,13 @@ func enroll(base: int, worker: int) -> bool:
 	_members[worker] = base
 	return true
 
+# Initial independent membership shares exactly the same board as player groups.
+func enroll_independent(base: int,worker: int) -> bool:
+	if not _bases.is_independent(base) or not _bases.worker_inside(base,worker) or _members.has(worker):
+		return false
+	_members[worker] = base
+	return true
+
 func leave(worker: int) -> bool:
 	if not _members.erase(worker):
 		return false
