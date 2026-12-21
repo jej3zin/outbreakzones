@@ -11,7 +11,7 @@ var _samples: Dictionary = {}
 var _intents: Dictionary = {}
 var _last_tick: int = -1
 
-func observe(clock: RefCounted, actors: RefCounted) -> bool:
+func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {}) -> bool:
 	if not clock is Clock or not actors is Registry:
 		return false
 	var now: int = clock.day_index()*Clock.TICKS_PER_DAY + clock.tick_of_day()
@@ -41,6 +41,10 @@ func observe(clock: RefCounted, actors: RefCounted) -> bool:
 			# metabolism, never sleep/recovery of energy.
 			var moved: bool = visible and prior["active"] and prior["pixel"] != pixel and prior["floor"] == actor["floor"]
 			var activity: int = P.Activity.WALK if moved else P.Activity.REST
+			# Credit only a complete, stationary, continuously approved
+			# active sleep interval. No coarse/offscreen or first-sample credit.
+			if sleeping.has(id) and visible and prior["active"] and prior["pixel"] == pixel and prior["floor"] == actor["floor"] and actor["state"] == Registry.State.ROUTINE and now-_last_tick == 6:
+				activity = P.Activity.SLEEP
 			if not _needs.advance(id,now,activity):
 				return false
 		_samples[id] = {"pixel":pixel,"floor":actor["floor"],"active":visible}

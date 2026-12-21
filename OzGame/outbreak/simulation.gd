@@ -1,6 +1,7 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
 const NpcObserver = preload("res://survival/npc_observer.gd")
+const RestPolicy = preload("res://shelter/npc_rest_policy.gd")
 const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
@@ -31,6 +32,9 @@ var _power: RefCounted
 var _agriculture: RefCounted
 var escort: RefCounted
 var _npc_observer: RefCounted
+var _npc_resting: Dictionary = {}
+var _npc_rest_selected: Dictionary = {}
+var _npc_rest_used: bool = false
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -44,6 +48,7 @@ func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted
 	return true
 
 func _civilian_cycle() -> void:
+	_npc_rest_selected.clear()
 	var active: Array = registry.active_ids()
 	var views: Dictionary = {}
 	for id in active:
@@ -69,10 +74,13 @@ func _civilian_cycle() -> void:
 				nearest = other
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
-			registry.steer(id, views[nearest]["pixel"])
+			if not _npc_seek_threat_cover(id,views):
+				registry.steer(id, views[nearest]["pixel"])
 		elif escort != null and (escort.members.has(id) or escort.contact == id):
 			continue
 		elif actor["floor"] == 0:
+			if _npc_seek_rest(id):
+				continue
 			if _npc_seek_ration(id):
 				continue
 			var chunk: Vector2i = actor["chunk"]
@@ -190,8 +198,18 @@ func _after_clock_tick(center: Vector2i) -> bool:
 	if phase % REGION_INTERVAL == 0:
 		regions.refresh()
 	if _npc_observer != null and phase % AI_INTERVAL == 0:
-		if not _npc_observer.observe(clock,registry):
+		var still_resting := _npc_validate_rest_selection()
+		var completed: Dictionary = {}
+		for id in still_resting:
+			if _npc_resting.has(id):
+				completed[id] = true
+		if not _npc_observer.observe(clock,registry,completed):
 			return false
+		_npc_resting = still_resting
+		for id in _npc_resting.keys():
+			var entry: Dictionary = _npc_observer.view(id)
+			if entry.is_empty() or not RestPolicy.wants_rest(entry["values"],true):
+				_npc_resting.erase(id)
 		_npc_ration_cycle()
 	return true
 
@@ -204,6 +222,82 @@ func _npc_forage_base(id: int) -> int:
 	if board.busy(id) or (escort != null and (escort.members.has(id) or escort.contact == id)):
 		return 0
 	return board.member_base(id)
+
+func _npc_seek_threat_cover(id: int,views: Dictionary) -> bool:
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var route: Dictionary = _maintenance.rest_route(base,id,true)
+	if route.get("status") != "walking":
+		return false
+	var origin: Vector2i = registry.actor_view(id)["pixel"]
+	var destination: Vector2i = origin + route["delta"]
+	# Never move closer to a currently perceived threat in order to enter
+	# a shelter. Fallback remains the existing immediate flee behavior.
+	for other in views:
+		var target: Dictionary = views[other]
+		var pixel: Vector2i = target["pixel"]
+		if target["state"] == Registry.State.TRANSFORMED and registry.can_sense(origin,0,pixel,target["floor"],FLEE_RANGE) and (destination-pixel).length_squared() < (origin-pixel).length_squared():
+			return false
+	return registry.move_step(id,route["delta"])
+
+func _npc_seek_rest(id: int) -> bool:
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var entry: Dictionary = _npc_observer.view(id)
+	if entry.is_empty() or not RestPolicy.wants_rest(entry["values"],_npc_resting.has(id)) or not _npc_resource_safe(id):
+		return false
+	if _maintenance.rest_covered(base,id):
+		_npc_rest_selected[id] = registry.actor_view(id)["health"]
+		return true
+	var route: Dictionary = _maintenance.rest_route(base,id,false)
+	return route.get("status") == "walking" and registry.move_step(id,route["delta"])
+
+func _npc_validate_rest_selection() -> Dictionary:
+	var selected := {}
+	for id in _npc_rest_selected:
+		var base := _npc_forage_base(id)
+		if base == 0 or not _npc_resource_safe(id) or not _maintenance.rest_covered(base,id) or registry.actor_view(id)["health"] != _npc_rest_selected[id]:
+			continue
+		selected[id] = true
+		_npc_rest_used = true
+	return selected
+
+func npc_is_resting(id: int) -> bool:
+	return _npc_resting.has(id)
+
+func npc_rest_used() -> bool:
+	return _npc_rest_used
+
+func npc_rest_ids() -> Array[int]:
+	var result: Array[int] = []
+	for id in _npc_resting:
+		var actor: Dictionary = registry.actor_view(id)
+		if not actor.is_empty() and actor["state"] in [Registry.State.ROUTINE,Registry.State.FLEE]:
+			result.append(id)
+	result.sort()
+	return result
+
+func restore_npc_rest(ids: Array) -> bool:
+	if _npc_observer == null or ids.size() > Registry.MAX_ENTITIES:
+		return false
+	var sampled: Dictionary = {}
+	for row in _npc_observer.checkpoint(registry).get("records",[]):
+		sampled[row["id"]] = row
+	var candidate := {}
+	var previous: int = 0
+	for id in ids:
+		if typeof(id) != TYPE_INT or id <= previous or not sampled.has(id):
+			return false
+		var row: Dictionary = sampled[id]
+		if row["tick"] < 0 or not row["active"] or not RestPolicy.covered(row["pixel"],row["floor"]) or not RestPolicy.wants_rest(Vector4i(row["hunger"],row["thirst"],row["energy"],row["stamina"]),true):
+			return false
+		candidate[id] = true
+		previous = id
+	_npc_resting = candidate
+	_npc_rest_used = true
+	return true
 
 func _npc_seek_ration(id: int) -> bool:
 	var base := _npc_forage_base(id)
@@ -242,7 +336,7 @@ func _npc_resource_safe(id: int) -> bool:
 func _npc_ration_cycle() -> void:
 	for id in registry.active_ids():
 		var base := _npc_forage_base(id)
-		if base == 0:
+		if base == 0 or _npc_resting.has(id):
 			continue
 		var categories: Array = _npc_observer.ration_categories(id)
 		if categories.is_empty() or not _npc_resource_safe(id):

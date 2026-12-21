@@ -343,3 +343,28 @@ func consume_worker_cache(base: int,worker: int,source: int,item: String) -> boo
 		if row["source"] == source and row["item"] == item:
 			return _supplies.consume_npc_ration(worker,source,item)
 	return false
+
+const RestPolicy = preload("res://shelter/npc_rest_policy.gd")
+
+func rest_covered(base: int,worker: int) -> bool:
+	if not _forage_actor(base,worker):
+		return false
+	var actor: Dictionary = _actors.actor_view(worker)
+	return RestPolicy.covered(actor["pixel"],actor["floor"]) and not _site.blocked_at(actor["pixel"],actor["floor"])
+
+func rest_route(base: int,worker: int,threat: bool) -> Dictionary:
+	# Fleeing residents may seek physical cover, but are never eligible to
+	# sleep or consume while fleeing. Check the same territory independently.
+	if not _aligned() or worker == _actors.player_id() or worker not in _actors.active_ids():
+		return {}
+	var claim: Dictionary = _bases.base_view(base)
+	var actor: Dictionary = _actors.actor_view(worker)
+	if not claim.get("claimed",false) or actor.is_empty() or actor["floor"] != 0 or actor["state"] not in [Registry.State.ROUTINE,Registry.State.FLEE]:
+		return {}
+	if (actor["state"] == Registry.State.FLEE) != threat:
+		return {}
+	var bounds: Rect2i = claim["bounds"]
+	var target := RestPolicy.cover_target(_site,_bases,base,bounds,actor["pixel"],threat)
+	if target.is_empty():
+		return {}
+	return RationRoute.next_step(_site,_bases,base,bounds,actor["pixel"],target["pixel"],false,RestPolicy.WAYPOINT_REACH)
