@@ -514,3 +514,16 @@ func worker_repair_jobs(id: int,worker: int,reserved: Dictionary) -> Array[Dicti
 		var cb: Vector3i = b["cell"]
 		return ca.y < cb.y or (ca.y == cb.y and ca.x < cb.x))
 	return jobs
+
+const RepairRoute = preload("res://shelter/auto_farm_route.gd")
+
+func worker_repair_route(id: int,worker: int,cell: Vector3i) -> Dictionary:
+	# Re-evaluate the target and materials before every movement sample.
+	var eligible := false
+	for job in worker_repair_jobs(id,worker,{}):
+		if job["cell"] == cell:
+			eligible = true
+			break
+	if not eligible:
+		return {}
+	return RepairRoute.next_step(_site,_bases.base_view(id)["bounds"],_actors.actor_view(worker)["pixel"],cell,true)
