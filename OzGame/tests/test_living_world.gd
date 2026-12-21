@@ -9,6 +9,7 @@ const Priority = preload("res://survival/npc_priority.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Crops = preload("res://shelter/crop_catalog.gd")
 const Farm = preload("res://shelter/base_agriculture.gd")
+const Placement = preload("res://shelter/placement.gd")
 var checks := 0
 var fails := 0
 
@@ -82,6 +83,108 @@ func test_farming(scene: Node) -> void:
 	check(scene.restore_play_state(checkpoint),"resume crop from checkpoint")
 	freeze(scene)
 	check(scene.capture_play_state() == checkpoint,"exact offscreen crop reload")
+
+func total_material(scene: Node,item: String) -> int:
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var total := 0
+	for row in scene.get("_survival").snapshot()["supplies"]["containers"]:
+		total += int(row["inventory"]["counts"].get(item,0))
+	for base in [1,2]:
+		total += int(upkeep.stock_view(base)["counts"].get(item,0))
+	for row in upkeep.supply_checkpoint()["cargo"]:
+		total += int(row["item"] == item)
+	return total
+
+func test_remote_work(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var actors: RefCounted = sim.registry
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var survival: RefCounted = scene.get("_survival")
+	var site: RefCounted = scene.get("_shelter")
+	var damaged := Vector3i(27,20,0)
+	# Remove outbreak hazards in this controlled economy fixture, without
+	# granting inventory, altering a claim, or constructing a free crop.
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	check(site.structure_view(damaged).get("hp",0) == 50,"finite damaged scenario barricade")
+	check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(-2000,-2000)),"travel outside both work regions")
+	scene.get_node("Actors/Player").position = Vector2(actors.actor_view(1)["pixel"])
+	check(actors.sync_active(Vector2i(-4,-4)) and actors.outside_active_region(13) and actors.outside_active_region(10),"both communities remote")
+	check(not upkeep.commit_worker_repair(2,damaged,13),"local repair cannot execute remote")
+	var initial_wood: int = upkeep.stock_view(2)["counts"]["wood"]
+	var initial_bandages := total_material(scene,"bandage")
+	var initial_stone := total_material(scene,"stone")
+	var origin: Vector2i = actors.actor_view(10)["pixel"]
+	var initial_pack: Dictionary = survival.status_view()["pack"]
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"first coarse repair/logistics interval")
+	check(site.structure_view(damaged)["hp"] == 75 and upkeep.stock_view(2)["counts"]["wood"] == initial_wood-1,"one real repair, one wood and one cell reservation")
+	var next: Vector2i = actors.actor_view(10)["pixel"]
+	check(next != origin and (next-origin).length_squared() <= 64 and site.can_step(origin,next-origin,0),"remote route makes one legal step")
+	var needs: Vector4i = sim.npc_needs_view(10)["values"]
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),6) and sim.npc_needs_view(10)["values"] == P.advance(needs.x,needs.y,needs.z,needs.w,6,P.Activity.WALK),"remote step uses same walking physiology")
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),54),"next coarse interval")
+	check(site.structure_view(damaged)["hp"] == 100 and upkeep.stock_view(2)["counts"]["wood"] == initial_wood-2 and not upkeep.commit_worker_repair(2,damaged,13,true),"full repair has no further debit")
+	var carried := {}
+	var carrier := 0
+	var steps_ok := true
+	for interval in range(30):
+		if not coarse_ticks(sim,survival,Vector2i(-4,-4),60):
+			steps_ok = false
+			break
+		for id in [10,11,12]:
+			if not upkeep.supply_cargo(id).is_empty():
+				carrier = id
+				carried = upkeep.supply_cargo(id)
+				break
+		if carrier != 0:
+			break
+	check(steps_ok and carrier != 0,"coarse worker physically picks up a finite cache")
+	if carrier == 0:
+		return
+	check(not scene.get("_bases").worker_inside(1,carrier) and not upkeep.commit_supply_deposit(1,carrier,true),"no deposit from outside home")
+	check(total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone,"cache plus cargo plus stock conserved")
+	check(upkeep.supply_sources(1,carrier,{},true).is_empty() and not upkeep.commit_supply_deposit(1,carrier),"single cargo, physical path denied")
+	var saved: Dictionary = scene.capture_play_state()
+	var bytes := Codec.encode(saved,3)
+	check(not bytes.is_empty() and Codec.decode(bytes,3).get("state") == saved,"remote cargo saved by existing schema")
+	var delivery := false
+	var stock_before: int = upkeep.stock_view(1)["counts"].get(carried["item"],0)
+	var intervals := 0
+	for interval in range(30):
+		intervals += 1
+		if not coarse_ticks(sim,survival,Vector2i(-4,-4),60):
+			break
+		if upkeep.supply_cargo(carrier).is_empty():
+			delivery = true
+			break
+	check(delivery and upkeep.stock_view(1)["counts"].get(carried["item"],0) > stock_before,"physical return deposits exactly existing cargo")
+	check(total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone and survival.status_view()["pack"] == initial_pack,"delivery conserves material and player pack")
+	var delivered: Dictionary = scene.capture_play_state()
+	check(scene.restore_play_state(saved),"restore in-flight remote shipment")
+	freeze(scene)
+	sim = scene.simulation()
+	survival = scene.get("_survival")
+	upkeep = scene.get("_maintenance")
+	actors = sim.registry
+	check(scene.capture_play_state() == saved and coarse_ticks(sim,survival,Vector2i(-4,-4),60*intervals) and scene.capture_play_state() == delivered,"deterministic delivery after reload")
+	check(scene.restore_play_state(saved),"restore for streaming handoff")
+	freeze(scene)
+	sim = scene.simulation()
+	survival = scene.get("_survival")
+	upkeep = scene.get("_maintenance")
+	actors = sim.registry
+	check(walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(48,48)),"actual player re-enters region")
+	scene.get_node("Actors/Player").position = Vector2(actors.actor_view(1)["pixel"])
+	check(actors.sync_active(Vector2i.ZERO) and not upkeep.commit_supply_deposit(1,carrier,true) and upkeep.supply_deposit_target(1,carrier,true).is_empty(),"remote cargo path disabled on activation")
+	var local_delivered := false
+	for interval in range(120):
+		if not coarse_ticks(sim,survival,Vector2i.ZERO,6):
+			break
+		if upkeep.supply_cargo(carrier).is_empty():
+			local_delivered = true
+			break
+	check(local_delivered and total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone,"one shared cargo delivered locally after handoff")
 
 func _run() -> void:
 	var scene = Preview.instantiate()
@@ -169,17 +272,17 @@ func _run() -> void:
 	for i in range(60):
 		tick_ok = sim.tick_survival(Vector2i(3,3),survival,Session.Activity.REST,true,false,false) and tick_ok
 	check(tick_ok and upkeep.stock_view(1)["counts"]["water"] == 9,"no repeated critical debit")
-	check(sim.registry.sync_active(Vector2i(-2,-2)) and upkeep.remote_ration(1,10,"water").is_empty(),"reactivation ends coarse work")
+	check(sim.registry.sync_active(Vector2i(0,0)) and upkeep.remote_ration(1,10,"water").is_empty(),"reactivation ends coarse work")
 	# Authorization must also hold when player is standing on the claim.
-	check(walk_to(sim.registry,Vector2i(48,48)) and walk_to(sim.registry,Vector2i(-976,48)) and walk_to(sim.registry,Vector2i(-976,-976)),"physical sample on claim")
+	check(walk_to(sim.registry,Vector2i(48,48)) and walk_to(sim.registry,Vector2i(176,48)),"physical sample on claim")
 	check(not bases.can_access_stock(1) and not upkeep.transfer(1,"water",1,false),"no theft via stock transfer")
 	check(not bases.occupy(1) and not bases.abandon(1),"no takeover inside claim")
 	var party: RefCounted = scene.get("_escort")
 	party.contact = 10
 	check(party.in_reach(sim.registry,10) and not party.command(KEY_1,sim.registry,bases,scene.get("_agriculture")) and party.members.is_empty(),"resident refuses recruitment")
-	check(not survival.build_shelter(scene.get("_shelter"),Vector3i(-31,-31,0),"wall"),"no player building in foreign claim")
-	check(not bases.player_may_modify(Vector3i(-31,-31,0)) and not bases.player_may_modify(Vector3i(-31,-31,1)),"property edit denied")
-	check(bases.create_base(Rect2i(-32,-32,3,3)) == 0,"overlap denied")
+	check(not survival.build_shelter(scene.get("_shelter"),Vector3i(5,2,0),"wall"),"no player building in foreign claim")
+	check(not bases.player_may_modify(Vector3i(5,2,0)) and not bases.player_may_modify(Vector3i(5,2,1)),"property edit denied")
+	check(bases.create_base(Rect2i(4,1,3,3)) == 0,"overlap denied")
 	scene.queue_free()
 	await process_frame
 	var farming_scene = Preview.instantiate()
@@ -187,6 +290,12 @@ func _run() -> void:
 	freeze(farming_scene)
 	test_farming(farming_scene)
 	farming_scene.queue_free()
+	await process_frame
+	var work_scene = Preview.instantiate()
+	root.add_child(work_scene)
+	freeze(work_scene)
+	test_remote_work(work_scene)
+	work_scene.queue_free()
 	await process_frame
 	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
 	if fails == 0:

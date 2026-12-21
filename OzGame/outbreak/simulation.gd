@@ -278,7 +278,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 				var now: int = clock.day_index()*Clock.TICKS_PER_DAY+clock.tick_of_day()
 				if _npc_wounds != null and _npc_observer.completed_sleep(id,registry.actor_view(id),true,now):
 					_npc_wounds.recover(id,AI_INTERVAL)
-		if not _npc_observer.observe(clock,registry,completed):
+		if not _npc_observer.observe(clock,registry,completed,_remote_member if _maintenance != null and _maintenance.has_independent() else Callable()):
 			return false
 		_npc_resting = still_resting
 		for id in _npc_resting.keys():
@@ -290,7 +290,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		_npc_commit_supply_jobs()
 		_npc_ration_cycle()
 		if phase % REGION_INTERVAL == 0 and _maintenance != null and _maintenance.has_independent() and _agriculture.has_community_board():
-			_remote_ration_cycle()
+			_remote_work_cycle()
 	return true
 
 # Only idle community members can forage. The same gate is used for
@@ -692,37 +692,96 @@ func _npc_ration_cycle() -> void:
 			if consumed:
 				break
 
+# Coarse steps use the same movement and transactions as active workers.
+# No route enters a different chunk or a potentially streamed region.
+func _remote_member(id: int) -> bool:
+	return _maintenance != null and _maintenance.is_independent(_npc_forage_base(id))
+
+func _remote_step(id: int,route: Dictionary) -> bool:
+	if route.get("status") != "walking" or not registry.outside_active_region(id):
+		return false
+	var actor: Dictionary = registry.actor_view(id)
+	var delta: Vector2i = route["delta"]
+	if Terrain.chunk_at(Vector2(actor["pixel"]+delta)) != actor["chunk"]:
+		return false
+	return registry.move_step(id,delta)
+
+func _remote_repair(base: int,id: int,reserved: Dictionary) -> bool:
+	var attempts := 0
+	for job in _maintenance.worker_repair_jobs(base,id,reserved,true):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		var cell: Vector3i = job["cell"]
+		if _maintenance.commit_worker_repair(base,cell,id,true) or _remote_step(id,_maintenance.worker_repair_route(base,id,cell,true)):
+			reserved[cell] = id
+			return true
+	return false
+
+func _remote_farm(base: int,id: int,reserved: Dictionary) -> bool:
+	if not _agriculture.auto_has_cells():
+		return false
+	var attempts := 0
+	for job in _agriculture.auto_jobs(base,id,reserved,true):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		if _agriculture.commit_auto_job(base,id,job,true) or _remote_step(id,_agriculture.auto_job_route(base,id,job,true)):
+			reserved[job["cell"]] = id
+			return true
+	return false
+
+func _remote_supply(base: int,id: int,reserved: Dictionary) -> bool:
+	var attempts := 0
+	for target in _maintenance.supply_sources(base,id,reserved,true):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		if _maintenance.commit_supply_pickup(base,id,target,true) or _remote_step(id,_maintenance.supply_pickup_route(base,id,target,true)):
+			reserved[target["source"]] = id
+			return true
+	return false
+
 # Existing observation advances physiology once for everyone. The remote
 # path only settles paid actions; it never advances life/clock a second time.
-func _remote_ration_cycle() -> void:
-	var board: RefCounted = _agriculture.planting_orders()
-	var reserved := {}
+func _remote_work_cycle() -> void:
+	var cells := {}
+	var sources := {}
 	for id in registry.all_ids():
 		if not registry.outside_active_region(id):
 			continue
 		var base := _npc_forage_base(id)
-		if base == 0 or board.busy(id):
+		if not _maintenance.is_independent(base):
 			continue
 		var actor: Dictionary = registry.actor_view(id)
-		# Regional counts were refreshed in this same interval. Coarse
-		# work skips dangerous regions rather than inventing safe routes.
-		if regions.region(actor["chunk"]).get("transformed",1) != 0:
+		# Counts refreshed this interval; no artificial safe regions.
+		if regions.region(actor["chunk"]).get("transformed",1) != 0 or not _npc_resource_safe(id):
 			continue
 		var consumed := false
-		for category in _npc_observer.ration_categories(id):
+		var categories: Array = _npc_observer.ration_categories(id)
+		for category in categories:
 			var item: String = _maintenance.remote_ration(base,id,category)
 			if not item.is_empty() and _npc_observer.consume_ration(id,item,_maintenance.consume_remote_ration.bind(base,id,category,item)):
 				consumed = true
 				break
-		# Reuse the same needs threshold, physical reach, reserved-cell and
-		# inventory transaction as local agriculture. At most one successful
-		# action per worker per coarse interval; no offscreen path invention.
-		if consumed or not _npc_farm_ready(id) or not _agriculture.auto_has_cells():
+		if consumed:
 			continue
-		for job in _agriculture.auto_jobs(base,id,reserved,true):
-			if _agriculture.commit_auto_job(base,id,job,true):
-				reserved[job["cell"]] = id
-				break
+		if not categories.is_empty():
+			_remote_step(id,_maintenance.remote_home_route(base,id))
+			continue
+		if not _npc_farm_ready(id):
+			continue
+		# A carrier returns before producing or acquiring a second unit.
+		if not _maintenance.supply_cargo(id).is_empty():
+			var target: Dictionary = _maintenance.supply_deposit_target(base,id,true)
+			if not target.is_empty() and not _maintenance.commit_supply_deposit(base,id,true):
+				_remote_step(id,_maintenance.ration_route(base,id,target,true))
+			continue
+		if _remote_repair(base,id,cells) or _remote_farm(base,id,cells) or _remote_supply(base,id,sources):
+			continue
+		# A worker without work returns to the real community.
+		if not _maintenance.worker_inside(base,id):
+			_remote_step(id,_maintenance.remote_home_route(base,id))
 
 func groups() -> Array:
 	if registry == null:

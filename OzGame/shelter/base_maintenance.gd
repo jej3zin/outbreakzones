@@ -346,8 +346,13 @@ func ration_point(base: int) -> Dictionary:
 				chosen = {"pixel":pixel}
 	return chosen
 
-func _forage_actor(base: int,worker: int) -> bool:
-	if not _aligned() or worker == _actors.player_id() or worker not in _actors.active_ids():
+func _forage_actor(base: int,worker: int,remote: bool = false) -> bool:
+	if not _aligned() or worker == _actors.player_id():
+		return false
+	if remote:
+		if not _bases.is_independent(base) or not _repair_member(base,worker) or not _actors.outside_active_region(worker):
+			return false
+	elif worker not in _actors.active_ids():
 		return false
 	var claim: Dictionary = _bases.base_view(base)
 	var actor: Dictionary = _actors.actor_view(worker)
@@ -383,10 +388,10 @@ func ration_return_target(base: int,worker: int) -> Dictionary:
 		return {}
 	return {"source":0,"pixel":point["pixel"]}
 
-func ration_route(base: int,worker: int,target: Dictionary) -> Dictionary:
-	if not _forage_actor(base,worker):
+func ration_route(base: int,worker: int,target: Dictionary,remote: bool = false) -> Dictionary:
+	if not _forage_actor(base,worker,remote):
 		return {}
-	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,RationRoute.ACCESS,false,_travel_margin(base,worker),_travel_region(base,worker))
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,RationRoute.ACCESS,false,_travel_margin(base,worker),_travel_region(base,worker,remote))
 
 func consume_worker_ration(base: int,worker: int,item: String) -> bool:
 	if not _forage_actor(base,worker) or not _bases.worker_inside(base,worker):
@@ -407,6 +412,18 @@ func remote_ration(base: int,worker: int,category: String) -> String:
 	if point.is_empty() or not _actors.can_sense(_actors.actor_view(worker)["pixel"],0,point["pixel"],0,RationRoute.ACCESS):
 		return ""
 	return Rations.select(stock_view(base),category)
+
+func remote_home_route(base: int,worker: int) -> Dictionary:
+	var point := ration_point(base)
+	if point.is_empty():
+		return {}
+	return ration_route(base,worker,{"source":0,"pixel":point["pixel"]},true)
+
+func worker_inside(base: int,worker: int) -> bool:
+	return _bases.worker_inside(base,worker)
+
+func is_independent(base: int) -> bool:
+	return _bases != null and _bases.is_independent(base)
 
 func consume_remote_ration(base: int,worker: int,category: String,item: String) -> bool:
 	return not item.is_empty() and remote_ration(base,worker,category) == item and _debit(base,{item:1})
@@ -523,8 +540,8 @@ func bind_repair_membership(check: Callable) -> bool:
 func _repair_member(id: int,worker: int) -> bool:
 	return _repair_membership.is_valid() and _repair_membership.call(worker) == id
 
-func worker_repair_access(id: int,cell: Vector3i,worker: int) -> bool:
-	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or _bases.base_at(cell) != id or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+func worker_repair_access(id: int,cell: Vector3i,worker: int,remote: bool = false) -> bool:
+	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or _bases.base_at(cell) != id or not _worker_location(id,worker,remote):
 		return false
 	var row: Dictionary = _site.structure_view(cell)
 	if row.is_empty() or Construction.MAX_HP[row["kind"]]-row["hp"] < Construction.REPAIR_HP:
@@ -533,8 +550,8 @@ func worker_repair_access(id: int,cell: Vector3i,worker: int) -> bool:
 		return false
 	return _site._can_interact(_actors.actor_view(worker),cell)
 
-func commit_worker_repair(id: int,cell: Vector3i,worker: int) -> bool:
-	if not worker_repair_access(id,cell,worker):
+func commit_worker_repair(id: int,cell: Vector3i,worker: int,remote: bool = false) -> bool:
+	if not worker_repair_access(id,cell,worker,remote):
 		return false
 	var stock: RefCounted = _stocks[id]
 	if not _site.maintain_structure(stock,cell):
@@ -545,9 +562,9 @@ func commit_worker_repair(id: int,cell: Vector3i,worker: int) -> bool:
 
 # Candidate discovery only; the scheduler must enforce authorization,
 # affiliation and survival priorities before requesting or committing work.
-func worker_repair_jobs(id: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
+func worker_repair_jobs(id: int,worker: int,reserved: Dictionary,remote: bool = false) -> Array[Dictionary]:
 	var jobs: Array[Dictionary] = []
-	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or not _bases.worker_inside(id,worker) or worker not in _actors.active_ids():
+	if not _aligned() or not worker_repair_enabled(id) or not _repair_member(id,worker) or not _stocks.has(id) or not _worker_location(id,worker,remote):
 		return jobs
 	var counts: Dictionary = _stocks[id].snapshot()["counts"]
 	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
@@ -578,10 +595,10 @@ func worker_repair_jobs(id: int,worker: int,reserved: Dictionary) -> Array[Dicti
 
 const RepairRoute = preload("res://shelter/auto_farm_route.gd")
 
-func worker_repair_route(id: int,worker: int,cell: Vector3i) -> Dictionary:
+func worker_repair_route(id: int,worker: int,cell: Vector3i,remote: bool = false) -> Dictionary:
 	# Re-evaluate the target and materials before every movement sample.
 	var eligible := false
-	for job in worker_repair_jobs(id,worker,{}):
+	for job in worker_repair_jobs(id,worker,{},remote):
 		if job["cell"] == cell:
 			eligible = true
 			break
@@ -701,9 +718,9 @@ func _supply_need(base: int,item: String) -> bool:
 	incoming[item]=incoming.get(item,0)+1
 	return not stock._candidate(incoming).is_empty()
 
-func supply_sources(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
+func supply_sources(base: int,worker: int,reserved: Dictionary,remote: bool = false) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if not _forage_actor(base,worker) or not _repair_member(base,worker) or _supply_cargo.has(worker) or supply_mark_count(base)==0 or expedition_phase(base,worker)==EXP_RETURN:
+	if not _forage_actor(base,worker,remote) or not _repair_member(base,worker) or _supply_cargo.has(worker) or supply_mark_count(base)==0 or expedition_phase(base,worker)==EXP_RETURN:
 		return result
 	var items: Array[String] = []
 	for item in SUPPLY_ITEMS:
@@ -712,30 +729,30 @@ func supply_sources(base: int,worker: int,reserved: Dictionary) -> Array[Diction
 	if items.is_empty():
 		return result
 	var limit := RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(_travel_margin(base,worker))
-	for row in _supplies.npc_supply_sources(worker,items):
+	for row in _supplies.npc_supply_sources(worker,items,remote):
 		if reserved.has(row["source"]) or not limit.has_point(row["pixel"]) or _bases.base_at(RationRoute.cell(row["pixel"]))!=0:
 			continue
 		result.append(row)
 	return result
 
-func supply_pickup_route(base: int,worker: int,target: Dictionary) -> Dictionary:
-	if target not in supply_sources(base,worker,{}):
+func supply_pickup_route(base: int,worker: int,target: Dictionary,remote: bool = false) -> Dictionary:
+	if target not in supply_sources(base,worker,{},remote):
 		return {}
-	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],false,RationRoute.ACCESS,true,_travel_margin(base,worker),_travel_region(base,worker))
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],false,RationRoute.ACCESS,true,_travel_margin(base,worker),_travel_region(base,worker,remote))
 
-func commit_supply_pickup(base: int,worker: int,target: Dictionary) -> bool:
-	if target not in supply_sources(base,worker,{}) or _bases.worker_inside(base,worker):
+func commit_supply_pickup(base: int,worker: int,target: Dictionary,remote: bool = false) -> bool:
+	if target not in supply_sources(base,worker,{},remote) or _bases.worker_inside(base,worker):
 		return false
 	# Debit exactly one source unit; assignment is synchronous and infallible.
-	if not _supplies.take_npc_supply(worker,target["source"],target["item"]):
+	if not _supplies.take_npc_supply(worker,target["source"],target["item"],remote):
 		return false
 	_supply_cargo[worker]={"worker":worker,"base":base,"source":target["source"],"item":target["item"]}
 	request_expedition_return(base,worker)
 	return true
 
-func supply_deposit_target(base: int,worker: int) -> Dictionary:
+func supply_deposit_target(base: int,worker: int,remote: bool = false) -> Dictionary:
 	var row := supply_cargo(worker)
-	if row.is_empty() or row["base"]!=base or not _forage_actor(base,worker) or not _repair_member(base,worker):
+	if row.is_empty() or row["base"]!=base or not _forage_actor(base,worker,remote) or not _repair_member(base,worker):
 		return {}
 	var stock: RefCounted = _stocks.get(base)
 	if stock != null and stock._candidate({row["item"]:1}).is_empty():
@@ -743,8 +760,8 @@ func supply_deposit_target(base: int,worker: int) -> Dictionary:
 	var point := ration_point(base)
 	return {} if point.is_empty() else {"source":0,"pixel":point["pixel"]}
 
-func commit_supply_deposit(base: int,worker: int) -> bool:
-	var target := supply_deposit_target(base,worker)
+func commit_supply_deposit(base: int,worker: int,remote: bool = false) -> bool:
+	var target := supply_deposit_target(base,worker,remote)
 	if target.is_empty() or not _bases.worker_inside(base,worker) or not _actors.can_sense(_actors.actor_view(worker)["pixel"],0,target["pixel"],0,RationRoute.ACCESS):
 		return false
 	var item: String = _supply_cargo[worker]["item"]
@@ -1043,7 +1060,10 @@ func _active_region() -> Rect2i:
 	var high:=Vector2i(mini(center.x+Terrain.ACTIVE_RADIUS,Terrain.MAX_CHUNK),mini(center.y+Terrain.ACTIVE_RADIUS,Terrain.MAX_CHUNK))+Vector2i.ONE
 	return Rect2i(low*Terrain.CHUNK_SIZE,(high-low)*Terrain.CHUNK_SIZE)
 
-func _travel_region(base: int,worker: int) -> Rect2i:
+func _travel_region(base: int,worker: int,remote: bool = false) -> Rect2i:
+	if remote:
+		var chunk: Vector2i = _actors.actor_view(worker)["chunk"]
+		return Rect2i(chunk*Terrain.CHUNK_SIZE,Vector2i.ONE*Terrain.CHUNK_SIZE)
 	return _active_region() if expedition_phase(base,worker)!=EXP_IDLE else Rect2i()
 
 func _finish_expedition(base: int) -> void:

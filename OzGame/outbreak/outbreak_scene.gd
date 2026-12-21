@@ -150,7 +150,7 @@ func _ready() -> void:
 		_fail_preview()
 		return
 	if OS.get_cmdline_user_args().has("--oz-living-world"):
-		if _shelter == null or not CommunitySeed.initialize(_simulation.registry,_bases,_agriculture,_maintenance):
+		if _shelter == null or not CommunitySeed.initialize(_simulation.registry,_bases,_agriculture,_maintenance,_shelter,_survival.snapshot()["supplies"]):
 			_fail_preview()
 			return
 		_living_world = true

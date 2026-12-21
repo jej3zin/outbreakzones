@@ -1,6 +1,6 @@
 # 0.6.0 Living World — L01, comunidades independentes (DEV)
 
-**Estado:** L01 e L02a (agricultura remota inicial) funcionais; não candidata de distribuição. Desenvolvida sobre a candidata Shelter 0.5.0 (PR #138, revisão `18616cea090b68970e09420d33b1d02ec69be234`), sem merge ou mudança de versão. A arte, o mapa, os estoques iniciais e os controles continuam provisórios.
+**Estado:** L01 e L02a–c (comunidades, agricultura, reparos e logística remota inicial) funcionais; não candidata de distribuição. Desenvolvida sobre a candidata Shelter 0.5.0 (PR #138, revisão `18616cea090b68970e09420d33b1d02ec69be234`), sem merge ou mudança de versão. A arte, o mapa, os estoques iniciais e os controles continuam provisórios.
 
 ## Executar
 
@@ -18,22 +18,24 @@ godot --headless --fixed-fps 60 --path OzGame --script res://tests/test_living_w
 
 ## Contrato implementado
 
-- Dois assentamentos de três moradores (chunks -2,-2 e 1,1, provisórios, dentro da área de construção existente). A criação não seleciona uma base do jogador.
+- Dois assentamentos de três moradores (chunks 0,0 e 1,1 em mundos novos, provisórios, dentro da área de construção existente). O assentamento ocidental foi aproximado dos depósitos finitos existentes; o território salvo em L01/L02a (-2,-2) não é alterado. A comunidade oriental também começa com uma barricada preexistente com 50/100 HP, exclusivamente na geração. A criação não seleciona uma base do jogador.
 - Uma única identidade de ator, lista de membros, território, estado fisiológico e inventário por entidade: reutilização do registro, quadro comunitário e estoque de Shelter. Cada comunidade começa com 12 unidades de água, 12 de comida, 4 de madeira e 3 sementes, exclusivamente na geração. Salvamento, carregamento e esgotamento não recriam esse estoque.
 - O fundador é persistente, não é ainda um líder eleito. Propriedade não se transfere pela presença do jogador. Ações de ocupação, abandono, expansão, saque por transferência de estoque, construção/reparo local e recrutamento de residente independente são recusadas. Esta política é provisória até diplomacia e consentimento.
-- NPCs próximos executam as rotinas já existentes de Shelter. A comunidade oriental nasce com uma célula planejada de cultivo (somente em mundo novo, sem resemear saves L01). NPCs realmente fora da região de streaming podem consumir apenas rações críticas do estoque real, se estiverem no território, perto do ponto de estoque e fora de região com infectados transformados. A fisiologia existente progride uma única vez. Sem movimento fictício, sem recurso grátis recorrente, sem processamento remoto de um NPC excluído apenas pelo limite de renderização. Uma reserva mínima segue a política de Shelter.
-- L02a usa a mesma transação agrícola de Shelter para plantio, irrigação e colheita remota: necessidades/ferimentos, alcance real, terreno, capacidade, clima e maturação existentes; uma ação por trabalhador e reserva de célula por intervalo, sem teletransporte. Se o trabalhador longe da célula não puder alcançá-la fisicamente, não inventa rota. A cada 60 ticks, a lógica remota processa IDs estáveis. No perfil anterior, a verificação barata de existência de comunidade independente impede a passagem remota. Não há mudança de frequência de física/renderização.
+- NPCs próximos executam as rotinas já existentes de Shelter. A comunidade oriental nasce com uma célula planejada de cultivo (somente em mundo novo, sem resemear saves L01). NPCs realmente fora da região de streaming podem consumir apenas rações críticas do estoque real, se estiverem no território, perto do ponto de estoque e fora de região com infectados transformados. A fisiologia existente progride uma única vez. Sem teletransporte, sem recurso grátis recorrente, sem processamento remoto de um NPC excluído apenas pelo limite de renderização. Uma reserva mínima segue a política de Shelter.
+- L02a usa a mesma transação agrícola de Shelter para plantio, irrigação e colheita remota: necessidades/ferimentos, alcance real, terreno, capacidade, clima e maturação existentes; uma ação por trabalhador e reserva de célula por intervalo, sem teletransporte. Se o trabalhador longe da célula não puder alcançá-la fisicamente, tenta o roteador de Shelter com seu limite de busca. A cada 60 ticks, a lógica remota processa IDs estáveis. No perfil anterior, a verificação barata de existência de comunidade independente impede a passagem remota. Não há mudança de frequência de física/renderização.
+- L02b–c: ração crítica → retorno de carga → reparo → agricultura → coleta → retorno. O trabalho remoto usa os mesmos métodos de acesso, reparo (+25 HP por material), planejamento agrícola, coleta e depósito do perfil próximo; reparos/cultivos reservam células e coleta reserva fontes no intervalo. Carga de uma unidade: débito do depósito real, registro existente em trânsito, crédito somente no território de destino e dentro do alcance. Uma capacidade lotada mantém a carga. Nenhum alimento perecível é transportado. Sem novas expedições remotas.
+- Movimento remoto limitado a uma etapa cardinal validada de até 8 px por 60 ticks, no mesmo chunk não transmitido; prioriza ração e não entra em região com infectado transformado. Cada tentativa de navegação reutiliza o limite de 160 expansões e no máximo três alvos por categoria/worker; não simula rotas de viagem intermunicipal. A passada remota não muda a cadência próxima (6 ticks) nem a cadência de observação fisiológica. Deslocamento remoto observado entre duas amostras inativas tem o mesmo custo WALK. A fisiologia do próprio handoff permanece conservadora; não há equivalência temporal completa (60 vs 6 ticks).
 - Schema 29 encapsula os codecs prévios com SHA-256 e limites fixos. O carregamento valida referências, propriedade, fundador, base ativa e incompatibilidade com o grupo do jogador antes de trocar o estado vivo.
 
 ## Próximos marcos (ordem de dependência)
 
-1. L02b–c: completar trabalho remoto pago e limitado (reparo, logística, deslocamento e equivalência; plantio/irrigação/colheita L02a prontos) pelas mesmas regras de estoque/tempo/capacidade. Comparar conservação e handoff próximo/distante. Ampliar área de construção somente com migração explícita e auditoria de geometria; a atual é 64x64 células.
+1. L02a–c: transações de trabalho remoto locais ao chunk (agricultura, reparo, logística), conservação e handoff implementados. Pendentes testes prolongados de equivalência temporal, segurança, sobrevivência remota e carga máxima; rotas entre chunks e ampliação da área de construção ficam para evolução versionada (atual: 64x64 células).
 2. L03: identidade e personalidade persistentes, relações, confiança, família, sucessão, autonomia de adesão/saída, emoções e especialização, sem IA externa.
 3. L04: economia e trocas conservativas, logística de trânsito, migração e facções; evitar conhecer estoques ou ameaças sem fonte observada.
 4. L05: eventos regionais, infraestrutura e eras com transições causais, diplomacia, objetivos, interface provisória.
 5. L06: revisão total, testes de equivalência, limites de memória/CPU, saves, regressão, candidato 0.6.0 e pacote Linux somente após disponibilidade da toolchain e integração autorizada da 0.5.0.
 
-A produção agrícola remota inicial está funcional. Não há ainda cadeia econômica remota completa, reparo/logística remotos, simulação de sucessão/migração, comércio, facções ou diplomacia completa. L01/L02a são incrementos funcionais, não o aceite da 0.6.0. Os testes headless não substituem o teste gráfico/físico em EndeavourOS e RTX 2050.
+A produção, o reparo e o transporte de suprimentos remotos dentro do chunk estão funcionais. Ainda não há cadeia econômica regional completa, travessia autônoma remota entre chunks, sucessão/migração, comércio, facções ou diplomacia. L01/L02a–c são incrementos funcionais, não o aceite da 0.6.0. Os testes headless não substituem o teste gráfico/físico em EndeavourOS e RTX 2050.
 
 ## Evidências iniciais
 
@@ -43,3 +45,12 @@ A produção agrícola remota inicial está funcional. Não há ainda cadeia eco
 - CI adicionada para este perfil de desenvolvimento; resultado oficial depende da execução remota.
 
 - Regressão local: 84/84 suítes Godot anteriores, sem erros de script; 53/54 testes Python da descoberta ampla. A falha isolada no teste legado `test_survival_version.test_actual_metadata` exige metadados 0.4.0 em uma árvore 0.5.0 e foi reproduzida na própria candidata Shelter, sem alteração de verificador para mascará-la.
+
+## Evidências L02b–c (21/12/2026)
+
+- Pai GitHub: `3f8f13b1d0c92f79867dcc18210359fe54359501` (CI core aprovada, run 50839454448). Trabalho isolado; não altera PR #138, main, tags, metadados de versão nem paths de saves.
+- Godot 4.8 local: **79 verificações / 0 falhas**, inclusive uma reserva por célula, reparo finito, caminhada de até 8 px e custo fisiológico, carga real, conservação de bandagens/pedras, estoque e pack, save em trânsito, reexecução determinística e entrega pelo caminho próximo após handoff. O teste de economia remove os infectados/stress locais como fixture, sem aumentar recursos ou manipular o estoque/carga.
+- Compatibilidade testada cruzando a árvore L02a `57d1c73300440b2bdb0cc6042dcd112cbcf1ce08` e a revisão L02b–c: save binário gerado pelo executável anterior, lido/restaurado no atual, igualdade exata do estado, posição antiga do assentamento e ausência da barricada preservadas; SHA-256 da fixture `d0fbd5ea94b35231ed7a2ea706597c8c9e87fdbddb4b4f6ee515239c1d4078e1`. A fixture foi temporária, não faz parte do pacote.
+- A frequência remota é de 1/10 da frequência próxima, com limites de trabalho por trabalhador/intervalo; isso limita a quantidade de rotas, não constitui medição de ganho de FPS ou benchmark de carga. Ainda não há teste físico.
+- Python scripts: 53/54; mesma falha legada de pin de versão 0.4.0 já reproduzida em 0.5.0. Não foi alterada.
+- Regressão desta árvore: **84/84 suítes Godot anteriores** (XDG separado por teste, sem erros de script), mais Living World 79/79 e smoke Living World de 180 frames headless (saída 0). CI oficial 4.7.2 para o novo commit ainda pendente.

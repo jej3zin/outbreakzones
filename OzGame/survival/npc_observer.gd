@@ -5,13 +5,14 @@ const P = preload("res://survival/physiology.gd")
 const Priority = preload("res://survival/npc_priority.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Movement = preload("res://outbreak/civilian_movement.gd")
+const Terrain = preload("res://world/terrain.gd")
 const Clock = preload("res://core/world_clock.gd")
 var _needs := Needs.new()
 var _samples: Dictionary = {}
 var _intents: Dictionary = {}
 var _last_tick: int = -1
 
-func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {}) -> bool:
+func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {},coarse_member: Callable = Callable()) -> bool:
 	if not clock is Clock or not actors is Registry:
 		return false
 	var now: int = clock.day_index()*Clock.TICKS_PER_DAY + clock.tick_of_day()
@@ -40,6 +41,12 @@ func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {}) -
 			# Region handoffs are not physical walks. Inactive time uses REST
 			# metabolism, never sleep/recovery of energy.
 			var moved: bool = visible and prior["active"] and prior["pixel"] != pixel and prior["floor"] == actor["floor"]
+			# A bounded step settled by the independent community scheduler is
+			# also real walking. The saved previous sample makes this resumable.
+			if not visible and not prior["active"] and prior["floor"] == actor["floor"] and coarse_member.is_valid():
+				var delta: Vector2i = pixel-prior["pixel"]
+				if delta != Vector2i.ZERO and absi(delta.x)+absi(delta.y) <= Movement.MAX_STEP and Terrain.chunk_at(Vector2(prior["pixel"])) == actor["chunk"] and coarse_member.call(id):
+					moved = true
 			var activity: int = P.Activity.WALK if moved else P.Activity.REST
 			# Credit only a complete, stationary, continuously approved
 			# active sleep interval. No coarse/offscreen or first-sample credit.
