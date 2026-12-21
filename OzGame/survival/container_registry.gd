@@ -245,3 +245,116 @@ func _settle_food_slot() -> void:
 	_pack._settle_food_slot()
 	for row in _containers.values():
 		row["inventory"]._settle_food_slot()
+
+## NPCs perceive only nearby visible static caches. No player pack access.
+const Rations = preload("res://survival/ration_policy.gd")
+const NPC_DISCOVERY_RANGE: int = 192
+
+func npc_ration_sources(worker: int,category: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed or worker == _owner or worker not in _registry.active_ids():
+		return result
+	var actor: Dictionary = _registry.actor_view(worker)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return result
+	var ids: Array = _containers.keys()
+	ids.sort()
+	for id in ids:
+		var row: Dictionary = _containers[id]
+		if actor["floor"] != row["floor"] or (Vector2i(actor["pixel"])-Vector2i(row["pixel"])).length_squared() > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE:
+			continue
+		var item := Rations.select(row["inventory"].snapshot(),category)
+		if item.is_empty() or not _registry.can_sense(actor["pixel"],actor["floor"],row["pixel"],row["floor"],NPC_DISCOVERY_RANGE):
+			continue
+		result.append({"source":id,"pixel":row["pixel"],"item":item,"floor":row["floor"]})
+	var origin: Vector2i = actor["pixel"]
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var da: int = (a["pixel"]-origin).length_squared()
+		var db: int = (b["pixel"]-origin).length_squared()
+		return da < db or (da == db and a["source"] < b["source"]))
+	return result
+
+func consume_npc_ration(worker: int,source: int,item: String) -> bool:
+	if not _sealed or worker == _owner or worker not in _registry.active_ids() or not _containers.has(source):
+		return false
+	var actor: Dictionary = _registry.actor_view(worker)
+	var row: Dictionary = _containers[source]
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],actor["floor"],row["pixel"],row["floor"],ACCESS_RANGE):
+		return false
+	var stock: RefCounted = row["inventory"]
+	return Rations.can_take(stock.snapshot(),item) and stock.apply({item:-1})
+
+## Medical supplies are independently consumable, including the last bandage
+## (emergency DEV policy). Discovery and debit use the same physical checks.
+func npc_bandage_sources(worker: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed or worker == _owner or worker not in _registry.active_ids():
+		return result
+	var actor: Dictionary = _registry.actor_view(worker)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return result
+	var origin: Vector2i = actor["pixel"]
+	for id in _containers:
+		var row: Dictionary = _containers[id]
+		if row["floor"] != 0 or origin.distance_squared_to(row["pixel"]) > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE:
+			continue
+		if row["inventory"].snapshot()["counts"].get("bandage",0) > 0 and _registry.can_sense(origin,0,row["pixel"],0,NPC_DISCOVERY_RANGE):
+			result.append({"source":id,"pixel":row["pixel"],"item":"bandage"})
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var da: int = origin.distance_squared_to(a["pixel"])
+		var db: int = origin.distance_squared_to(b["pixel"])
+		return da < db or (da == db and a["source"] < b["source"]))
+	return result
+
+func consume_npc_bandage(worker: int,source: int) -> bool:
+	if not _sealed or worker == _owner or worker not in _registry.active_ids() or not _containers.has(source):
+		return false
+	var actor: Dictionary = _registry.actor_view(worker)
+	var row: Dictionary = _containers[source]
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],row["floor"],ACCESS_RANGE):
+		return false
+	return row["inventory"].apply({"bandage":-1})
+
+## R6c: only shelf-stable items can enter a one-unit NPC cargo record.
+## Perishable lots are excluded until carriers participate in thermal settlement.
+const COMMUNITY_ITEMS: Array[String] = ["water","food","bandage","wood","stone","scrap","cloth","seed","seed_carrot","seed_corn"]
+
+func npc_supply_source_exists(source: int) -> bool:
+	return _sealed and _containers.has(source) and _containers[source]["floor"]==0
+
+func npc_supply_sources(worker: int,items: Array[String]) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed or worker == _owner or worker not in _registry.active_ids() or items.is_empty():
+		return result
+	var actor: Dictionary = _registry.actor_view(worker)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return result
+	var origin: Vector2i = actor["pixel"]
+	for id in _containers:
+		var row: Dictionary = _containers[id]
+		if row["floor"] != 0 or origin.distance_squared_to(row["pixel"]) > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE or not _registry.can_sense(origin,0,row["pixel"],0,NPC_DISCOVERY_RANGE):
+			continue
+		var counts: Dictionary = row["inventory"].snapshot()["counts"]
+		for item in items:
+			if item in COMMUNITY_ITEMS and counts.get(item,0)>0:
+				result.append({"source":id,"pixel":row["pixel"],"item":item})
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var ia: int = items.find(a["item"])
+		var ib: int = items.find(b["item"])
+		if ia != ib:
+			return ia < ib
+		var da: int = origin.distance_squared_to(a["pixel"])
+		var db: int = origin.distance_squared_to(b["pixel"])
+		return da < db or (da == db and a["source"] < b["source"]))
+	return result
+
+# Internal authority, after maintenance verifies the resident, policy,
+# territorial permission, single cargo slot and destination capacity.
+func take_npc_supply(worker: int, source: int, item: String) -> bool:
+	if not npc_supply_source_exists(source) or item not in COMMUNITY_ITEMS or worker == _owner or worker not in _registry.active_ids():
+		return false
+	var actor: Dictionary = _registry.actor_view(worker)
+	var row: Dictionary = _containers[source]
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],0,ACCESS_RANGE):
+		return false
+	return row["inventory"].apply({item:-1})

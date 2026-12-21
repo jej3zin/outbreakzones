@@ -40,6 +40,13 @@ func member_bounds(worker: int) -> Rect2i:
 func busy(worker: int) -> bool:
 	return _latest.get(worker,0) in _pending
 
+# The auto-agriculture planner cannot take a cell reserved by a manual order.
+func reserved_cell(cell: Vector3i) -> bool:
+	for id in _pending:
+		if _orders[id]["cell"] == cell:
+			return true
+	return false
+
 func _init(farm: RefCounted, actors: RefCounted, bases: RefCounted) -> void:
 	_farm = weakref(farm)
 	_actors = actors

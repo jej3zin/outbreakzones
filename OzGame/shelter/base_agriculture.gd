@@ -406,3 +406,168 @@ func owns_site(site: RefCounted) -> bool:
 
 func has_plot(cell: Variant) -> bool:
 	return typeof(cell) == TYPE_VECTOR3I and _plots.has(cell)
+
+## C02c R6a. Explicit cell-level authorization; no automatic use of other
+## garden cells, construction areas or player inventory. A zone is a policy,
+## not a plot, a reservation of materials or a completed action.
+const AutoRoute = preload("res://shelter/auto_farm_route.gd")
+enum AutoJob { HARVEST, WATER, PLANT }
+const AUTO_MAX_CELLS: int = MAX_PLOTS
+const AUTO_WATER_RESERVE: int = 1
+var _auto_cells: Dictionary = {}
+var _auto_used: bool = false
+
+func _auto_soil(cell: Vector3i) -> bool:
+	return Placement.allowed_cell(cell) and Terrain.tile_at(Vector2i(cell.x,cell.y)) in [Terrain.Terrain.GRASS,Terrain.Terrain.GRASS_ALT,Terrain.Terrain.DIRT]
+
+func auto_cell_view(cell: Vector3i) -> Dictionary:
+	var row: Dictionary = _auto_cells.get(cell,{})
+	return row.duplicate() if not row.is_empty() and _bases.base_view(row["base"]).get("claimed",false) else {}
+
+func auto_cell_count(base: int) -> int:
+	var total := 0
+	for row in _auto_cells.values():
+		if row["base"] == base and _bases.base_view(base).get("claimed",false):
+			total += 1
+	return total
+
+func toggle_auto_cell(base: int,cell: Vector3i,seed_id: String) -> bool:
+	if not _treatment_profile or not _aligned() or not _bases.can_access_stock(base) or _bases.base_at(cell) != base:
+		return false
+	if _auto_cells.has(cell):
+		_auto_cells.erase(cell)
+		return true
+	if _auto_cells.size() >= AUTO_MAX_CELLS or auto_cell_count(base) >= MAX_PER_BASE or Crops.definition(seed_id).is_empty() or not _auto_soil(cell) or not _upkeep.crop_cell_available(cell):
+		return false
+	_auto_cells[cell] = {"base":base,"cell":cell,"seed":seed_id}
+	_auto_used = true
+	return true
+
+func clear_auto_base(base: int) -> void:
+	for cell in _auto_cells.keys():
+		if _auto_cells[cell]["base"] == base:
+			_auto_cells.erase(cell)
+
+func prune_auto_cells() -> void:
+	# Revoke abandoned authorizations, even if the player later reclaims land.
+	for cell in _auto_cells.keys():
+		if not _bases.base_view(_auto_cells[cell]["base"]).get("claimed",false):
+			_auto_cells.erase(cell)
+
+func auto_used() -> bool:
+	return _auto_used
+
+func auto_checkpoint() -> Array:
+	var rows: Array = []
+	var cells: Array = _auto_cells.keys()
+	cells.sort_custom(_cell_before)
+	for cell in cells:
+		var row := auto_cell_view(cell)
+		if not row.is_empty():
+			rows.append(row)
+	return rows
+
+func restore_auto_cells(rows: Array) -> bool:
+	if not _treatment_profile or _auto_used or not _auto_cells.is_empty() or rows.size() > AUTO_MAX_CELLS:
+		return false
+	var candidate: Dictionary = {}
+	var counts: Dictionary = {}
+	var previous := Vector3i.ZERO
+	var first := true
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 3 or typeof(row.get("base")) != TYPE_INT or typeof(row.get("cell")) != TYPE_VECTOR3I or typeof(row.get("seed")) != TYPE_STRING:
+			return false
+		var cell: Vector3i = row["cell"]
+		var base: int = row["base"]
+		if (not first and not _cell_before(previous,cell)) or not _auto_soil(cell) or not _bases.base_view(base).get("claimed",false) or _bases.base_at(cell) != base or Crops.definition(row["seed"]).is_empty():
+			return false
+		counts[base] = counts.get(base,0)+1
+		if counts[base] > MAX_PER_BASE:
+			return false
+		candidate[cell] = row.duplicate()
+		previous = cell
+		first = false
+	_auto_cells = candidate
+	_auto_used = true
+	return true
+
+func _auto_worker(base: int,worker: int) -> bool:
+	return _aligned() and _orders != null and _orders.member_base(worker) == base and not _orders.busy(worker) and _bases.worker_inside(base,worker) and worker in _actors.active_ids()
+
+func _auto_raw_water(base: int) -> bool:
+	var collector: Dictionary = _collectors.get(base,{})
+	return _water_profile and collector.get("enabled",false) and collector.get("reserve",0)>0
+
+func _auto_job(base: int,cell: Vector3i) -> Dictionary:
+	var marked := auto_cell_view(cell)
+	if marked.is_empty() or marked["base"] != base or _orders == null or _orders.reserved_cell(cell) or not _upkeep.crop_cell_available(cell):
+		return {}
+	var plot: Dictionary = _plots.get(cell,{})
+	var stock: Dictionary = _upkeep.stock_view(base).get("counts",{})
+	if plot.is_empty():
+		if _plots.size()>=MAX_PLOTS or _plot_count(base)>=MAX_PER_BASE or stock.get(marked["seed"],0)<=0 or stock.get("water",0)<=AUTO_WATER_RESERVE:
+			return {}
+		return {"cell":cell,"kind":AutoJob.PLANT,"seed":marked["seed"]}
+	var seed: String = plot.get("seed_id","seed")
+	var crop: Dictionary = Crops.definition(seed)
+	if plot["growth"] == crop["maturity"]:
+		return {"cell":cell,"kind":AutoJob.HARVEST,"seed":seed} if _upkeep._can_store_crop(base,seed) else {}
+	if plot["moisture"] < crop["min_moisture"] and (_auto_raw_water(base) or stock.get("water",0)>AUTO_WATER_RESERVE):
+		return {"cell":cell,"kind":AutoJob.WATER,"seed":seed}
+	return {}
+
+func auto_jobs(base: int,worker: int,reserved: Dictionary) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _auto_worker(base,worker):
+		return result
+	var origin: Vector2i = _actors.actor_view(worker)["pixel"]
+	for cell in _auto_cells:
+		if _auto_cells[cell]["base"] != base or reserved.has(cell):
+			continue
+		var job := _auto_job(base,cell)
+		if not job.is_empty():
+			result.append(job)
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		if a["kind"] != b["kind"]:
+			return a["kind"] < b["kind"]
+		var da: int = origin.distance_squared_to(Placement.center(a["cell"]))
+		var db: int = origin.distance_squared_to(Placement.center(b["cell"]))
+		return da < db or (da == db and _cell_before(a["cell"],b["cell"])))
+	return result
+
+func auto_job_access(base: int,worker: int,job: Dictionary) -> bool:
+	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
+		return false
+	return _upkeep._worker_can_plant(base,job["cell"],worker) if job["kind"] == AutoJob.PLANT else _upkeep._worker_can_tend(base,job["cell"],worker)
+
+func auto_job_route(base: int,worker: int,job: Dictionary) -> Dictionary:
+	if typeof(job.get("cell")) != TYPE_VECTOR3I or not _auto_worker(base,worker) or _auto_job(base,job["cell"]) != job:
+		return {}
+	return AutoRoute.next_step(_site,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],job["cell"])
+
+func commit_auto_job(base: int,worker: int,job: Dictionary) -> bool:
+	if not auto_job_access(base,worker,job):
+		return false
+	var cell: Vector3i = job["cell"]
+	match job["kind"]:
+		AutoJob.PLANT:
+			if not _upkeep._debit(base,{job["seed"]:1,"water":1}):
+				return false
+			return _record_plant(base,cell,job["seed"])
+		AutoJob.HARVEST:
+			if not _upkeep._store_worker_crop_harvest(base,cell,worker,job["seed"]):
+				return false
+			_plots.erase(cell)
+		AutoJob.WATER:
+			if _auto_raw_water(base):
+				_collectors[base]["reserve"] -= 1
+			elif not _upkeep._debit(base,{"water":1}):
+				return false
+			_plots[cell]["moisture"] = mini(MAX_MOISTURE,_plots[cell]["moisture"]+2)
+		_:
+			return false
+	_revision += 1
+	return true
+
+func auto_has_cells() -> bool:
+	return not _auto_cells.is_empty()

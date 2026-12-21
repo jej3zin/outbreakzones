@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/group_codec.gd")
+const ShelterCodec = preload("res://shelter/auto_resident_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -48,7 +48,7 @@ var _worker := 0
 var _community_result: Label
 var _selection: Line2D
 var _result_until := 0
-const COMMUNITY_KEYS := [KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE]
+const COMMUNITY_KEYS := [KEY_F3,KEY_F4,KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE]
 const ORDER_TEXT := {
 	"assigned":"atribuída","inactive":"região inativa","threat":"em fuga","access":"sem acesso",
 	"capacity":"limite de cultivos","materials":"faltam insumos","planning":"buscando caminho",
@@ -252,7 +252,7 @@ func _physics_process(_delta: float) -> void:
 		# Invalidate stale claims/targets before any save, even between movement ticks.
 		_agriculture.planting_orders().advance(_clock.tick_of_day() % Simulation.AI_INTERVAL == 0)
 	if _escort != null and not _clock.is_paused() and (_escort.worker != 0 or _escort.contact != 0):
-		_escort.advance(_simulation.registry,_bases,_agriculture,_shelter)
+		_escort.advance(_simulation.registry,_bases,_agriculture,_shelter,_simulation.npc_medical_actions() if _clock.tick_of_day()%Simulation.AI_INTERVAL == 0 else {})
 		if _escort.contact != 0 and not _escort.in_reach(_simulation.registry,_escort.contact):
 			_escort.contact = 0
 			_save_notice.text = "Conversa encerrada • distância ou obstáculo"
@@ -300,7 +300,7 @@ func capture_play_state() -> Dictionary:
 	if _shelter != null:
 		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
 		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
-		return ShelterCodec.wrap(snapshot,_escort)
+		return ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture,_maintenance)
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -515,7 +515,7 @@ func _refresh_preview() -> void:
 					_outbreak_label.add_theme_stylebox_override("normal",_community_result.get_theme_stylebox("normal"))
 				_outbreak_label.position.y = 6
 				if _escort.panel:
-					_outbreak_label.text = _escort.summary(registry)
+					_outbreak_label.text = _escort.summary(registry,_simulation.npc_defenses(),_simulation)
 				else:
 					_outbreak_label.text = _talk_text() if talking else _community_text()
 			elif not _shelter_perf:
@@ -781,7 +781,7 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 		return _talk_command(key)
 	var ok: bool = false
 	match key:
-		KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_BACKSPACE,KEY_DELETE:
+		KEY_F3,KEY_F4,KEY_F6,KEY_F7,KEY_F8,KEY_F10,KEY_F11,KEY_F12,KEY_BACKSPACE,KEY_DELETE:
 			var accepted := _community_command(key,cell)
 			if key == KEY_F6:
 				_community_result.text = ""
@@ -852,7 +852,13 @@ func _base_command(key: int) -> bool:
 		return false
 	var id: int = _bases.base_at(cell)
 	if key == KEY_N:
-		return id != 0 and _bases.abandon(id)
+		if id == 0 or not _bases.abandon(id):
+			return false
+		_agriculture.clear_auto_base(id)
+		_maintenance.clear_worker_repair(id)
+		_maintenance.clear_supply_base(id)
+		_maintenance.clear_scout_base(id)
+		return true
 	if key != KEY_B:
 		return false
 	if id != 0:
@@ -964,6 +970,17 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 	if not _community_open or not _bases.can_access_stock(base):
 		return false
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
+	if key == KEY_F4:
+		return _maintenance.toggle_autonomy(base)
+	if key == KEY_F3:
+		return _maintenance.toggle_supply(base,STOCK_ITEMS[_stock_index])
+	if key == KEY_F12:
+		return _maintenance.toggle_worker_repair(base)
+	if key == KEY_F11:
+		var ok: bool = _agriculture.toggle_auto_cell(base,cell,Crops.SEED_IDS[_crop_index])
+		if ok:
+			queue_redraw()
+		return ok
 	if key == KEY_F7:
 		var candidates: Array[int] = []
 		if board != null:
@@ -992,7 +1009,13 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 	if key == KEY_F8:
 		if not _bases.worker_inside(base,_worker) or _worker not in _simulation.registry.active_ids():
 			return false
-		return _agriculture.planting_orders().enroll(base,_worker)
+		var orders: RefCounted=_agriculture.planting_orders()
+		var first: bool=orders.members_at(base).is_empty()
+		if not orders.enroll(base,_worker):
+			return false
+		if first:
+			_maintenance.initialize_autonomy(base)
+		return true
 	if board == null or board.member_base(_worker) != base:
 		return false
 	match key:
@@ -1011,7 +1034,11 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			EXPAND_BASE: message = "Base #%d ampliada para 16×16." % base
 			KEY_B: message = "Base #%d ativa. F7 seleciona um civil." % base
 			KEY_F7: message = civil + " selecionado."
-			KEY_F8: message = civil + " vinculado à base #%d." % base
+			KEY_F8: message = civil + " vinculado à base #%d. Autonomia: %s" % [base,_maintenance.autonomy_status(base)]
+			KEY_F4: message = "Autonomia comunitária: "+_maintenance.autonomy_status(base)
+			KEY_F3: message = "Coleta externa de %s: %s." % [item,"autorizada" if _maintenance.supply_enabled(base,STOCK_ITEMS[_stock_index]) else "desativada"]
+			KEY_F12: message = "Reparos autônomos: %s." % ("autorizados" if _maintenance.worker_repair_enabled(base) else "desativados")
+			KEY_F11: message = "Cultivo automático %s em (%d, %d)." % ["removido" if _agriculture.auto_cell_view(cell).is_empty() else "autorizado",cell.x,cell.y]
 			KEY_F10: message = "Ordem #%d criada para %s em (%d, %d)." % [_agriculture.planting_orders().latest(_worker)["id"],civil,cell.x,cell.y]
 			KEY_BACKSPACE: message = "Ordem cancelada para " + civil + "."
 			KEY_DELETE: message = civil + " desvinculado."
@@ -1031,6 +1058,12 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			message = item + (" em falta na mochila. Use G para coletar." if key == KEY_8 else " em falta na base.")
 		else:
 			message = "Transferência recusada. Confira espaço e acesso."
+	elif key == KEY_F4:
+		message = "Autonomia indisponível nesta base."
+	elif key == KEY_F3:
+		message = "Coleta recusada: escolha um item não perecível."
+	elif key == KEY_F11:
+		message = "Cultivo automático recusado: solo, limite ou território."
 	elif key == KEY_F7:
 		message = "Nenhum civil disponível nesta base. Aguarde e use F7."
 	elif _worker == 0:
@@ -1065,6 +1098,11 @@ func _draw() -> void:
 	var area := Rect2(Vector2(_territory.position)*Terrain.TILE_SIZE,Vector2(_territory.size)*Terrain.TILE_SIZE)
 	draw_rect(area,Color("#43deb51a"))
 	draw_rect(area,Color("#55efcf"),false,2.0)
+	for row in _agriculture.auto_checkpoint():
+		var cell: Vector3i = row["cell"]
+		if _territory.has_point(Vector2i(cell.x,cell.y)):
+			var tile := Rect2(Vector2(cell.x,cell.y)*Terrain.TILE_SIZE,Vector2.ONE*Terrain.TILE_SIZE)
+			draw_rect(tile.grow(-5),Color("#e3c15b"),false,2.0)
 	var aim := Rect2(Vector2(_aim.x,_aim.y)*Terrain.TILE_SIZE,Vector2.ONE*Terrain.TILE_SIZE)
 	draw_rect(aim.grow(-3),Color("#71ff8d") if _aim_valid else Color("#ff8169"),false,2.0)
 
@@ -1100,6 +1138,7 @@ func _community_text() -> String:
 		return "\n".join(lines)
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
+	lines.append("F4 %s | F12 reparos %s | F3 coleta %s | Cargas %d" % [_maintenance.autonomy_status(base),"ON" if _maintenance.worker_repair_enabled(base) else "OFF","ON" if _maintenance.supply_enabled(base,item) else "OFF",_maintenance.supply_in_transit(base)])
 	var bounds: Rect2i = _bases.base_view(base)["bounds"]
 	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
 	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
@@ -1113,7 +1152,9 @@ func _community_text() -> String:
 	if not bounds.has_point(Vector2i(cursor)):
 		reason = "fora da base"
 	lines.append("C trocar   Custo 1 semente (%s) + 1 água   |   Estoque %d / %d" % [Crops.definition(seed)["label"],stock.get(seed,0),stock.get("water",0)])
-	lines.append("F10 plantar em (%d, %d) • %s    Backspace cancelar" % [cursor.x,cursor.y,reason])
+	var authorized: Dictionary = _agriculture.auto_cell_view(Vector3i(int(cursor.x),int(cursor.y),_floor))
+	lines.append("F10 plantar (%d, %d) • %s | Backspace cancelar" % [cursor.x,cursor.y,reason])
+	lines.append("F11 cultivo automático: %s | %d/%d células" % ["marcado" if not authorized.is_empty() else "livre",_agriculture.auto_cell_count(base),_agriculture.MAX_PER_BASE])
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
 	var bound: bool = board != null and board.member_base(_worker) == base
 	if _worker == 0:
@@ -1126,6 +1167,20 @@ func _community_text() -> String:
 			state += "   (%d, %d)" % [pos.x,pos.y]
 			if actor["floor"] != 0 or not bounds.has_point(Vector2i(pos)):
 				state += "   FORA DA BASE"
+		var injury: Dictionary = _simulation.npc_injury_view(_worker)
+		if injury.get("bleeding",0)>0:
+			state += " | Sang. %d"%injury["bleeding"]
+		var action: Dictionary = _simulation.npc_farm_actions().get(_worker,{})
+		if not action.is_empty():
+			state += " | "+["Colheu","Regou","Plantou"][action["kind"]]
+		var scouting: String=_simulation.npc_scouting(_worker)
+		if scouting=="scout" or scouting=="observe":
+			state += " | Explorando"
+		elif scouting=="return":
+			state += " | Retornando"
+		var cargo: Dictionary = _maintenance.supply_cargo(_worker)
+		if not cargo.is_empty():
+			state += " | Carga: "+STOCK_LABELS[STOCK_ITEMS.find(cargo["item"])]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
 	if bound:
 		var row: Dictionary = board.latest(_worker)

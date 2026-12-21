@@ -1,6 +1,7 @@
 extends RefCounted
 ## DEV needs in integer units; one clock is the time authority.
 ## Hunger/thirst: 0 satisfied, LIMIT critical. Energy/stamina: LIMIT full, 0 depleted.
+const Physiology = preload("res://survival/physiology.gd")
 const Foods = preload("res://survival/food_catalog.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -56,18 +57,13 @@ func sync(activity: Variant) -> bool:
 		return false
 	if ticks == 0:
 		return true
-	var hunger_rate: int = 1 + int(activity)
-	var thirst_rate: int = 2 + int(activity)
-	var energy_rate: int = 1 + int(activity)
-	var stamina_rate: int = 20
-	if activity == Activity.WALK:
-		stamina_rate = 4
-	elif activity == Activity.SPRINT:
-		stamina_rate = -30
-	_hunger = mini(LIMIT, _hunger + ticks * hunger_rate)
-	_thirst = mini(LIMIT, _thirst + ticks * thirst_rate)
-	_energy = maxi(0, _energy - ticks * energy_rate)
-	_stamina = clampi(_stamina + ticks * stamina_rate, 0, LIMIT)
+	var next := Physiology.advance(_hunger,_thirst,_energy,_stamina,ticks,int(activity))
+	if next.x < 0:
+		return false
+	_hunger = next.x
+	_thirst = next.y
+	_energy = next.z
+	_stamina = next.w
 	_cursor = now
 	return true
 
@@ -86,10 +82,13 @@ func sync_sleep(injuries: RefCounted) -> bool:
 		return false
 	if ticks == 0:
 		return true
-	_hunger = mini(LIMIT, _hunger + ticks)
-	_thirst = mini(LIMIT, _thirst + ticks * 2)
-	_energy = mini(LIMIT, _energy + ticks * SLEEP_ENERGY_RATE)
-	_stamina = mini(LIMIT, _stamina + ticks * SLEEP_STAMINA_RATE)
+	var next := Physiology.advance(_hunger,_thirst,_energy,_stamina,ticks,Physiology.Activity.SLEEP)
+	if next.x < 0:
+		return false
+	_hunger = next.x
+	_thirst = next.y
+	_energy = next.z
+	_stamina = next.w
 	_cursor = now
 	return true
 

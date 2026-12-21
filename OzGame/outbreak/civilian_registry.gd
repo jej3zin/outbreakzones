@@ -7,6 +7,9 @@ const Infection = preload("res://outbreak/infection_state.gd")
 const Movement = preload("res://outbreak/civilian_movement.gd")
 const Sense = preload("res://outbreak/infected_perception.gd")
 enum State { ROUTINE, FLEE, TRANSFORMED, DEAD }
+# Live Shelter observes confirmed nonlethal infected hits on civilians.
+# Never emitted by gradual injury damage or player attacks.
+signal npc_wounded(id: int, damage: int)
 const MAX_ENTITIES: int = 256
 const MAX_ACTIVE: int = 32
 const MAX_HEALTH: int = 100
@@ -260,6 +263,8 @@ func attack(attacker_id: int, target_id: int) -> bool:
 	target["health"] = maxi(0, int(target["health"]) - damage)
 	if target["health"] == 0:
 		mark_dead(target_id)
+	elif infected and target_id != _player_id:
+		npc_wounded.emit(target_id,damage)
 	return true
 
 func all_ids() -> Array[int]:
@@ -404,6 +409,21 @@ func apply_survival_damage(actor_id: int, amount: Variant) -> bool:
 	if r["state"] != State.ROUTINE:
 		return false
 	r["health"] = maxi(0, int(r["health"]) - int(amount))
+	if r["health"] == 0:
+		mark_dead(actor_id)
+	return true
+
+# Internal wound settlement. Preserve the existing player-only entry point
+# and do not turn bleeding damage into a fresh combat wound.
+func apply_npc_injury_damage(actor_id: int, amount: Variant) -> bool:
+	if actor_id <= 0 or actor_id == _player_id or not _records.has(actor_id):
+		return false
+	if typeof(amount) != TYPE_INT or amount <= 0 or amount > MAX_HEALTH:
+		return false
+	var r: Dictionary = _records[actor_id]
+	if r["state"] not in [State.ROUTINE,State.FLEE]:
+		return false
+	r["health"] = maxi(0,int(r["health"])-int(amount))
 	if r["health"] == 0:
 		mark_dead(actor_id)
 	return true

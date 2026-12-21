@@ -1,5 +1,10 @@
 extends RefCounted
 ## One authoritative simulation tick. Scheduling phase derived from the saved World clock.
+const NpcInjuries = preload("res://survival/npc_injuries.gd")
+const NpcNeeds = preload("res://survival/npc_needs.gd")
+const NpcObserver = preload("res://survival/npc_observer.gd")
+const Defense = preload("res://shelter/npc_defense_policy.gd")
+const RestPolicy = preload("res://shelter/npc_rest_policy.gd")
 const Agriculture = preload("res://shelter/base_agriculture.gd")
 const Power = preload("res://shelter/base_power.gd")
 const Maintenance = preload("res://shelter/base_maintenance.gd")
@@ -18,6 +23,7 @@ const REGION_INTERVAL: int = 60
 const FLEE_RANGE: int = 80
 const PLAYER_PICK_RADIUS: int = 16
 const KNOCKBACK_PIXELS: int = 4
+const NPC_ROUTE_TARGET_LIMIT: int = 3
 const DIRECTIONAL_DOT: float = 0.5
 var clock: RefCounted
 var registry: RefCounted
@@ -28,6 +34,26 @@ var _maintenance: RefCounted
 var _power: RefCounted
 var _agriculture: RefCounted
 var escort: RefCounted
+var _npc_observer: RefCounted
+var _npc_resting: Dictionary = {}
+var _npc_rest_selected: Dictionary = {}
+var _npc_rest_used: bool = false
+# Transient UI events, never saved or replayed.
+var _npc_defenses: Dictionary = {}
+var _npc_wounds: RefCounted
+var _npc_medical_actions: Dictionary = {}
+var _npc_medical_involved: Dictionary = {}
+var _npc_bleeders: Array[int] = []
+var _npc_farm_selected: Dictionary = {}
+var _npc_farm_reserved: Dictionary = {}
+var _npc_farm_actions: Dictionary = {}
+var _npc_repair_selected: Dictionary = {}
+var _npc_repair_reserved: Dictionary = {}
+var _npc_repair_actions: Dictionary = {}
+var _npc_supply_selected: Dictionary = {}
+var _npc_supply_reserved: Dictionary = {}
+var _npc_supply_actions: Dictionary = {}
+var _npc_scouting: Dictionary = {}
 
 func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted, ai: RefCounted) -> bool:
 	if clock != null or not world_clock is Clock or not actors is Registry or not regional is Regions or not ai is Controller:
@@ -41,7 +67,30 @@ func configure(world_clock: RefCounted, actors: RefCounted, regional: RefCounted
 	return true
 
 func _civilian_cycle() -> void:
+	_npc_rest_selected.clear()
+	_npc_defenses.clear()
+	_npc_medical_actions.clear()
+	_npc_medical_involved.clear()
+	_npc_bleeders.clear()
+	_npc_farm_selected.clear()
+	_npc_farm_reserved.clear()
+	_npc_farm_actions.clear()
+	_npc_repair_selected.clear()
+	_npc_repair_reserved.clear()
+	_npc_repair_actions.clear()
+	_npc_supply_selected.clear()
+	_npc_supply_reserved.clear()
+	_npc_supply_actions.clear()
+	_npc_scouting.clear()
+	if _maintenance != null:
+		_maintenance.prune_worker_repair()
+		_maintenance.prune_supply_bases()
+		_maintenance.prune_scout_bases()
+	if _agriculture != null and _agriculture.auto_has_cells():
+		_agriculture.prune_auto_cells()
 	var active: Array = registry.active_ids()
+	if _npc_wounds != null:
+		_npc_bleeders = _npc_wounds.bleeding_ids().filter(func(id: int) -> bool: return id in active)
 	var views: Dictionary = {}
 	for id in active:
 		views[id] = registry.actor_view(id)
@@ -56,7 +105,7 @@ func _civilian_cycle() -> void:
 		var best: int = FLEE_RANGE * FLEE_RANGE + 1
 		for other in active:
 			var target: Dictionary = views[other]
-			if target["state"] != Registry.State.TRANSFORMED:
+			if target["state"] != Registry.State.TRANSFORMED or registry.actor_view(other)["state"] != Registry.State.TRANSFORMED:
 				continue
 			var distance: int = (pixel - Vector2i(target["pixel"])).length_squared()
 			if distance >= best:
@@ -66,10 +115,27 @@ func _civilian_cycle() -> void:
 				nearest = other
 		registry.set_threat(id, nearest != 0)
 		if nearest != 0:
-			registry.steer(id, views[nearest]["pixel"])
+			if _npc_try_defense(id,active):
+				continue
+			if not _npc_seek_threat_cover(id,views):
+				registry.steer(id, views[nearest]["pixel"])
 		elif escort != null and (escort.members.has(id) or escort.contact == id):
 			continue
 		elif actor["floor"] == 0:
+			if _npc_seek_medical(id):
+				continue
+			if _npc_seek_rest(id):
+				continue
+			if _npc_seek_ration(id):
+				continue
+			if _npc_seek_supply(id,true):
+				continue
+			if _npc_seek_repair_job(id):
+				continue
+			if _npc_seek_farm_job(id):
+				continue
+			if _npc_seek_supply(id,false) or _npc_seek_scout(id) or _npc_return_home(id):
+				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
 				_shelter_routine(id,pixel,chunk)
@@ -177,6 +243,8 @@ func tick_survival(center: Vector2i, survival: RefCounted, activity: int, shelte
 func _after_clock_tick(center: Vector2i) -> bool:
 	registry.sync_active(center)
 	registry.advance_ticks(1)
+	if _npc_wounds != null and not _npc_wounds.advance():
+		return false
 	var phase: int = clock.tick_of_day()
 	if phase % AI_INTERVAL == 0:
 		_civilian_cycle()
@@ -184,7 +252,427 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		controller.resolve_attacks()
 	if phase % REGION_INTERVAL == 0:
 		regions.refresh()
+	if _npc_observer != null and phase % AI_INTERVAL == 0:
+		_npc_medical_cycle()
+		var still_resting := _npc_validate_rest_selection()
+		var completed: Dictionary = {}
+		for id in still_resting:
+			if _npc_resting.has(id):
+				completed[id] = true
+				var now: int = clock.day_index()*Clock.TICKS_PER_DAY+clock.tick_of_day()
+				if _npc_wounds != null and _npc_observer.completed_sleep(id,registry.actor_view(id),true,now):
+					_npc_wounds.recover(id,AI_INTERVAL)
+		if not _npc_observer.observe(clock,registry,completed):
+			return false
+		_npc_resting = still_resting
+		for id in _npc_resting.keys():
+			var entry: Dictionary = _npc_observer.view(id)
+			if entry.is_empty() or not RestPolicy.wants_rest(entry["values"],true):
+				_npc_resting.erase(id)
+		_npc_commit_repair_jobs()
+		_npc_commit_farm_jobs()
+		_npc_commit_supply_jobs()
+		_npc_ration_cycle()
 	return true
+
+# Only idle community members can forage. The same gate is used for
+# movement and final debit. Conversation/escort/planting and danger win.
+func _npc_forage_base(id: int) -> int:
+	if _npc_observer == null or _agriculture == null or not _agriculture.has_community_board():
+		return 0
+	var board: RefCounted = _agriculture.planting_orders()
+	if board.busy(id) or (escort != null and (escort.members.has(id) or escort.contact == id)):
+		return 0
+	return board.member_base(id)
+
+# Only current party allies or residents of the same live claim. Neither a
+# stranger nor a resident of another base is implicitly a party member.
+func _npc_defense_allies(id: int) -> Array[int]:
+	var allies: Array[int] = []
+	if _npc_observer == null or _agriculture == null or not _agriculture.has_community_board():
+		return allies
+	var board: RefCounted = _agriculture.planting_orders()
+	if board.busy(id) or (escort != null and escort.contact == id):
+		return allies
+	if escort != null and escort.members.has(id):
+		allies.append(registry.player_id())
+		for other in escort.members:
+			if other != id:
+				allies.append(other)
+	var bounds: Rect2i = board.member_bounds(id)
+	if bounds.has_area():
+		var scope := Maintenance.RationRoute.bounds_pixels(bounds)
+		var actor: Dictionary = registry.actor_view(id)
+		if scope.has_point(actor["pixel"]):
+			for other in board.members_at(board.member_base(id)):
+				var candidate: Dictionary = registry.actor_view(other)
+				if other != id and not candidate.is_empty() and scope.has_point(candidate["pixel"]) and not allies.has(other):
+					allies.append(other)
+	allies.sort()
+	return allies
+
+func _npc_try_defense(id: int,active: Array) -> bool:
+	if _npc_observer == null or (_npc_wounds != null and _npc_wounds.bleeding(id)>0) or not Defense.ready(registry.actor_view(id),_npc_observer.view(id)):
+		return false
+	var allies := _npc_defense_allies(id)
+	if allies.is_empty():
+		return false
+	var selected := Defense.select(registry,id,allies,active)
+	if selected.is_empty() or not registry.attack(id,selected["enemy"]):
+		return false
+	_npc_defenses[id] = selected
+	# Keep FLEE so existing escort and worker schedulers cannot move or plant
+	# in the same decision interval. They resume the preserved order on safety.
+	return true
+
+func npc_defenses() -> Dictionary:
+	return _npc_defenses.duplicate(true)
+
+## Medical eligibility is distinct from the resource transaction. Base
+## residents may seek supplies; escorts respect explicit movement orders
+## and perform opportunistic aid only when already at the medical source.
+func _npc_medical_base(id: int) -> int:
+	if _npc_wounds == null or _agriculture == null or not _agriculture.has_community_board() or id == registry.player_id():
+		return -1
+	var board: RefCounted = _agriculture.planting_orders()
+	if board.member_bounds(id).has_area():
+		return board.member_base(id)
+	if escort != null and escort.members.has(id):
+		return _maintenance.medical_base_at(id)
+	return -1
+
+func _npc_medical_related(helper: int,patient: int,base: int) -> bool:
+	if base < 0 or _npc_medical_base(helper) != base or _npc_medical_base(patient) != base:
+		return false
+	if helper == patient:
+		return true
+	if escort != null and escort.members.has(helper) and escort.members.has(patient):
+		return true
+	var board: RefCounted = _agriculture.planting_orders()
+	return base > 0 and board.member_base(helper) == base and board.member_base(patient) == base
+
+func _npc_medical_helper(id: int,patient: int) -> bool:
+	if _npc_medical_involved.has(id) or (escort != null and escort.contact == id) or _agriculture.planting_orders().busy(id) or not _npc_resource_safe(id):
+		return false
+	if id == patient:
+		return true # A critical or wounded actor may still treat its OWN bleed.
+	if _npc_wounds.bleeding(id) != 0 or registry.actor_view(id)["health"] <= Defense.WOUNDED:
+		return false
+	var entry: Dictionary = _npc_observer.view(id)
+	if entry.is_empty():
+		return false
+	var values: Vector4i = entry["values"]
+	return values.x < NpcNeeds.RATION_TRIGGER and values.y < NpcNeeds.RATION_TRIGGER and values.z > Defense.MIN_ENERGY and values.w > Defense.MIN_ENERGY
+
+func _npc_seek_medical(id: int) -> bool:
+	if _npc_bleeders.is_empty():
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0 or not _npc_resource_safe(id):
+		return false
+	var self_care: bool = _npc_wounds.bleeding(id)>0
+	if not _npc_medical_helper(id,id if self_care else 0):
+		return false
+	var attempts: int = 0
+	var actor: Dictionary = registry.actor_view(id)
+	for target in _maintenance.medical_sources(base,id):
+		if not self_care:
+			var needed := false
+			for patient in _npc_bleeders:
+				if patient == id or not _npc_medical_related(id,patient,base) or not _npc_resource_safe(patient) or not _maintenance.medical_access(base,patient,target):
+					continue
+				var other: Dictionary = registry.actor_view(patient)
+				if registry.can_sense(actor["pixel"],0,other["pixel"],other["floor"],FLEE_RANGE):
+					needed = true
+					break
+			if not needed:
+				continue
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		var route: Dictionary = _maintenance.medical_route(base,id,target)
+		if route.get("status") == "access":
+			return true
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			return true
+	return false
+
+func _npc_medical_cycle() -> void:
+	if _npc_wounds == null:
+		return
+	var patients: Array[int] = _npc_wounds.bleeding_ids()
+	if patients.is_empty():
+		return
+	var active: Array = registry.active_ids()
+	patients = patients.filter(func(id: int) -> bool: return id in active)
+	patients.sort_custom(func(a: int,b: int) -> bool:
+		var sa: int = _npc_wounds.bleeding(a)
+		var sb: int = _npc_wounds.bleeding(b)
+		var ha: int = registry.actor_view(a)["health"]
+		var hb: int = registry.actor_view(b)["health"]
+		return sa > sb or (sa == sb and (ha < hb or (ha == hb and a < b))))
+	for patient in patients:
+		var base := _npc_medical_base(patient)
+		if base < 0 or _npc_medical_involved.has(patient) or not _npc_resource_safe(patient):
+			continue
+		var patient_actor: Dictionary = registry.actor_view(patient)
+		var candidates: Array = active.duplicate()
+		candidates.erase(patient)
+		candidates.append(patient) # Prefer real assistance over self-care.
+		for helper in candidates:
+			if not _npc_medical_related(helper,patient,base) or not _npc_medical_helper(helper,patient):
+				continue
+			var helper_actor: Dictionary = registry.actor_view(helper)
+			if not registry.can_sense(helper_actor["pixel"],helper_actor["floor"],patient_actor["pixel"],patient_actor["floor"],Maintenance.MEDICAL_ALLY_REACH):
+				continue
+			var treated := false
+			for target in _maintenance.medical_sources(base,helper):
+				if not _maintenance.medical_access(base,helper,target) or not _maintenance.medical_access(base,patient,target):
+					continue
+				if _npc_wounds.treat(patient,_maintenance.consume_medical_bandage.bind(base,helper,patient,target)):
+					_npc_medical_actions[helper] = patient
+					_npc_medical_involved[helper] = true
+					_npc_medical_involved[patient] = true
+					treated = true
+					break
+			if treated:
+				break
+
+func npc_medical_actions() -> Dictionary:
+	return _npc_medical_actions.duplicate()
+
+func npc_injury_view(id: int) -> Dictionary:
+	return {} if _npc_wounds == null else _npc_wounds.view(id)
+
+func npc_injury_used() -> bool:
+	return _npc_wounds != null and _npc_wounds.used()
+
+func npc_injury_checkpoint() -> Dictionary:
+	return {} if _npc_wounds == null else _npc_wounds.checkpoint()
+
+func restore_npc_injuries(data: Dictionary) -> bool:
+	return _npc_wounds != null and _npc_wounds.restore(data)
+
+# Community autonomy is opt-in per soil cell. The manual order board,
+# danger, medical care, rest, rations and explicit party orders all win.
+func _npc_farm_ready(id: int) -> bool:
+	if _npc_medical_involved.has(id) or (_npc_wounds != null and _npc_wounds.bleeding(id)>0) or not _npc_resource_safe(id):
+		return false
+	var actor: Dictionary = registry.actor_view(id)
+	var entry: Dictionary = _npc_observer.view(id)
+	if actor.get("health",0)<=Defense.WOUNDED or entry.is_empty():
+		return false
+	var v: Vector4i = entry["values"]
+	return v.x<NpcNeeds.RATION_TRIGGER and v.y<NpcNeeds.RATION_TRIGGER and v.z>RestPolicy.REST_START and v.w>Defense.MIN_ENERGY
+
+
+# Urgent structural work follows survival and explicit orders, before farming.
+func _npc_seek_repair_job(id: int) -> bool:
+	if _maintenance == null:
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0 or not _maintenance.worker_repair_enabled(base) or not _npc_farm_ready(id):
+		return false
+	var attempts := 0
+	for job in _maintenance.worker_repair_jobs(base,id,_npc_repair_reserved):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		var cell: Vector3i = job["cell"]
+		if _maintenance.worker_repair_access(base,cell,id):
+			_npc_repair_reserved[cell] = id
+			_npc_repair_selected[id] = {"base":base,"cell":cell}
+			return true
+		var route: Dictionary = _maintenance.worker_repair_route(base,id,cell)
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			_npc_repair_reserved[cell] = id
+			return true
+	return false
+
+func _npc_commit_repair_jobs() -> void:
+	for id in _npc_repair_selected:
+		var row: Dictionary = _npc_repair_selected[id]
+		if _npc_forage_base(id) != row["base"] or not _npc_farm_ready(id) or _npc_resting.has(id):
+			continue
+		if _maintenance.commit_worker_repair(row["base"],row["cell"],id):
+			_npc_repair_actions[id] = row.duplicate()
+
+func npc_repair_actions() -> Dictionary:
+	return _npc_repair_actions.duplicate(true)
+
+func _npc_seek_farm_job(id: int) -> bool:
+	if _agriculture == null or not _agriculture.auto_has_cells():
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0 or not _npc_farm_ready(id):
+		return false
+	var attempts := 0
+	for job in _agriculture.auto_jobs(base,id,_npc_farm_reserved):
+		if attempts >= NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts += 1
+		if _agriculture.auto_job_access(base,id,job):
+			_npc_farm_reserved[job["cell"]] = id
+			_npc_farm_selected[id] = {"base":base,"job":job}
+			return true
+		var route: Dictionary = _agriculture.auto_job_route(base,id,job)
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			_npc_farm_reserved[job["cell"]] = id
+			return true
+	return false
+
+func _npc_commit_farm_jobs() -> void:
+	# A route never itself performs a task. Revalidate after combat, wound
+	# care and needs update; ordered synchronous debits cannot double spend.
+	for id in _npc_farm_selected:
+		var row: Dictionary = _npc_farm_selected[id]
+		if _npc_forage_base(id) != row["base"] or not _npc_farm_ready(id) or _npc_resting.has(id):
+			continue
+		if _agriculture.commit_auto_job(row["base"],id,row["job"]):
+			_npc_farm_actions[id] = row["job"].duplicate()
+
+func npc_farm_actions() -> Dictionary:
+	return _npc_farm_actions.duplicate(true)
+
+func _npc_seek_threat_cover(id: int,views: Dictionary) -> bool:
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var route: Dictionary = _maintenance.rest_route(base,id,true)
+	if route.get("status") != "walking":
+		return false
+	var origin: Vector2i = registry.actor_view(id)["pixel"]
+	var destination: Vector2i = origin + route["delta"]
+	# Never move closer to a currently perceived threat in order to enter
+	# a shelter. Fallback remains the existing immediate flee behavior.
+	for other in views:
+		var target: Dictionary = views[other]
+		var pixel: Vector2i = target["pixel"]
+		if target["state"] == Registry.State.TRANSFORMED and registry.can_sense(origin,0,pixel,target["floor"],FLEE_RANGE) and (destination-pixel).length_squared() < (origin-pixel).length_squared():
+			return false
+	return registry.move_step(id,route["delta"])
+
+func _npc_seek_rest(id: int) -> bool:
+	var base := _npc_forage_base(id)
+	if base == 0 or (_npc_wounds != null and _npc_wounds.bleeding(id)>0):
+		return false
+	var entry: Dictionary = _npc_observer.view(id)
+	if entry.is_empty() or not RestPolicy.wants_rest(entry["values"],_npc_resting.has(id)) or not _npc_resource_safe(id):
+		return false
+	if _maintenance.rest_covered(base,id):
+		_npc_rest_selected[id] = registry.actor_view(id)["health"]
+		return true
+	var route: Dictionary = _maintenance.rest_route(base,id,false)
+	return route.get("status") == "walking" and registry.move_step(id,route["delta"])
+
+func _npc_validate_rest_selection() -> Dictionary:
+	var selected := {}
+	for id in _npc_rest_selected:
+		var base := _npc_forage_base(id)
+		if base == 0 or _npc_medical_involved.has(id) or (_npc_wounds != null and _npc_wounds.bleeding(id)>0) or not _npc_resource_safe(id) or not _maintenance.rest_covered(base,id) or registry.actor_view(id)["health"] != _npc_rest_selected[id]:
+			continue
+		selected[id] = true
+		_npc_rest_used = true
+	return selected
+
+func npc_is_resting(id: int) -> bool:
+	return _npc_resting.has(id)
+
+func npc_rest_used() -> bool:
+	return _npc_rest_used
+
+func npc_rest_ids() -> Array[int]:
+	var result: Array[int] = []
+	for id in _npc_resting:
+		var actor: Dictionary = registry.actor_view(id)
+		if not actor.is_empty() and actor["state"] in [Registry.State.ROUTINE,Registry.State.FLEE]:
+			result.append(id)
+	result.sort()
+	return result
+
+func restore_npc_rest(ids: Array) -> bool:
+	if _npc_observer == null or ids.size() > Registry.MAX_ENTITIES:
+		return false
+	var sampled: Dictionary = {}
+	for row in _npc_observer.checkpoint(registry).get("records",[]):
+		sampled[row["id"]] = row
+	var candidate := {}
+	var previous: int = 0
+	for id in ids:
+		if typeof(id) != TYPE_INT or id <= previous or not sampled.has(id):
+			return false
+		var row: Dictionary = sampled[id]
+		if row["tick"] < 0 or not row["active"] or not RestPolicy.covered(row["pixel"],row["floor"]) or not RestPolicy.wants_rest(Vector4i(row["hunger"],row["thirst"],row["energy"],row["stamina"]),true):
+			return false
+		candidate[id] = true
+		previous = id
+	_npc_resting = candidate
+	_npc_rest_used = true
+	return true
+
+func _npc_seek_ration(id: int) -> bool:
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var attempts := 0
+	for category in _npc_observer.ration_categories(id):
+		for target in _maintenance.ration_sources(base,id,category):
+			if attempts >= NPC_ROUTE_TARGET_LIMIT:
+				break
+			attempts += 1
+			var route: Dictionary = _maintenance.ration_route(base,id,target)
+			if route.get("status") == "access":
+				return true
+			if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+				return true
+	return false
+
+func _npc_return_home(id: int) -> bool:
+	# Return after valid external procurement opportunities are evaluated.
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var home: Dictionary = _maintenance.ration_return_target(base,id)
+	if not home.is_empty():
+		var route: Dictionary = _maintenance.ration_route(base,id,home)
+		if route.get("status") == "walking" and registry.move_step(id,route["delta"]):
+			return true
+	return false
+
+func _npc_resource_safe(id: int) -> bool:
+	var actor: Dictionary = registry.actor_view(id)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE:
+		return false
+	for other in registry.active_ids():
+		var target: Dictionary = registry.actor_view(other)
+		if target["state"] == Registry.State.TRANSFORMED and (Vector2i(actor["pixel"])-Vector2i(target["pixel"])).length_squared() <= FLEE_RANGE*FLEE_RANGE and registry.can_sense(actor["pixel"],actor["floor"],target["pixel"],target["floor"],FLEE_RANGE):
+			return false
+	return true
+
+func _npc_ration_cycle() -> void:
+	for id in registry.active_ids():
+		var base := _npc_forage_base(id)
+		if base == 0 or _npc_resting.has(id) or _npc_medical_involved.has(id) or _npc_farm_actions.has(id) or _npc_repair_actions.has(id) or _npc_supply_actions.has(id):
+			continue
+		var categories: Array = _npc_observer.ration_categories(id)
+		if categories.is_empty() or not _npc_resource_safe(id):
+			continue
+		var consumed := false
+		var actor: Dictionary = registry.actor_view(id)
+		for category in categories:
+			for target in _maintenance.ration_sources(base,id,category):
+				if not registry.can_sense(actor["pixel"],actor["floor"],target["pixel"],0,Maintenance.RationRoute.ACCESS):
+					continue
+				var debit: Callable
+				if target["source"] == 0:
+					debit = _maintenance.consume_worker_ration.bind(base,id,target["item"])
+				else:
+					debit = _maintenance.consume_worker_cache.bind(base,id,target["source"],target["item"])
+				if _npc_observer.consume_ration(id,target["item"],debit):
+					consumed = true
+					break
+			if consumed:
+				break
 
 func groups() -> Array:
 	if registry == null:
@@ -320,8 +808,101 @@ func attach_agriculture(farm: RefCounted, survival: RefCounted) -> bool:
 		return false
 	if not survival.owns_session(clock,registry) or not survival.owns_maintenance(_maintenance) or not survival.owns_agriculture(farm) or not farm.owns_runtime(clock,_maintenance,_shelter_site) or farm.snapshot().is_empty():
 		return false
+	# Observation is opt-in for Shelter; legacy modes stay unchanged.
+	var observer := NpcObserver.new()
+	if not observer.observe(clock,registry):
+		return false
+	var wounds := NpcInjuries.new()
+	if not wounds.configure(clock,registry):
+		return false
+	if not _maintenance.bind_repair_membership(_npc_forage_base):
+		return false
+	_npc_wounds = wounds
+	_npc_observer = observer
 	_agriculture = farm
 	return true
 
 func owns_agriculture(farm: RefCounted) -> bool:
 	return _agriculture != null and _agriculture == farm
+
+func npc_needs_view(id: int) -> Dictionary:
+	return {} if _npc_observer == null else _npc_observer.view(id)
+
+func npc_needs_checkpoint() -> Dictionary:
+	return {} if _npc_observer == null else _npc_observer.checkpoint(registry)
+
+func restore_npc_needs(data: Dictionary) -> bool:
+	return _npc_observer != null and _npc_observer.restore_checkpoint(data,clock,registry)
+
+# R6c: committed cargo returns before other community work; gathering
+# new resources is lower priority than authorized repair and farming.
+func _npc_seek_supply(id: int,carrying_only: bool) -> bool:
+	if _maintenance == null:
+		return false
+	var base := _npc_forage_base(id)
+	if base == 0:
+		return false
+	var cargo: Dictionary = _maintenance.supply_cargo(id)
+	if carrying_only:
+		if cargo.is_empty() or cargo["base"]!=base or not _npc_farm_ready(id):
+			return false
+		var home: Dictionary = _maintenance.supply_deposit_target(base,id)
+		if home.is_empty():
+			return false
+		var route: Dictionary = _maintenance.ration_route(base,id,home)
+		if route.get("status")=="access":
+			_npc_supply_selected[id]={"base":base,"deposit":true}
+			return true
+		return route.get("status")=="walking" and registry.move_step(id,route["delta"])
+	if not cargo.is_empty() or _maintenance.supply_mark_count(base)==0 or not _npc_farm_ready(id):
+		return false
+	var attempts := 0
+	for target in _maintenance.supply_sources(base,id,_npc_supply_reserved):
+		if attempts>=NPC_ROUTE_TARGET_LIMIT:
+			break
+		attempts+=1
+		var route: Dictionary = _maintenance.supply_pickup_route(base,id,target)
+		if route.get("status")=="access":
+			_npc_supply_reserved[target["source"]]=id
+			_npc_supply_selected[id]={"base":base,"deposit":false,"target":target}
+			return true
+		if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
+			_npc_supply_reserved[target["source"]]=id
+			return true
+	return false
+
+func _npc_commit_supply_jobs() -> void:
+	for id in _npc_supply_selected:
+		var row: Dictionary = _npc_supply_selected[id]
+		if _npc_forage_base(id)!=row["base"] or not _npc_farm_ready(id) or _npc_resting.has(id):
+			continue
+		if row["deposit"]:
+			var cargo: Dictionary = _maintenance.supply_cargo(id)
+			if _maintenance.commit_supply_deposit(row["base"],id):
+				cargo["action"]="deposit"
+				_npc_supply_actions[id]=cargo
+		elif _maintenance.commit_supply_pickup(row["base"],id,row["target"]):
+			var cargo: Dictionary = _maintenance.supply_cargo(id)
+			cargo["action"]="pickup"
+			_npc_supply_actions[id]=cargo
+
+func npc_supply_actions() -> Dictionary:
+	return _npc_supply_actions.duplicate(true)
+
+func _npc_seek_scout(id: int) -> bool:
+	if _maintenance==null:
+		return false
+	var base := _npc_forage_base(id)
+	if base==0 or not _maintenance.scout_enabled(base) or not _npc_farm_ready(id):
+		return false
+	var route: Dictionary=_maintenance.scout_route(base,id)
+	if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
+		_npc_scouting[id]=route["mode"]
+		return true
+	if route.get("status")=="access" and route.get("mode")=="scout":
+		_npc_scouting[id]="observe"
+		return true
+	return false
+
+func npc_scouting(id: int) -> String:
+	return _npc_scouting.get(id,"")
