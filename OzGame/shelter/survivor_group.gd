@@ -119,7 +119,7 @@ func _formation(actors: RefCounted,farm: RefCounted) -> Array[int]:
 	close.append_array(flank)
 	return close
 
-func advance(actors: RefCounted,bases: RefCounted,farm: RefCounted,site: RefCounted) -> void:
+func advance(actors: RefCounted,bases: RefCounted,farm: RefCounted,site: RefCounted,medical: Dictionary = {}) -> void:
 	if members.is_empty():
 		return
 	var pos: Vector2i = actors.actor_view(actors.player_id())["pixel"]
@@ -134,6 +134,9 @@ func advance(actors: RefCounted,bases: RefCounted,farm: RefCounted,site: RefCoun
 	var gathered := 0
 	for id in members.keys():
 		var civil: RefCounted = members[id]
+		if medical.has(id):
+			civil.status = "tratando"
+			continue
 		var index := line.find(id)
 		var offset := Vector2i.ZERO
 		if index >= 0 and line.size() > 1:
@@ -165,7 +168,7 @@ func advance(actors: RefCounted,bases: RefCounted,farm: RefCounted,site: RefCoun
 		rally.clear()
 		notice = "Reagrupamento concluído. Use 2 para seguir."
 
-func summary(actors: RefCounted, defenses: Dictionary = {}) -> String:
+func summary(actors: RefCounted, defenses: Dictionary = {}, simulation: RefCounted = null) -> String:
 	var lines := PackedStringArray(["GRUPO   %d/%d     Líder • você     F2 fechar" % [members.size(),LIMIT],
 		"2 Seguir   3 Aguardar   4 Voltar à base   6 Reagrupar"])
 	for id in members:
@@ -174,6 +177,12 @@ func summary(actors: RefCounted, defenses: Dictionary = {}) -> String:
 		if not can_hear(actors,id):
 			label = "separado • " + label
 		var care := " • proteger" if a["health"] <= VULNERABLE else ""
+		if simulation != null:
+			var wound: Dictionary = simulation.npc_injury_view(id)
+			if wound.get("bleeding",0)>0:
+				care += " S%d"%wound["bleeding"]
+			if simulation.npc_medical_actions().has(id):
+				label = "tratando"
 		lines.append("#%d   Vida %d%s   |   %s   |   %s" % [id,a["health"],care,label,replies.get(id,"")])
 	lines.append(notice)
 	return "\n".join(lines)

@@ -368,3 +368,66 @@ func rest_route(base: int,worker: int,threat: bool) -> Dictionary:
 	if target.is_empty():
 		return {}
 	return RationRoute.next_step(_site,_bases,base,bounds,actor["pixel"],target["pixel"],false,RestPolicy.WAYPOINT_REACH)
+
+## C02c R5b: both helper and patient must physically reach the same source.
+## No personal NPC inventory, reservation, remote delivery or player pack debit.
+const MEDICAL_REACH: int = 16
+const MEDICAL_ALLY_REACH: int = 32
+
+func medical_base_at(worker: int) -> int:
+	var actor: Dictionary = _actors.actor_view(worker)
+	if actor.is_empty() or actor["floor"] != 0:
+		return -1
+	var id: int = _bases.base_at(RationRoute.cell(actor["pixel"]))
+	return id if id == 0 or _bases.base_view(id).get("claimed",false) else -1
+
+func _medical_actor(base: int,worker: int) -> bool:
+	if base > 0:
+		return _forage_actor(base,worker)
+	if base != 0 or not _aligned() or worker == _actors.player_id() or worker not in _actors.active_ids():
+		return false
+	var row: Dictionary = _actors.actor_view(worker)
+	return row.get("state") == Registry.State.ROUTINE and row["floor"] == 0 and medical_base_at(worker) == 0
+
+func medical_sources(base: int,worker: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _medical_actor(base,worker):
+		return result
+	var limit := Rect2i()
+	if base > 0:
+		limit = RationRoute.bounds_pixels(_bases.base_view(base)["bounds"]).grow(RationRoute.FORAGE_MARGIN)
+		if stock_view(base).get("counts",{}).get("bandage",0) > 0:
+			var point := ration_point(base)
+			if not point.is_empty():
+				result.append({"source":0,"pixel":point["pixel"],"item":"bandage"})
+	for row in _supplies.npc_bandage_sources(worker):
+		var owner: int = _bases.base_at(RationRoute.cell(row["pixel"]))
+		if (owner == 0 or owner == base) and (base == 0 or limit.has_point(row["pixel"])):
+			result.append(row)
+	return result
+
+func medical_access(base: int,worker: int,target: Dictionary) -> bool:
+	if not _medical_actor(base,worker):
+		return false
+	if target["source"] == 0 and (base <= 0 or not _bases.worker_inside(base,worker)):
+		return false
+	var actor: Dictionary = _actors.actor_view(worker)
+	return _actors.can_sense(actor["pixel"],0,target["pixel"],0,MEDICAL_REACH)
+
+func medical_route(base: int,worker: int,target: Dictionary) -> Dictionary:
+	if base <= 0 or not _medical_actor(base,worker):
+		return {}
+	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,MEDICAL_REACH)
+
+func consume_medical_bandage(base: int,helper: int,patient: int,target: Dictionary) -> bool:
+	# Revalidate resource existence, actual access of both parties and LOS
+	# on the same tick. The scheduler separately owns affiliation and danger.
+	if target not in medical_sources(base,helper) or not medical_access(base,helper,target) or not medical_access(base,patient,target):
+		return false
+	var a: Dictionary = _actors.actor_view(helper)
+	var b: Dictionary = _actors.actor_view(patient)
+	if not _actors.can_sense(a["pixel"],0,b["pixel"],0,MEDICAL_ALLY_REACH):
+		return false
+	if target["source"] == 0:
+		return _debit(base,{"bandage":1})
+	return _supplies.consume_npc_bandage(helper,target["source"])

@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/npc_rest_codec.gd")
+const ShelterCodec = preload("res://shelter/npc_injury_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -252,7 +252,7 @@ func _physics_process(_delta: float) -> void:
 		# Invalidate stale claims/targets before any save, even between movement ticks.
 		_agriculture.planting_orders().advance(_clock.tick_of_day() % Simulation.AI_INTERVAL == 0)
 	if _escort != null and not _clock.is_paused() and (_escort.worker != 0 or _escort.contact != 0):
-		_escort.advance(_simulation.registry,_bases,_agriculture,_shelter)
+		_escort.advance(_simulation.registry,_bases,_agriculture,_shelter,_simulation.npc_medical_actions() if _clock.tick_of_day()%Simulation.AI_INTERVAL == 0 else {})
 		if _escort.contact != 0 and not _escort.in_reach(_simulation.registry,_escort.contact):
 			_escort.contact = 0
 			_save_notice.text = "Conversa encerrada • distância ou obstáculo"
@@ -515,7 +515,7 @@ func _refresh_preview() -> void:
 					_outbreak_label.add_theme_stylebox_override("normal",_community_result.get_theme_stylebox("normal"))
 				_outbreak_label.position.y = 6
 				if _escort.panel:
-					_outbreak_label.text = _escort.summary(registry,_simulation.npc_defenses())
+					_outbreak_label.text = _escort.summary(registry,_simulation.npc_defenses(),_simulation)
 				else:
 					_outbreak_label.text = _talk_text() if talking else _community_text()
 			elif not _shelter_perf:
@@ -1126,6 +1126,9 @@ func _community_text() -> String:
 			state += "   (%d, %d)" % [pos.x,pos.y]
 			if actor["floor"] != 0 or not bounds.has_point(Vector2i(pos)):
 				state += "   FORA DA BASE"
+		var injury: Dictionary = _simulation.npc_injury_view(_worker)
+		if injury.get("bleeding",0)>0:
+			state += " | Sang. %d"%injury["bleeding"]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
 	if bound:
 		var row: Dictionary = board.latest(_worker)

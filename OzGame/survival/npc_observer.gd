@@ -43,7 +43,7 @@ func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {}) -
 			var activity: int = P.Activity.WALK if moved else P.Activity.REST
 			# Credit only a complete, stationary, continuously approved
 			# active sleep interval. No coarse/offscreen or first-sample credit.
-			if sleeping.has(id) and visible and prior["active"] and prior["pixel"] == pixel and prior["floor"] == actor["floor"] and actor["state"] == Registry.State.ROUTINE and now-_last_tick == 6:
+			if sleeping.has(id) and completed_sleep(id,actor,visible,now):
 				activity = P.Activity.SLEEP
 			if not _needs.advance(id,now,activity):
 				return false
@@ -56,6 +56,11 @@ func observe(clock: RefCounted, actors: RefCounted, sleeping: Dictionary = {}) -
 		_intents[id] = Priority.choose(values,threatened,caution,_intents.get(id,-1),true)
 	_last_tick = now
 	return true
+
+# Shared gate for physiology and wound recovery. Call before advancing the observer.
+func completed_sleep(id: int,actor: Dictionary,active: bool,now: int) -> bool:
+	var prior: Dictionary = _samples.get(id,{})
+	return not prior.is_empty() and active and prior["active"] and prior["pixel"] == actor["pixel"] and prior["floor"] == actor["floor"] and actor["state"] == Registry.State.ROUTINE and now-_last_tick == 6
 
 func view(id: int) -> Dictionary:
 	var row: Dictionary = _needs.view(id)

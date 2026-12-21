@@ -283,3 +283,34 @@ func consume_npc_ration(worker: int,source: int,item: String) -> bool:
 		return false
 	var stock: RefCounted = row["inventory"]
 	return Rations.can_take(stock.snapshot(),item) and stock.apply({item:-1})
+
+## Medical supplies are independently consumable, including the last bandage
+## (emergency DEV policy). Discovery and debit use the same physical checks.
+func npc_bandage_sources(worker: int) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	if not _sealed or worker == _owner or worker not in _registry.active_ids():
+		return result
+	var actor: Dictionary = _registry.actor_view(worker)
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
+		return result
+	var origin: Vector2i = actor["pixel"]
+	for id in _containers:
+		var row: Dictionary = _containers[id]
+		if row["floor"] != 0 or origin.distance_squared_to(row["pixel"]) > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE:
+			continue
+		if row["inventory"].snapshot()["counts"].get("bandage",0) > 0 and _registry.can_sense(origin,0,row["pixel"],0,NPC_DISCOVERY_RANGE):
+			result.append({"source":id,"pixel":row["pixel"],"item":"bandage"})
+	result.sort_custom(func(a: Dictionary,b: Dictionary) -> bool:
+		var da: int = origin.distance_squared_to(a["pixel"])
+		var db: int = origin.distance_squared_to(b["pixel"])
+		return da < db or (da == db and a["source"] < b["source"]))
+	return result
+
+func consume_npc_bandage(worker: int,source: int) -> bool:
+	if not _sealed or worker == _owner or worker not in _registry.active_ids() or not _containers.has(source):
+		return false
+	var actor: Dictionary = _registry.actor_view(worker)
+	var row: Dictionary = _containers[source]
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],row["floor"],ACCESS_RANGE):
+		return false
+	return row["inventory"].apply({"bandage":-1})

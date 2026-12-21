@@ -1,6 +1,6 @@
 extends SceneTree
 const Preview = preload("res://outbreak/outbreak.tscn")
-const Codec = preload("res://shelter/npc_rest_codec.gd")
+const Codec = preload("res://shelter/npc_injury_codec.gd")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Defense = preload("res://shelter/npc_defense_policy.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
@@ -108,7 +108,7 @@ func _run() -> void:
 		check(actors.attack(z,wounded) and actors.advance_ticks(60),"wound through real combat")
 	sim.regions.refresh()
 	var saved: Dictionary = scene.capture_play_state()
-	check(saved.get("schema") == 20 and not Codec.encode(saved,1).is_empty(),"unchanged checkpoint schema")
+	check(saved.get("schema") == Codec.SCHEMA and not Codec.encode(saved,1).is_empty(),"confirmed wounds now activate schema 22")
 	var pos: Vector2i = actors.actor_view(guard)["pixel"]
 	ticks(scene,6)
 	check(sim.npc_defenses().get(guard,{}) == {"enemy":z,"ally":wounded},"scheduler protects wounded companion")
