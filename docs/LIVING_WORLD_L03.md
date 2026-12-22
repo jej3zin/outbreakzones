@@ -2,6 +2,8 @@
 
 21/12/2026. Revisão de origem GitHub `3b7dea4b5db1615c87f177a9af79a6f4edf11660`, árvore `baeba1a8237a264449eab56406d651626b8e340e`, core CI 4.7.2 aprovado no run 50889612133. PR #139 draft empilhada sobre a candidata Shelter #138. Não é release nem homologação física.
 
+**Nota histórica:** CI oficial desta revisão aprovada no run 50923137673. O contrato abaixo descreve L03a/schema 30; [L03b/schema 31](LIVING_WORLD_L03B.md) amplia e mantém a leitura de 30.
+
 ## Contrato implementado
 
 - Uma identidade determinística por ID existente do registro civil, inclusive histórico de falecidos/transformados. Nomes, idades adultas e quatro traços 0–100 (cautela, empatia, diligência, liderança) são provisórios e derivados da versão do esquema. Dois pares de parentesco dos moradores iniciais (IDs 10/11 e 13/14), sem criar atores, alterar a história canônica ou duplicar o cadastro. O jogador não recebe um segundo perfil NPC.

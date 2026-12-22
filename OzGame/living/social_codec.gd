@@ -1,19 +1,20 @@
 extends RefCounted
-## Schema 30: wraps immutable schema 29, adds bounded fixed-size social rows.
-## Schema 29 is decoded unchanged; its deterministic social seed is created
-## only when restoring, and only a new immutable generation uses schema 30.
+## Schema 31: extends schema 30 social rows with directional trust and
+## per-NPC trust toward the player and calendar age anchors. Both previous binary formats remain readable.
+## Only a new immutable generation writes schema 31.
 const Previous = preload("res://living/living_codec.gd")
 const Legacy = preload("res://outbreak/checkpoint_codec.gd")
 const Social = preload("res://living/social_state.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Bases = preload("res://shelter/base_registry.gd")
 const MAGIC := Previous.MAGIC
-const SCHEMA := 30
+const SCHEMA := 31
+const LEGACY_SOCIAL := 30
 const DIRECTORY := Previous.DIRECTORY
 const DIGEST_SIZE := Previous.DIGEST_SIZE
 const HEADER := 36
-const PERSON_BYTES := 28
-const LINK_BYTES := 12
+const PERSON_BYTES := 40
+const LINK_BYTES := 16
 const LEADER_BYTES := 8
 const MAX_BYTES := HEADER+Previous.MAX_BYTES+Registry.MAX_ENTITIES*PERSON_BYTES+Social.MAX_LINKS*LINK_BYTES+Bases.MAX_BASES*LEADER_BYTES+DIGEST_SIZE
 
@@ -32,13 +33,13 @@ static func restore(state: Dictionary) -> Dictionary:
 	if typeof(state.get("schema"))!=TYPE_INT:
 		return {}
 	var old: bool = state.get("schema")==Previous.SCHEMA and state.size()==3
-	if not old and (state.get("schema")!=SCHEMA or state.size()!=4 or typeof(state.get("social"))!=TYPE_DICTIONARY):
+	if not old and (state.get("schema") not in [SCHEMA,LEGACY_SOCIAL] or state.size()!=4 or typeof(state.get("social"))!=TYPE_DICTIONARY):
 		return {}
 	var session := Previous.restore(state if old else _legacy(state))
 	if session.is_empty():
 		return {}
 	var social := Social.new()
-	if not social.configure(session["clock"],session["registry"],session["bases"],session["agriculture"].planting_orders()) or (not old and not social.restore(state["social"])):
+	if not social.configure(session["clock"],session["registry"],session["bases"],session["agriculture"].planting_orders()) or (not old and not social.restore(state["social"],state["schema"]==LEGACY_SOCIAL)):
 		return {}
 	if not session["simulation"].attach_social(social):
 		return {}
@@ -63,11 +64,11 @@ static func encode(state: Dictionary,generation: int) -> PackedByteArray:
 	body.encode_s64(28,s["tick"])
 	var offset:=HEADER
 	for row in s["people"]:
-		for n in [row["id"],row["fear"],row["stress"]]+row["xp"]:
+		for n in [row["id"],row["fear"],row["stress"]]+row["xp"]+[row["player_trust"],row["age_origin_day"],row["age_last_day"]]:
 			body.encode_s32(offset,n)
 			offset+=4
 	for row in s["links"]:
-		for n in [row["a"],row["b"],row["trust"]]:
+		for n in [row["a"],row["b"],row["trust"],row["reverse"]]:
 			body.encode_s32(offset,n)
 			offset+=4
 	for row in s["leaders"]:
@@ -88,7 +89,7 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	var schema:=body.decode_s32(4)
 	if schema==Previous.SCHEMA:
 		return Previous.decode(record,generation)
-	if schema!=SCHEMA:
+	if schema not in [SCHEMA,LEGACY_SOCIAL]:
 		return {"status":"incompatible"}
 	if body.size()<HEADER:
 		return bad
@@ -98,7 +99,9 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	var leaders:=body.decode_s32(24)
 	if length<12+DIGEST_SIZE or length>Previous.MAX_BYTES or persons<0 or persons>Registry.MAX_ENTITIES or links<0 or links>Social.MAX_LINKS or leaders<0 or leaders>Bases.MAX_BASES:
 		return bad
-	if body.size()!=HEADER+persons*PERSON_BYTES+links*LINK_BYTES+leaders*LEADER_BYTES+length:
+	var person_bytes := 28 if schema==LEGACY_SOCIAL else PERSON_BYTES
+	var link_bytes := 12 if schema==LEGACY_SOCIAL else LINK_BYTES
+	if body.size()!=HEADER+persons*person_bytes+links*link_bytes+leaders*LEADER_BYTES+length:
 		return bad
 	var social:={"tick":body.decode_s64(28),"people":[],"links":[],"leaders":[]}
 	var offset:=HEADER
@@ -107,10 +110,16 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 		for j in range(Social.SKILLS.size()):
 			xp.append(body.decode_s32(offset+12+j*4))
 		social["people"].append({"id":body.decode_s32(offset),"fear":body.decode_s32(offset+4),"stress":body.decode_s32(offset+8),"xp":xp})
-		offset+=PERSON_BYTES
+		if schema==SCHEMA:
+			social["people"][-1]["player_trust"]=body.decode_s32(offset+28)
+			social["people"][-1]["age_origin_day"]=body.decode_s32(offset+32)
+			social["people"][-1]["age_last_day"]=body.decode_s32(offset+36)
+		offset+=person_bytes
 	for i in range(links):
 		social["links"].append({"a":body.decode_s32(offset),"b":body.decode_s32(offset+4),"trust":body.decode_s32(offset+8)})
-		offset+=LINK_BYTES
+		if schema==SCHEMA:
+			social["links"][-1]["reverse"]=body.decode_s32(offset+12)
+		offset+=link_bytes
 	for i in range(leaders):
 		social["leaders"].append({"base":body.decode_s32(offset),"leader":body.decode_s32(offset+4)})
 		offset+=LEADER_BYTES
@@ -118,6 +127,6 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	if nested.get("status")!="ok":
 		return bad
 	var state: Dictionary = nested["state"]
-	state["schema"]=SCHEMA
+	state["schema"]=schema
 	state["social"]=social
 	return bad if restore(state).is_empty() else {"status":"ok","generation":generation,"state":state}

@@ -160,9 +160,9 @@ func _civilian_cycle() -> void:
 				continue
 			if _npc_seek_repair_job(id):
 				continue
-			if _npc_seek_farm_job(id):
+			if _npc_seek_optional_work(id):
 				continue
-			if _npc_seek_supply(id,false) or _npc_start_expedition(id) or _npc_seek_scout(id) or _npc_return_home(id):
+			if _npc_start_expedition(id) or _npc_seek_scout(id) or _npc_return_home(id):
 				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
@@ -303,7 +303,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		_npc_ration_cycle()
 		if phase % REGION_INTERVAL == 0 and _maintenance != null and _maintenance.has_independent() and _agriculture.has_community_board():
 			_remote_work_cycle()
-		if social!=null and phase%Social.SAMPLE_INTERVAL==0 and not social.sample(_npc_observer):
+		if social!=null and phase%Social.SAMPLE_INTERVAL==0 and not social.sample(_npc_observer,escort.contact if escort!=null else 0,_social_safe):
 			return false
 	return true
 
@@ -535,6 +535,12 @@ func _npc_commit_repair_jobs() -> void:
 func npc_repair_actions() -> Dictionary:
 	return _npc_repair_actions.duplicate(true)
 
+func _npc_seek_optional_work(id: int) -> bool:
+	var logistics_first: bool = social!=null and social.prefers_logistics(id)
+	if logistics_first:
+		return _npc_seek_supply(id,false) or _npc_seek_farm_job(id)
+	return _npc_seek_farm_job(id) or _npc_seek_supply(id,false)
+
 func _npc_seek_farm_job(id: int) -> bool:
 	if _agriculture == null or not _agriculture.auto_has_cells():
 		return false
@@ -757,6 +763,16 @@ func _remote_farm(base: int,id: int,reserved: Dictionary) -> bool:
 			return true
 	return false
 
+func _social_safe(id: int) -> bool:
+	if not _npc_resource_safe(id):
+		return false
+	return not registry.outside_active_region(id) or regions.region(registry.actor_view(id)["chunk"]).get("transformed",1)==0
+
+func _remote_optional_work(base: int,id: int,cells: Dictionary,sources: Dictionary) -> bool:
+	if social!=null and social.prefers_logistics(id):
+		return _remote_supply(base,id,sources) or _remote_farm(base,id,cells)
+	return _remote_farm(base,id,cells) or _remote_supply(base,id,sources)
+
 func _remote_supply(base: int,id: int,reserved: Dictionary) -> bool:
 	var attempts := 0
 	for target in _maintenance.supply_sources(base,id,reserved,true):
@@ -806,7 +822,7 @@ func _remote_work_cycle() -> void:
 				else:
 					_remote_step(id,_maintenance.ration_route(base,id,target,true))
 			continue
-		if _remote_repair(base,id,cells) or _remote_farm(base,id,cells) or _remote_supply(base,id,sources):
+		if _remote_repair(base,id,cells) or _remote_optional_work(base,id,cells,sources):
 			continue
 		# A worker without work returns to the real community.
 		if not _maintenance.worker_inside(base,id):

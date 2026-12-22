@@ -1259,6 +1259,7 @@ func _talk_text() -> String:
 			lines.append("Comunidade %d%s • Medo %d • Estresse %d" % [base,leader_text,person["fear"],person["stress"]])
 			var skills: Dictionary = person["skills"]
 			lines.append("Cultivo %d | Reparo %d | Logística %d | Medicina %d" % [skills["farming"],skills["repair"],skills["logistics"],skills["medicine"]])
+			lines.append("Confiança em você: %d • Preferência: %s" % [person["player_trust"],"logística" if _simulation.social.prefers_logistics(_escort.contact) else "cultivo"])
 	if _escort.members.has(_escort.contact):
 		lines.append("2 Siga-me     3 Aguarde aqui     4 Volte à base     5 Dispensar")
 		lines.append("Estado • "+_escort.members[_escort.contact].status)

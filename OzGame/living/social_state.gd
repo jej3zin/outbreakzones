@@ -1,8 +1,9 @@
 extends RefCounted
-## L03a: bounded social continuity over the existing actor and membership IDs.
+## L03b: bounded social continuity over the existing actor and membership IDs.
 ## This authority owns no actor, inventory, territory, clock or resource credit.
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Clock = preload("res://core/world_clock.gd")
+const Calendar = preload("res://world/calendar.gd")
 const P = preload("res://survival/physiology.gd")
 const MAX_NEIGHBORS := 8
 const MAX_LINKS := Registry.MAX_ENTITIES*MAX_NEIGHBORS/2
@@ -10,6 +11,9 @@ const MAX_XP := 1000
 const SAMPLE_INTERVAL := 60
 const CONTACT_INTERVAL := 600
 const CONTACT_RANGE := 64
+const LESSON_XP := 2
+const LESSON_GAP := 100
+const LESSON_TRUST := 60
 const SKILLS := ["farming","repair","logistics","medicine"]
 const FIRST_NAMES := ["Rui","Lia","Davi","Nina","Caio","Vera","Ivo","Bia","Leo","Luna","Noel","Eva"]
 const SURNAMES := ["Azevedo","Matos","Lima","Moura","Freitas","Silva","Nunes","Rios"]
@@ -51,9 +55,15 @@ func _default(id: int) -> Dictionary:
 	var xp: Array[int] = []
 	for skill in range(SKILLS.size()):
 		xp.append(trait_value(id,skill+5)*2)
-	return {"id":id,"fear":0,"stress":0,"xp":xp}
+	var day: int = _clock.day_index()
+	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day}
 
 func _sync_people() -> void:
+	# Registry IDs only append within a live runtime; death/transformation
+	# retain records and restores stage a fresh model. Skip the sort when
+	# the count already matches, but still discover newly spawned actors.
+	if _actors.player_id()!=0 and _people.size()==_actors.count()-1:
+		return
 	for id in _actors.all_ids():
 		if id != _actors.player_id() and not _people.has(id):
 			_people[id] = _default(id)
@@ -70,7 +80,7 @@ func configure(clock: RefCounted,actors: RefCounted,bases: RefCounted,board: Ref
 	# Household ties are scenario history, not inferred from global proximity.
 	for pair in [[10,11],[13,14]]:
 		if _valid_id(pair[0]) and _valid_id(pair[1]):
-			_set_link(pair[0],pair[1],60)
+			_set_link(pair[0],pair[1],60,60)
 	for base in _bases.independent_ids():
 		var founder: int = _bases.founding_actor(base)
 		_leaders[base] = founder if _eligible(base,founder) else 0
@@ -87,6 +97,11 @@ func person(id: int) -> Dictionary:
 	var row: Dictionary = _people[id] if _people.has(id) else _default(id)
 	result["fear"]=row["fear"]
 	result["stress"]=row["stress"]
+	result["player_trust"]=row["player_trust"]
+	# The fictional calendar, not wall-clock time, advances known age.
+	# Historical ages freeze on the last living observation after death.
+	var day: int = _clock.day_index() if _alive(id) else row["age_last_day"]
+	result["age"]+=int((day-int(row["age_origin_day"]))/Calendar.YEAR_DAYS)
 	var skills := {}
 	for i in range(SKILLS.size()):
 		skills[SKILLS[i]]=int(row["xp"][i]/10)
@@ -100,10 +115,11 @@ func _key(a: int,b: int) -> Vector2i:
 	return Vector2i(mini(a,b),maxi(a,b))
 
 func trust(a: int,b: int) -> int:
-	return _links.get(_key(a,b),0)
+	var values: Vector2i = _links.get(_key(a,b),Vector2i.ZERO)
+	return values.x if a<b else values.y
 
-func _set_link(a: int,b: int,value: int) -> bool:
-	if a==b or not _valid_id(a) or not _valid_id(b) or value<0 or value>100:
+func _set_link(a: int,b: int,value: int,reverse: int) -> bool:
+	if a==b or not _valid_id(a) or not _valid_id(b) or value<0 or value>100 or reverse<0 or reverse>100:
 		return false
 	var key := _key(a,b)
 	if not _links.has(key):
@@ -115,7 +131,7 @@ func _set_link(a: int,b: int,value: int) -> bool:
 			_neighbors[b]={}
 		_neighbors[a][b]=true
 		_neighbors[b][a]=true
-	_links[key]=value
+	_links[key]=Vector2i(value,reverse) if a<b else Vector2i(reverse,value)
 	return true
 
 # Called only after the same paid transaction commits (never for movement).
@@ -130,7 +146,7 @@ func record_work(id: int,skill: int) -> void:
 func record_aid(helper: int,patient: int) -> void:
 	record_work(helper,Skill.MEDICINE)
 	if helper!=patient and _alive(helper) and _alive(patient):
-		_set_link(helper,patient,mini(100,trust(helper,patient)+5))
+		_set_link(helper,patient,mini(100,trust(helper,patient)+1),mini(100,trust(patient,helper)+5))
 
 func _eligible(base: int,id: int) -> bool:
 	return _alive(id) and _board.member_base(id)==base
@@ -144,11 +160,11 @@ func _score(id: int,base: int) -> int:
 	var row: Dictionary = _people[id] if _people.has(id) else _default(id)
 	for xp in row["xp"]:
 		score += int(xp/10)
-	# Sample only actual known edges, not inferred reputation of strangers.
+	# Count incoming trust from fellow members, not the candidate’s own opinion.
 	# The degree limit bounds matches; membership is already cached by caller.
 	for other in _neighbors.get(id,{}):
 		if _eligible(base,other):
-			score += trust(id,other)
+			score += trust(other,id)
 	return score
 
 func _elect() -> void:
@@ -179,7 +195,7 @@ func _contact(a: int,b: int) -> bool:
 
 # One sample per global phase; both near and remote residents use identical
 # physical contact and own-needs predicates. No all-pairs scan each AI tick.
-func sample(observer: RefCounted) -> bool:
+func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable()) -> bool:
 	var now := _now()
 	if now<_last_tick:
 		return false
@@ -188,10 +204,11 @@ func sample(observer: RefCounted) -> bool:
 	_last_tick=now
 	_sync_people()
 	for id in _people:
-		if not _alive(id):
-			continue
 		var actor: Dictionary = _actors.actor_view(id)
+		if actor.get("state",-1) not in [Registry.State.ROUTINE,Registry.State.FLEE]:
+			continue
 		var row: Dictionary = _people[id]
+		row["age_last_day"]=_clock.day_index()
 		var need: Dictionary = observer.view(id)
 		var v: Vector4i = need.get("values",Vector4i(0,0,P.LIMIT,P.LIMIT))
 		var distress := maxi(maxi(v.x,v.y)*100/P.LIMIT,100-v.z*100/P.LIMIT)
@@ -201,6 +218,7 @@ func sample(observer: RefCounted) -> bool:
 	_elect()
 	if now%CONTACT_INTERVAL==0:
 		var seen := {}
+		var participated := {}
 		for base in _bases.independent_ids():
 			var members: Array = _board.members_at(base)
 			if members.size()<2:
@@ -215,8 +233,53 @@ func sample(observer: RefCounted) -> bool:
 					continue
 				seen[key]=true
 				if _contact(a,b):
-					_set_link(a,b,mini(100,trust(a,b)+1))
+					_set_link(a,b,mini(100,trust(a,b)+1),mini(100,trust(b,a)+1))
+					# One informal lesson per participant per contact phase;
+					# never a paid job, inventory credit or remote omniscience.
+					if trust(a,b)>=LESSON_TRUST and trust(b,a)>=LESSON_TRUST and not participated.has(a) and not participated.has(b) and safe.is_valid() and _calm(a,observer) and _calm(b,observer) and safe.call(a) and safe.call(b):
+						_lesson(a,b,participated)
+						_lesson(b,a,participated)
+		if _alive(conversation) and _calm(conversation,observer) and safe.is_valid() and safe.call(conversation):
+			var player: Dictionary = _actors.actor_view(_actors.player_id())
+			var npc: Dictionary = _actors.actor_view(conversation)
+			if player.get("state",-1)==Registry.State.ROUTINE and player["floor"]==0 and npc["floor"]==0 and _actors.can_sense(player["pixel"],0,npc["pixel"],0,CONTACT_RANGE):
+				var row: Dictionary = _people[conversation]
+				row["player_trust"]=mini(100,int(row["player_trust"])+1)
 	return true
+
+func _calm(id: int,observer: RefCounted) -> bool:
+	var row: Dictionary = _people[id]
+	var view: Dictionary = observer.view(id)
+	if view.is_empty() or row["fear"]>20 or row["stress"]>50 or _actors.actor_view(id)["health"]<75:
+		return false
+	var v: Vector4i = view["values"]
+	return v.x<P.LIMIT*3/4 and v.y<P.LIMIT*3/4 and v.z>P.LIMIT/2 and v.w>P.LIMIT/2
+
+func _lesson(teacher: int,student: int,participated: Dictionary) -> void:
+	if participated.has(teacher) or participated.has(student) or trust(student,teacher)<LESSON_TRUST or trust(teacher,student)<LESSON_TRUST:
+		return
+	var source: Array = _people[teacher]["xp"]
+	var target: Array = _people[student]["xp"]
+	var best := -1
+	var gap := LESSON_GAP-1
+	for skill in range(SKILLS.size()):
+		var delta: int = source[skill]-target[skill]
+		if delta>gap:
+			gap=delta
+			best=skill
+	if best<0:
+		return
+	target[best]=mini(int(source[best]),int(target[best])+LESSON_XP)
+	participated[teacher]=true
+	participated[student]=true
+
+# Only change optional work order, not repairs, safety or transaction rules.
+func prefers_logistics(id: int) -> bool:
+	var row: Dictionary = _people.get(id,{})
+	if row.is_empty():
+		return false
+	var xp: Array = row["xp"]
+	return int(xp[Skill.LOGISTICS])-int(xp[Skill.FARMING])>=LESSON_GAP
 
 func checkpoint() -> Dictionary:
 	var people := []
@@ -227,14 +290,14 @@ func checkpoint() -> Dictionary:
 	var keys := _links.keys()
 	keys.sort_custom(func(a: Vector2i,b: Vector2i)->bool:return a.x<b.x or (a.x==b.x and a.y<b.y))
 	for key in keys:
-		links.append({"a":key.x,"b":key.y,"trust":_links[key]})
+		links.append({"a":key.x,"b":key.y,"trust":_links[key].x,"reverse":_links[key].y})
 	var leaders := []
 	for base in _bases.independent_ids():
 		leaders.append({"base":base,"leader":_leaders.get(base,0)})
 	return {"tick":_last_tick,"people":people,"links":links,"leaders":leaders}
 
 # Staging only: the caller discards this fresh model on any invalid field.
-func restore(data: Dictionary) -> bool:
+func restore(data: Dictionary,legacy: bool = false) -> bool:
 	if data.size()!=4 or typeof(data.get("tick"))!=TYPE_INT or data["tick"]<0 or data["tick"]>_now() or typeof(data.get("people"))!=TYPE_ARRAY or typeof(data.get("links"))!=TYPE_ARRAY or typeof(data.get("leaders"))!=TYPE_ARRAY:
 		return false
 	var ids: Array = _actors.all_ids()
@@ -244,19 +307,31 @@ func restore(data: Dictionary) -> bool:
 	var people := {}
 	for i in range(ids.size()):
 		var row: Variant = data["people"][i]
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=4 or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else 7) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
 			return false
 		for xp in row["xp"]:
 			if typeof(xp)!=TYPE_INT or xp<0 or xp>MAX_XP:
 				return false
+		if not legacy and (typeof(row.get("player_trust"))!=TYPE_INT or row["player_trust"]<0 or row["player_trust"]>100):
+			return false
+		if not legacy and (typeof(row.get("age_origin_day"))!=TYPE_INT or typeof(row.get("age_last_day"))!=TYPE_INT or row["age_origin_day"]<0 or row["age_origin_day"]>row["age_last_day"] or row["age_last_day"]>_clock.day_index()):
+			return false
 		people[ids[i]]=row.duplicate(true)
+		if legacy:
+			# Schema 30 had a static initial age. Anchor it at migration
+			# instead of retroactively aging every NPC in an old save.
+			people[ids[i]]["player_trust"]=0
+			people[ids[i]]["age_origin_day"]=_clock.day_index()
+			people[ids[i]]["age_last_day"]=_clock.day_index()
 	_links.clear()
 	_neighbors.clear()
 	var prior := Vector2i.ZERO
 	for row in data["links"]:
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=3 or typeof(row.get("a"))!=TYPE_INT or typeof(row.get("b"))!=TYPE_INT or typeof(row.get("trust"))!=TYPE_INT:
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(3 if legacy else 4) or typeof(row.get("a"))!=TYPE_INT or typeof(row.get("b"))!=TYPE_INT or typeof(row.get("trust"))!=TYPE_INT:
 			return false
-		if row["a"]>=row["b"] or row["a"]<prior.x or (row["a"]==prior.x and row["b"]<=prior.y) or not _set_link(row["a"],row["b"],row["trust"]):
+		if not legacy and typeof(row.get("reverse"))!=TYPE_INT:
+			return false
+		if row["a"]>=row["b"] or row["a"]<prior.x or (row["a"]==prior.x and row["b"]<=prior.y) or not _set_link(row["a"],row["b"],row["trust"],row["trust"] if legacy else row["reverse"]):
 			return false
 		prior=Vector2i(row["a"],row["b"])
 	var leaders := {}
