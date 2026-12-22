@@ -50,3 +50,7 @@ A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation, World e O
 ## Atualização factual — candidata 21/12/2026
 
 C02b e R7a–R7b integrados; R7c homologada fisicamente na PR #137 e incluída nesta candidata, sem presumir merge. H07c prepara metadados 0.5.0, distribuição portátil dos cinco modos e verificadores; H07d exige a CI completa, aceite físico do pacote final e benchmark RTX 2050. Consulte [a candidata 0.5.0](docs/SHELTER_RC_0_5_0.md). Não altera critérios de saída nem antecipa Living World.
+
+## Living World 0.6.0 — desenvolvimento empilhado (21/12/2026)
+
+A PR draft #139 sobre a candidata Shelter (#138) contém L01 e L02a–c: comunidades independentes, produção, manutenção e logística paga no mesmo chunk remoto, com uma só identidade, território, estoque e carga. Consulte [contrato, testes e limitações](docs/LIVING_WORLD_L01.md). L03a introduz [identidade, prática, medo/estresse, confiança, família inicial e sucessão](docs/LIVING_WORLD_L03.md); [L03b parcial](docs/LIVING_WORLD_L03B.md) introduz confiança direcionada e no jogador, aprendizado informal, idade e preferência de trabalho. Encerrar L03 (famílias dinâmicas, adesão/saída, políticas e demais critérios sociais) e auditorias L02 antes de L04/L05, que permanecem pendentes. Não constitui integração, distribuição nem aceite físico de nenhuma versão.

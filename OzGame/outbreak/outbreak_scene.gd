@@ -6,6 +6,10 @@ const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
 const ShelterCodec = preload("res://shelter/expedition_codec.gd")
+const LivingCodec = preload("res://living/social_codec.gd")
+const Social = preload("res://living/social_state.gd")
+const CommunitySeed = preload("res://living/community_seed.gd")
+var _living_world := false
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -146,6 +150,18 @@ func _ready() -> void:
 	if OS.get_cmdline_user_args().has("--oz-survival") and not _enable_survival():
 		_fail_preview()
 		return
+	if OS.get_cmdline_user_args().has("--oz-living-world"):
+		if _shelter == null or not CommunitySeed.initialize(_simulation.registry,_bases,_agriculture,_maintenance,_shelter,_survival.snapshot()["supplies"]):
+			_fail_preview()
+			return
+		var social := Social.new()
+		if not social.configure(_clock,_simulation.registry,_bases,_agriculture.planting_orders()) or not _simulation.attach_social(social):
+			_fail_preview()
+			return
+		_living_world = true
+		_outbreak_store = OutbreakStore.new(LivingCodec.DIRECTORY,LivingCodec)
+		_simulation.regions.refresh()
+		print("OZ_LIVING_WORLD_READY")
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 	for arg in OS.get_cmdline_user_args():
@@ -288,7 +304,7 @@ func _refresh() -> void:
 	_status.text = _status.text.replace("World DEV", "Shelter DEV" if _shelter != null else "Outbreak DEV")
 	if _escort != null:
 		var header := _status.text.split("\n")
-		header[0] = "Shelter DEV   •   E conversar   •   F2 grupo"
+		header[0] = ("Living World DEV" if _living_world else "Shelter DEV")+"   •   E conversar   •   F2 grupo"
 		if _escort.worker != 0:
 			header[0] += "   •   %d/4" % _escort.members.size()
 		_status.text = "\n".join(header)
@@ -300,7 +316,8 @@ func capture_play_state() -> Dictionary:
 	if _shelter != null:
 		var checkpoint: Script = CommunityCheckpoint if _agriculture.has_community_board() else ShelterCheckpoint
 		var snapshot: Dictionary = checkpoint.capture(_simulation,_survival,_shelter,_bases,_maintenance,_power,_agriculture,{"id":_simulation.registry.player_id(),"position":_player.position,"zoom":camera.zoom_level()})
-		return ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture,_maintenance)
+		var payload: Dictionary = ShelterCodec.wrap(snapshot,_escort,_simulation,_agriculture,_maintenance)
+		return LivingCodec.wrap(payload,_bases,_simulation.social) if _living_world else payload
 	var play: Dictionary = Checkpoint.capture(_simulation.registry, _simulation.regions, _clock, _simulation.controller,
 		{"id": _simulation.registry.player_id(), "position": _player.position, "zoom": camera.zoom_level()})
 	return play if _survival == null else SurvivalCheckpoint.capture(play,_survival)
@@ -308,7 +325,7 @@ func capture_play_state() -> Dictionary:
 func restore_play_state(state: Dictionary) -> bool:
 	var session: Dictionary
 	if _shelter != null:
-		session = ShelterCodec.restore(state)
+		session = LivingCodec.restore(state) if _living_world else ShelterCodec.restore(state)
 	elif _survival == null:
 		if state.get("schema") != 3:
 			return false
@@ -844,6 +861,8 @@ func _base_location_text() -> String:
 	var id: int = _bases.base_at(_player_base_cell())
 	if id == 0:
 		return "fora"
+	if _bases.is_independent(id):
+		return "%d (independente)" % id
 	return "%d (%s)" % [id,"ocupada" if _bases.base_view(id)["claimed"] else "abandonada"]
 
 func _base_command(key: int) -> bool:
@@ -883,6 +902,8 @@ func _stock_command(key: int) -> bool:
 
 func _stock_text() -> String:
 	var id: int = _bases.base_at(_player_base_cell())
+	if _bases.is_independent(id):
+		return "Estoque da comunidade • acesso privado"
 	var stock: Dictionary = _maintenance.stock_view(id)
 	var counts: Dictionary = stock.get("counts",{})
 	var quantity: String = str(counts.get(STOCK_ITEMS[_stock_index],0)) if id != 0 else "-"
@@ -1229,6 +1250,16 @@ func _talk_command(key: int) -> bool:
 
 func _talk_text() -> String:
 	var lines := PackedStringArray(["CONVERSA   •   Civil #%d     Tab trocar     E fechar" % _escort.contact])
+	if _living_world and _simulation.social!=null:
+		var person: Dictionary = _simulation.social.person(_escort.contact)
+		if not person.is_empty():
+			var base: int = _agriculture.planting_orders().member_base(_escort.contact)
+			lines[0]="%s (%d anos) • #%d   Tab trocar   E fechar" % [person["name"],person["age"],_escort.contact]
+			var leader_text := " • Líder" if _simulation.social.leader(base)==_escort.contact else ""
+			lines.append("Comunidade %d%s • Medo %d • Estresse %d" % [base,leader_text,person["fear"],person["stress"]])
+			var skills: Dictionary = person["skills"]
+			lines.append("Cultivo %d | Reparo %d | Logística %d | Medicina %d" % [skills["farming"],skills["repair"],skills["logistics"],skills["medicine"]])
+			lines.append("Confiança em você: %d • Preferência: %s" % [person["player_trust"],"logística" if _simulation.social.prefers_logistics(_escort.contact) else "cultivo"])
 	if _escort.members.has(_escort.contact):
 		lines.append("2 Siga-me     3 Aguarde aqui     4 Volte à base     5 Dispensar")
 		lines.append("Estado • "+_escort.members[_escort.contact].status)

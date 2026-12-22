@@ -10,6 +10,9 @@ var _actors: RefCounted
 var _bases: Dictionary = {}
 var _next_id: int = 1
 var _active_id: int = 0
+# L01: immutable founding identity; independent claims are never player-owned.
+var _independent: Dictionary = {}
+var _unseeded: Dictionary = {}
 
 func configure(actors: RefCounted) -> bool:
 	if _actors != null or not actors is Registry or actors.player_id() != 1:
@@ -39,8 +42,8 @@ func _actor_inside(bounds: Rect2i, actor_id: int) -> bool:
 	var cell := Vector2i(floori(float(pixel.x)/Terrain.TILE_SIZE),floori(float(pixel.y)/Terrain.TILE_SIZE))
 	return bounds.has_point(cell)
 
-func create_base(bounds: Variant) -> int:
-	if typeof(bounds) != TYPE_RECT2I or not valid_bounds(bounds) or _bases.size() >= MAX_BASES or not _player_inside(bounds):
+func _claim(bounds: Rect2i) -> int:
+	if not valid_bounds(bounds) or _bases.size() >= MAX_BASES:
 		return 0
 	for row in _bases.values():
 		if bounds.intersects(row["bounds"]):
@@ -48,8 +51,71 @@ func create_base(bounds: Variant) -> int:
 	var id: int = _next_id
 	_next_id += 1
 	_bases[id] = {"id":id,"bounds":bounds,"claimed":true}
-	_active_id = id
 	return id
+
+func create_base(bounds: Variant) -> int:
+	if typeof(bounds) != TYPE_RECT2I or not valid_bounds(bounds) or not _player_inside(bounds):
+		return 0
+	var id := _claim(bounds)
+	if id != 0:
+		_active_id = id
+	return id
+
+# Trusted generation only; no player command creates or claims these bases.
+func create_independent(bounds: Variant,founder: int) -> int:
+	if _actors == null or founder == _actors.player_id() or founder in _independent.values() or typeof(bounds) != TYPE_RECT2I or not valid_bounds(bounds) or not _actor_inside(bounds,founder):
+		return 0
+	var id := _claim(bounds)
+	if id != 0:
+		_independent[id] = founder
+		_unseeded[id] = true
+	return id
+
+func is_independent(id: int) -> bool:
+	return _independent.has(id)
+
+func founding_actor(id: int) -> int:
+	return _independent.get(id,0)
+
+func has_independent() -> bool:
+	return not _independent.is_empty()
+
+func independent_ids() -> Array:
+	var ids := _independent.keys()
+	ids.sort()
+	return ids
+
+func take_generation_slot(id: int) -> bool:
+	return _unseeded.erase(id)
+
+func independent_checkpoint() -> Array:
+	var rows := []
+	for id in independent_ids():
+		rows.append({"base":id,"founder":_independent[id]})
+	return rows
+
+# Restore only into newly reconstructed graph; never grants seed resources.
+func restore_independent(rows: Array) -> bool:
+	if _actors == null or not _independent.is_empty() or not _unseeded.is_empty() or rows.is_empty() or rows.size() > MAX_BASES:
+		return false
+	var staged := {}
+	var founders := {}
+	var previous := 0
+	for row in rows:
+		if typeof(row) != TYPE_DICTIONARY or row.size() != 2 or typeof(row.get("base")) != TYPE_INT or typeof(row.get("founder")) != TYPE_INT:
+			return false
+		var id: int = row["base"]
+		var founder: int = row["founder"]
+		if id <= previous or id == _active_id or not _bases.get(id,{}).get("claimed",false) or founder == _actors.player_id() or founders.has(founder) or _actors.actor_view(founder).is_empty():
+			return false
+		staged[id] = founder
+		founders[founder] = true
+		previous = id
+	_independent = staged
+	return true
+
+func player_may_modify(cell: Variant) -> bool:
+	return typeof(cell) == TYPE_VECTOR3I and not is_independent(base_at(Vector3i(cell.x,cell.y,0)))
 
 # The upper/right half-open boundary is excluded. Even sizes use the
 # same anchor cell on creation and expansion, including negative coordinates.
@@ -74,7 +140,7 @@ func expand_community(id: int) -> bool:
 	return true
 
 func occupy(id: int) -> bool:
-	if not _bases.has(id) or not _player_inside(_bases[id]["bounds"]):
+	if is_independent(id) or not _bases.has(id) or not _player_inside(_bases[id]["bounds"]):
 		return false
 	# An existing claim is selected, or an abandoned claim reclaimed.
 	if _active_id == id and _bases[id]["claimed"]:
@@ -84,7 +150,7 @@ func occupy(id: int) -> bool:
 	return true
 
 func abandon(id: int) -> bool:
-	if not _bases.has(id) or not _bases[id]["claimed"] or not _player_inside(_bases[id]["bounds"]):
+	if is_independent(id) or not _bases.has(id) or not _bases[id]["claimed"] or not _player_inside(_bases[id]["bounds"]):
 		return false
 	_bases[id]["claimed"] = false
 	if _active_id == id:
@@ -119,7 +185,7 @@ func snapshot() -> Dictionary:
 
 func restore(data: Dictionary) -> bool:
 	# Complete validation before replacing live claims. No implicit occupation.
-	if _actors == null or data.size() != 4:
+	if _actors == null or not _independent.is_empty() or data.size() != 4:
 		return false
 	for key in ["schema","next_id","active_id"]:
 		if typeof(data.get(key)) != TYPE_INT:
@@ -152,4 +218,4 @@ func restore(data: Dictionary) -> bool:
 
 # Stock interactions require a living player physically inside a claimed base.
 func can_access_stock(id: int) -> bool:
-	return _bases.has(id) and _bases[id]["claimed"] and _player_inside(_bases[id]["bounds"])
+	return not is_independent(id) and _bases.has(id) and _bases[id]["claimed"] and _player_inside(_bases[id]["bounds"])

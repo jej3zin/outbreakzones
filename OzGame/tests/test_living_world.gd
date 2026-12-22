@@ -1,0 +1,592 @@
+extends SceneTree
+const Preview = preload("res://outbreak/outbreak.tscn")
+const Codec = preload("res://living/social_codec.gd")
+const LegacyLiving = preload("res://living/living_codec.gd")
+const Social = preload("res://living/social_state.gd")
+const Digest = preload("res://outbreak/checkpoint_codec.gd")
+const Previous = preload("res://shelter/expedition_codec.gd")
+const Store = preload("res://outbreak/checkpoint_store.gd")
+const Session = preload("res://survival/session.gd")
+const P = preload("res://survival/physiology.gd")
+const Priority = preload("res://survival/npc_priority.gd")
+const Registry = preload("res://outbreak/civilian_registry.gd")
+const Crops = preload("res://shelter/crop_catalog.gd")
+const Farm = preload("res://shelter/base_agriculture.gd")
+const Placement = preload("res://shelter/placement.gd")
+const Calendar = preload("res://world/calendar.gd")
+const Clock = preload("res://core/world_clock.gd")
+var checks := 0
+var fails := 0
+
+func check(ok: bool,label: String) -> void:
+	checks += 1
+	if not ok:
+		fails += 1
+		push_error("FAIL: "+label)
+
+func _initialize() -> void:
+	call_deferred("_run")
+
+func freeze(scene: Node) -> void:
+	scene.set_physics_process(false)
+	scene.get_node("Actors/Player").set_physics_process(false)
+
+func walk_to(actors: RefCounted,target: Vector2i) -> bool:
+	for i in range(512):
+		var origin: Vector2i = actors.actor_view(1)["pixel"]
+		if origin == target:
+			return true
+		var diff := target-origin
+		var step := Vector2i(clampi(diff.x,-8,8),0) if diff.x != 0 else Vector2i(0,clampi(diff.y,-8,8))
+		if not actors.sync_player_position(origin+step,0):
+			return false
+	return false
+
+func coarse_ticks(sim: RefCounted,survival: RefCounted,center: Vector2i,count: int) -> bool:
+	for i in range(count):
+		if not sim.tick_survival(center,survival,Session.Activity.REST,true,false,false):
+			return false
+	return true
+
+func test_farming(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var farm: RefCounted = scene.get("_agriculture")
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var survival: RefCounted = scene.get("_survival")
+	var actor: RefCounted = sim.registry
+	var cell := Vector3i(29,19,0)
+	check(farm.auto_cell_count(2) == 1 and farm.plot_view(cell).is_empty(),"new eastern farm plan, no free planted crop")
+	check(walk_to(actor,Vector2i(48,48)) and walk_to(actor,Vector2i(-2000,48)) and walk_to(actor,Vector2i(-2000,-2000)),"player travels away on roads")
+	scene.get_node("Actors/Player").position = Vector2(actor.actor_view(1)["pixel"])
+	check(actor.sync_active(Vector2i(-4,-4)) and actor.outside_active_region(15),"farm is genuinely outside streaming")
+	var jobs: Array = farm.auto_jobs(2,15,{},true)
+	check(jobs.size() == 1 and jobs[0]["kind"] == Farm.AutoJob.PLANT,"remote authorized planting")
+	if jobs.is_empty():
+		return
+	var before: Dictionary = upkeep.stock_view(2)
+	check(not farm.commit_auto_job(2,15,jobs[0]) and upkeep.stock_view(2) == before,"physical action rejected outside streaming")
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"remote planting scheduler")
+	var after: Dictionary = upkeep.stock_view(2)["counts"]
+	check(not farm.plot_view(cell).is_empty() and after["seed"] == before["counts"]["seed"]-1 and after["water"] == before["counts"]["water"]-1,"one seed and water paid for one real crop")
+	check(not farm.commit_auto_job(2,15,jobs[0],true),"stale planting cannot spend twice")
+	var checkpoint: Dictionary = scene.capture_play_state()
+	var raw := Codec.encode(checkpoint,2)
+	check(not raw.is_empty() and Codec.decode(raw,2).get("state") == checkpoint,"offscreen crop saved in same farm authority")
+	# Controlled test fixture for future day states; the existing farm suite
+	# separately verifies natural day growth, weather and maturity.
+	farm._plots[cell]["moisture"] = 0
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60) and farm.plot_view(cell)["moisture"] == 2 and upkeep.stock_view(2)["counts"]["water"] == after["water"]-1,"one paid remote watering")
+	farm._plots[cell]["growth"] = Crops.definition("seed")["maturity"]
+	var supply: Dictionary = upkeep.stock_view(2)["counts"]
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"remote harvest scheduler")
+	var harvest: Dictionary = upkeep.stock_view(2)["counts"]
+	check(farm.plot_view(cell).is_empty() and harvest["food_fresh"] == Crops.definition("seed")["food"] and harvest["seed"] == supply["seed"]+Crops.definition("seed")["seeds"],"one mature harvest, real yield, no same-interval replant")
+	check(actor.sync_active(Vector2i(1,1)) and farm.auto_jobs(2,15,{},true).is_empty(),"reactivation disables coarse farming")
+	var local_jobs: Array = farm.auto_jobs(2,15,{})
+	check(local_jobs.size() == 1 and not farm.commit_auto_job(2,15,local_jobs[0],true) and farm.commit_auto_job(2,15,local_jobs[0]),"only local path may plant after reactivation")
+	check(upkeep.stock_view(2)["counts"]["seed"] == harvest["seed"]-1 and upkeep.stock_view(2)["counts"]["water"] == harvest["water"]-1,"identical planted recipe after handoff")
+	check(scene.restore_play_state(checkpoint),"resume crop from checkpoint")
+	freeze(scene)
+	check(scene.capture_play_state() == checkpoint,"exact offscreen crop reload")
+
+func total_material(scene: Node,item: String) -> int:
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var total := 0
+	for row in scene.get("_survival").snapshot()["supplies"]["containers"]:
+		total += int(row["inventory"]["counts"].get(item,0))
+	for base in [1,2]:
+		total += int(upkeep.stock_view(base)["counts"].get(item,0))
+	for row in upkeep.supply_checkpoint()["cargo"]:
+		total += int(row["item"] == item)
+	return total
+
+func test_remote_work(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var actors: RefCounted = sim.registry
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var survival: RefCounted = scene.get("_survival")
+	var site: RefCounted = scene.get("_shelter")
+	var damaged := Vector3i(27,20,0)
+	# Remove outbreak hazards in this controlled economy fixture, without
+	# granting inventory, altering a claim, or constructing a free crop.
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	check(site.structure_view(damaged).get("hp",0) == 50,"finite damaged scenario barricade")
+	check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(-2000,-2000)),"travel outside both work regions")
+	scene.get_node("Actors/Player").position = Vector2(actors.actor_view(1)["pixel"])
+	check(actors.sync_active(Vector2i(-4,-4)) and actors.outside_active_region(13) and actors.outside_active_region(10),"both communities remote")
+	check(not upkeep.commit_worker_repair(2,damaged,13),"local repair cannot execute remote")
+	var initial_wood: int = upkeep.stock_view(2)["counts"]["wood"]
+	var repair_before := skill_total(sim,[13,14,15],"repair")
+	var farm_before := skill_total(sim,[13,14,15],"farming")
+	var logistics_before := skill_total(sim,[10,11,12],"logistics")
+	var initial_bandages := total_material(scene,"bandage")
+	var initial_stone := total_material(scene,"stone")
+	var origin: Vector2i = actors.actor_view(10)["pixel"]
+	var initial_pack: Dictionary = survival.status_view()["pack"]
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60),"first coarse repair/logistics interval")
+	check(site.structure_view(damaged)["hp"] == 75 and upkeep.stock_view(2)["counts"]["wood"] == initial_wood-1,"one real repair, one wood and one cell reservation")
+	check(skill_total(sim,[13,14,15],"repair")==repair_before+1 and skill_total(sim,[13,14,15],"farming")==farm_before+1,"actual repair and planting learn exactly once")
+	check(skill_total(sim,[10,11,12],"logistics")==logistics_before,"movement alone learns no delivery skill")
+	var next: Vector2i = actors.actor_view(10)["pixel"]
+	check(next != origin and (next-origin).length_squared() <= 64 and site.can_step(origin,next-origin,0),"remote route makes one legal step")
+	var needs: Vector4i = sim.npc_needs_view(10)["values"]
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),6) and sim.npc_needs_view(10)["values"] == P.advance(needs.x,needs.y,needs.z,needs.w,6,P.Activity.WALK),"remote step uses same walking physiology")
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),54),"next coarse interval")
+	check(site.structure_view(damaged)["hp"] == 100 and upkeep.stock_view(2)["counts"]["wood"] == initial_wood-2 and not upkeep.commit_worker_repair(2,damaged,13,true),"full repair has no further debit")
+	var carried := {}
+	var carrier := 0
+	var steps_ok := true
+	for interval in range(30):
+		if not coarse_ticks(sim,survival,Vector2i(-4,-4),60):
+			steps_ok = false
+			break
+		for id in [10,11,12]:
+			if not upkeep.supply_cargo(id).is_empty():
+				carrier = id
+				carried = upkeep.supply_cargo(id)
+				break
+		if carrier != 0:
+			break
+	check(steps_ok and carrier != 0,"coarse worker physically picks up a finite cache")
+	if carrier == 0:
+		return
+	check(not scene.get("_bases").worker_inside(1,carrier) and not upkeep.commit_supply_deposit(1,carrier,true),"no deposit from outside home")
+	check(total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone,"cache plus cargo plus stock conserved")
+	check(skill_total(sim,[10,11,12],"logistics")==logistics_before,"pickup alone learns no delivery skill")
+	check(upkeep.supply_sources(1,carrier,{},true).is_empty() and not upkeep.commit_supply_deposit(1,carrier),"single cargo, physical path denied")
+	var saved: Dictionary = scene.capture_play_state()
+	var bytes := Codec.encode(saved,3)
+	check(not bytes.is_empty() and Codec.decode(bytes,3).get("state") == saved,"remote cargo saved by existing schema")
+	var delivery := false
+	var stock_before: int = upkeep.stock_view(1)["counts"].get(carried["item"],0)
+	var carrier_skill: int = sim.social.person(carrier)["skills"]["logistics"]
+	var intervals := 0
+	for interval in range(30):
+		intervals += 1
+		if not coarse_ticks(sim,survival,Vector2i(-4,-4),60):
+			break
+		if upkeep.supply_cargo(carrier).is_empty():
+			delivery = true
+			break
+	check(delivery and upkeep.stock_view(1)["counts"].get(carried["item"],0) > stock_before,"physical return deposits exactly existing cargo")
+	check(sim.social.person(carrier)["skills"]["logistics"]==carrier_skill+1,"paid delivery trains once")
+	check(total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone and survival.status_view()["pack"] == initial_pack,"delivery conserves material and player pack")
+	var delivered: Dictionary = scene.capture_play_state()
+	check(scene.restore_play_state(saved),"restore in-flight remote shipment")
+	freeze(scene)
+	sim = scene.simulation()
+	survival = scene.get("_survival")
+	upkeep = scene.get("_maintenance")
+	actors = sim.registry
+	check(scene.capture_play_state() == saved and coarse_ticks(sim,survival,Vector2i(-4,-4),60*intervals) and scene.capture_play_state() == delivered,"deterministic delivery after reload")
+	check(scene.restore_play_state(saved),"restore for streaming handoff")
+	freeze(scene)
+	sim = scene.simulation()
+	survival = scene.get("_survival")
+	upkeep = scene.get("_maintenance")
+	actors = sim.registry
+	check(walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(48,48)),"actual player re-enters region")
+	scene.get_node("Actors/Player").position = Vector2(actors.actor_view(1)["pixel"])
+	check(actors.sync_active(Vector2i.ZERO) and not upkeep.commit_supply_deposit(1,carrier,true) and upkeep.supply_deposit_target(1,carrier,true).is_empty(),"remote cargo path disabled on activation")
+	var local_delivered := false
+	for interval in range(120):
+		if not coarse_ticks(sim,survival,Vector2i.ZERO,6):
+			break
+		if upkeep.supply_cargo(carrier).is_empty():
+			local_delivered = true
+			break
+	check(local_delivered and total_material(scene,"bandage") == initial_bandages and total_material(scene,"stone") == initial_stone,"one shared cargo delivered locally after handoff")
+	check(sim.social.person(carrier)["skills"]["logistics"]==carrier_skill+1,"identical practice reward after active handoff")
+
+func skill_total(sim: RefCounted,ids: Array,skill: String) -> int:
+	var total := 0
+	for id in ids:
+		total+=int(sim.social.person(id)["skills"][skill])
+	return total
+
+func test_social(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var social: RefCounted = sim.social
+	var board: RefCounted = scene.get("_agriculture").planting_orders()
+	var start: Dictionary = scene.capture_play_state()
+	check(start["schema"]==31 and start["social"]["people"].size()==14 and social.person(1).is_empty(),"one social record per NPC, no duplicate player")
+	check(social.person(10)["family"]==social.person(11)["family"] and social.person(10)["family"]!=social.person(13)["family"] and social.trust(10,11)==60 and social.trust(10,13)==0,"household history without global relationship")
+	check(social.person(10)["caution"]!=social.person(11)["caution"] and social.person(10)["age"]>=18 and social.person(10)["name"]!="","deterministic distinct identities")
+	check(social.leader(1)==10 and social.leader(2)==13,"founders initially lead")
+	for kind in ["duplicate_person","foreign_person","fear_limit","xp_limit","future_tick","duplicate_link","foreign_link","self_link","foreign_leader","bad_type","degree_limit","reverse_limit","player_trust_limit","player_trust_type","age_future","age_origin"]:
+		var bad := start.duplicate(true)
+		match kind:
+			"duplicate_person": bad["social"]["people"][1]=bad["social"]["people"][0].duplicate(true)
+			"foreign_person": bad["social"]["people"][0]["id"]=1
+			"fear_limit": bad["social"]["people"][0]["fear"]=101
+			"xp_limit": bad["social"]["people"][0]["xp"][0]=1001
+			"future_tick": bad["social"]["tick"]+=1
+			"duplicate_link": bad["social"]["links"].append(bad["social"]["links"][0].duplicate())
+			"foreign_link": bad["social"]["links"][0]["a"]=1
+			"self_link": bad["social"]["links"][0]["a"]=bad["social"]["links"][0]["b"]
+			"foreign_leader": bad["social"]["leaders"][0]["leader"]=13
+			"bad_type": bad["schema"]=31.0
+			"reverse_limit": bad["social"]["links"][0]["reverse"]=101
+			"player_trust_limit": bad["social"]["people"][0]["player_trust"]=-1
+			"player_trust_type": bad["social"]["people"][0]["player_trust"]=0.0
+			"age_future": bad["social"]["people"][0]["age_last_day"]=99999999
+			"age_origin": bad["social"]["people"][0]["age_origin_day"]=-1
+			"degree_limit":
+				bad["social"]["links"]=[]
+				for id in range(3,12):
+					bad["social"]["links"].append({"a":2,"b":id,"trust":1,"reverse":1})
+		check(Codec.encode(bad,1).is_empty() and not scene.restore_play_state(bad) and scene.capture_play_state()==start,"reject social "+kind+" atomically")
+	var legacy := {"schema":29,"world":start["world"],"independent":start["independent"]}
+	var raw := LegacyLiving.encode(legacy,1)
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==legacy,"legacy 29 decoded without rewrite")
+	var new_raw:=Codec.encode(start,1)
+	check(LegacyLiving.decode(new_raw,1).get("status")=="incompatible","legacy reader cannot silently downgrade social state")
+	var oversized:=new_raw.slice(0,new_raw.size()-Codec.DIGEST_SIZE)
+	oversized.encode_s32(20,int(Social.MAX_LINKS)+1)
+	oversized.append_array(Digest.digest(oversized))
+	check(Codec.decode(oversized,1).get("status")=="corrupt","bounded binary link count despite valid digest")
+	var path := "user://living-social-migration-test"
+	var old_store := Store.new(path,LegacyLiving)
+	check(old_store.save(legacy).get("status")=="ok","legacy generation written")
+	var before := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))
+	var new_store := Store.new(path,Codec)
+	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
+	freeze(scene)
+	var migrated: Dictionary = scene.capture_play_state()
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema31 saves a new generation")
+	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
+	sim=scene.simulation()
+	social=sim.social
+	var actors: RefCounted = sim.registry
+	var survival: RefCounted = scene.get("_survival")
+	board=scene.get("_agriculture").planting_orders()
+	# Keep this social fixture deterministic: remove all eight outbreak NPCs;
+	# actors remain in the registry and their identity history is retained.
+	for id in range(2,10):
+		actors.mark_dead(id)
+	check(actors.apply_npc_injury_damage(11,30),"injured resident fixture")
+	check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(-2000,-2000)),"social simulation offscreen")
+	scene.get_node("Actors/Player").position=Vector2(actors.actor_view(1)["pixel"])
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.person(11)["stress"]>0,"stress reacts to own injury remotely")
+	var same: Dictionary = social.checkpoint()
+	check(social.sample(sim.get("_npc_observer")) and social.checkpoint()==same,"same-tick social sample cannot repeat")
+	check(actors.set_threat(11,true) and coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.person(11)["fear"]==5,"fear responds to actual flee state")
+	check(actors.set_threat(11,false) and coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.person(11)["fear"]==0 and social.person(11)["stress"]>0,"fear recovers independently of injury stress")
+	var trust_before: int = social.trust(13,14)+social.trust(13,15)+social.trust(14,15)
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),600),"physical contact sampling")
+	var trust_after: int = social.trust(13,14)+social.trust(13,15)+social.trust(14,15)
+	check(trust_after>trust_before and social.trust(10,13)==0,"contact builds trust only among near community peers")
+	check(actors.mark_dead(10) and social.person(10)["family"]==1 and social.leader(1)==0,"death keeps identity and vacates leadership immediately")
+	# The real scene advances the board every frame after sim.tick_survival.
+	board.advance(false)
+	check(coarse_ticks(sim,survival,Vector2i(-4,-4),60) and social.leader(1) in [11,12] and social.leader(2)==13 and not board.members_at(1).has(10),"deterministic succession after founder death")
+	var leader: int = social.leader(1)
+	var saved: Dictionary = scene.capture_play_state()
+	var encoded := Codec.encode(saved,4)
+	check(not encoded.is_empty() and Codec.decode(encoded,4).get("state")==saved,"succession and relationships persist")
+	check(scene.restore_play_state(saved),"restore successor")
+	freeze(scene)
+	check(scene.simulation().social.leader(1)==leader and scene.capture_play_state()==saved,"exact continuation of successor and emotions")
+
+# Build an old fixed-row binary from a valid 31 fixture, independently of
+# the reader. The cross-version executable check also uses the real 30 writer.
+func schema30_fixture(state: Dictionary,generation: int) -> PackedByteArray:
+	var raw := Codec.encode(state,generation)
+	var body := raw.slice(0,Codec.HEADER)
+	body.encode_s32(4,30)
+	var offset := Codec.HEADER
+	for row in state["social"]["people"]:
+		body.append_array(raw.slice(offset,offset+28))
+		offset+=Codec.PERSON_BYTES
+	for row in state["social"]["links"]:
+		body.append_array(raw.slice(offset,offset+12))
+		offset+=Codec.LINK_BYTES
+	body.append_array(raw.slice(offset,raw.size()-Codec.DIGEST_SIZE))
+	body.append_array(Digest.digest(body))
+	return body
+
+func row_xp(social: RefCounted,id: int,skill: int) -> int:
+	for row in social.checkpoint()["people"]:
+		if row["id"]==id:
+			return row["xp"][skill]
+	return -1
+
+func test_social_b(scene: Node) -> void:
+	var sim: RefCounted = scene.simulation()
+	var social: RefCounted = sim.social
+	var actors: RefCounted = sim.registry
+	var initial: Dictionary = scene.capture_play_state()
+	var old_bytes := schema30_fixture(initial,1)
+	var old: Dictionary = Codec.decode(old_bytes,1)
+	check(old.get("status")=="ok" and old["state"]["schema"]==30 and not old["state"]["social"]["people"][0].has("player_trust"),"read legacy30 layout without reinterpretation")
+	var legacy_store := "user://living-schema30-migration"
+	DirAccess.make_dir_recursive_absolute(legacy_store)
+	var old_path := legacy_store+"/outbreak-00000001.ozsave"
+	var file := FileAccess.open(old_path,FileAccess.WRITE)
+	file.store_buffer(old_bytes)
+	file.close()
+	var store := Store.new(legacy_store,Codec)
+	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
+	freeze(scene)
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 31 generation")
+	sim=scene.simulation()
+	social=sim.social
+	actors=sim.registry
+	# Exercise the paid-work notification hook in isolation. Actual medical
+	# transactions are covered separately by Shelter's regression inventory.
+	social.record_aid(14,13)
+	check(social.trust(13,14)==65 and social.trust(14,13)==61,"aid distinguishes recipient trust from helper trust")
+	var changed: Dictionary=scene.capture_play_state()
+	check(Codec.decode(Codec.encode(changed,3),3).get("state")==changed,"directional trust exact binary roundtrip")
+	# Controlled education fixture: only two adjacent residents, no danger.
+	for id in range(2,13):
+		actors.mark_dead(id)
+	actors.mark_dead(15)
+	sim.regions.refresh()
+	scene.get("_agriculture").planting_orders().advance(false)
+	var observer: RefCounted=sim.get("_npc_observer")
+	var snapshot: Dictionary=social.checkpoint()
+	for row in snapshot["people"]:
+		if row["id"]==13:
+			row["xp"]=[100,100,300,800]
+		elif row["id"]==14:
+			row["xp"]=[100,100,100,100]
+	check(social.restore(snapshot) and social.prefers_logistics(13) and not social.prefers_logistics(14),"trained worker prefers logistics; untrained falls back to cultivation")
+	var now: int=sim.clock.tick_of_day()
+	check(sim.clock.advance_ticks(Social.CONTACT_INTERVAL-now%Social.CONTACT_INTERVAL) and observer.observe(sim.clock,actors),"advance one fixture contact phase")
+	var seed_before: Dictionary=scene.get("_maintenance").stock_view(2)
+	var xp_before:=row_xp(social,14,Social.Skill.MEDICINE)
+	var teacher_before:=row_xp(social,13,Social.Skill.MEDICINE)
+	check(social.sample(observer,0,sim._social_safe) and row_xp(social,14,Social.Skill.MEDICINE)==xp_before+Social.LESSON_XP and row_xp(social,13,Social.Skill.MEDICINE)==teacher_before,"trusted nearby peer learns bounded XP, no teacher skill loss")
+	check(scene.get("_maintenance").stock_view(2)==seed_before,"lesson produces no resources")
+	var after: Dictionary=social.checkpoint()
+	check(social.sample(observer,0,sim._social_safe) and social.checkpoint()==after,"lesson cannot repeat in same clock phase")
+	# Move the real player away. Identical physical peer contact can teach
+	# offscreen, while unsafe or distressed peers cannot.
+	check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(-2000,-2000)) and actors.sync_active(Vector2i(-4,-4)) and actors.outside_active_region(13),"education remote fixture")
+	check(sim.clock.advance_ticks(Social.CONTACT_INTERVAL) and observer.observe(sim.clock,actors) and social.sample(observer,0,sim._social_safe) and row_xp(social,14,Social.Skill.MEDICINE)==xp_before+2*Social.LESSON_XP,"same lesson reward offscreen")
+	var remote_xp:=row_xp(social,14,Social.Skill.MEDICINE)
+	check(sim.clock.advance_ticks(Social.CONTACT_INTERVAL) and observer.observe(sim.clock,actors) and social.sample(observer,0,func(_id):return false) and row_xp(social,14,Social.Skill.MEDICINE)==remote_xp,"unsafe contact grants no lesson")
+	check(actors.set_threat(14,true) and sim.clock.advance_ticks(Social.CONTACT_INTERVAL) and observer.observe(sim.clock,actors) and social.sample(observer,0,sim._social_safe) and row_xp(social,14,Social.Skill.MEDICINE)==remote_xp,"fleeing NPC cannot learn")
+	# Restore original world for a real scheduler conversation. No repeated
+	# key press can advance the global sample or grant recruitment authority.
+	check(scene.restore_play_state(initial),"restore fresh conversation world")
+	freeze(scene)
+	sim=scene.simulation()
+	social=sim.social
+	actors=sim.registry
+	var survival: RefCounted=scene.get("_survival")
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(176,48)),"walk to actual resident")
+	scene.get_node("Actors/Player").position=Vector2(actors.actor_view(1)["pixel"])
+	actors.sync_active(Vector2i.ZERO)
+	var party: RefCounted=scene.get("_escort")
+	party.contact=10
+	check(party.in_reach(actors,10) and not party.command(KEY_1,actors,scene.get("_bases"),scene.get("_agriculture")),"trust does not confer recruitment")
+	check(coarse_ticks(sim,survival,Vector2i.ZERO,600) and social.person(10)["player_trust"]==1 and social.person(11)["player_trust"]==0,"conversation grants trust only to addressed NPC on real scheduler")
+	var conversation_saved: Dictionary=scene.capture_play_state()
+	check(Codec.decode(Codec.encode(conversation_saved,4),4).get("state")==conversation_saved,"player trust and social state persist")
+	party.contact=0
+	check(coarse_ticks(sim,survival,Vector2i.ZERO,600) and social.person(10)["player_trust"]==1,"closed conversation cannot keep gaining trust")
+
+func test_aging(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var social: RefCounted=sim.social
+	var origin: int=social.person(10)["age"]
+	var dead_origin: int=social.person(11)["age"]
+	var observer: RefCounted=sim.get("_npc_observer")
+	# Clock-only calendar fixture; no year of economy or mortality simulated.
+	check(sim.registry.mark_dead(11) and sim.clock.advance_ticks(Calendar.YEAR_DAYS*Clock.TICKS_PER_DAY) and social.sample(observer),"one fictional calendar year elapses")
+	check(social.person(10)["age"]==origin+1 and social.person(11)["age"]==dead_origin,"living age advances, historical age frozen")
+	var saved: Dictionary=social.checkpoint()
+	# Domain restoration only: the unrelated agriculture/clock evolution
+	# was intentionally not simulated in this unit fixture.
+	var model:=Social.new()
+	check(model.configure(sim.clock,sim.registry,scene.get("_bases"),scene.get("_agriculture").planting_orders()) and model.restore(saved) and model.person(10)["age"]==origin+1 and model.person(11)["age"]==dead_origin,"age origin and last observation survive social restore")
+	check(sim.clock.advance_ticks(Calendar.YEAR_DAYS*Clock.TICKS_PER_DAY) and social.sample(observer) and social.person(10)["age"]==origin+2 and social.person(11)["age"]==dead_origin,"age remains calendar-based over a second year")
+	# A newcomer inherits no elapsed years from older residents.
+	var newcomer: int=sim.registry.spawn_at(Vector2i(-2000,-2000))
+	check(newcomer>0 and social.person(newcomer)["age"]==Social.identity(newcomer)["age"],"new ID starts at its own initial age")
+	check(sim.clock.advance_ticks(60) and social.sample(observer) and social.person(newcomer)["age"]==Social.identity(newcomer)["age"],"newcomer registered without retroactive age")
+
+func test_specialization(scene: Node,remote: bool) -> void:
+	var sim: RefCounted=scene.simulation()
+	var actors: RefCounted=sim.registry
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var farm: RefCounted=scene.get("_agriculture")
+	var actor_id:=15
+	var cell:=Vector3i(29,19,0)
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	# Test-only topology: move one existing finite cache, never mint stock.
+	# This gives both valid opportunities in the same chunk without changing
+	# the actual scenario or any saved trusted container topology.
+	upkeep._supplies._containers[1]["pixel"]=Vector2i(976,624)
+	if remote:
+		check(walk_to(actors,Vector2i(48,48)) and walk_to(actors,Vector2i(-2000,48)) and walk_to(actors,Vector2i(-2000,-2000)) and actors.sync_active(Vector2i(-4,-4)),"specialization remote fixture")
+		scene.get_node("Actors/Player").position=Vector2(actors.actor_view(1)["pixel"])
+	check(sim.clock.advance_ticks(6) and sim.get("_npc_observer").observe(sim.clock,actors),"specialization physiology sampled")
+	var stock: Dictionary=upkeep.stock_view(2)["counts"]
+	var before: Vector2i=actors.actor_view(actor_id)["pixel"]
+	var state: Dictionary=sim.social.checkpoint()
+	for row in state["people"]:
+		if row["id"]==actor_id:
+			row["xp"]=[100,100,800,100]
+	check(sim.social.restore(state) and not upkeep.supply_sources(2,actor_id,{},remote).is_empty() and not farm.auto_jobs(2,actor_id,{},remote).is_empty(),"both skill-neutral opportunities available")
+	var available: bool=sim._remote_optional_work(2,actor_id,{},{}) if remote else sim._npc_seek_optional_work(actor_id)
+	check(available and actors.actor_view(actor_id)["pixel"]==before+Vector2i(8,0) and farm.plot_view(cell).is_empty() and upkeep.stock_view(2)["counts"]==stock,"logistics skill changes actual work choice; walking pays nothing")
+	check(actors.move_step(actor_id,Vector2i(-8,0)) and actors.actor_view(actor_id)["pixel"]==before,"return to same choice location")
+	for row in state["people"]:
+		if row["id"]==actor_id:
+			row["xp"]=[800,100,100,100]
+	check(sim.social.restore(state),"change provisional skill fixture")
+	available=sim._remote_optional_work(2,actor_id,{},{}) if remote else sim._npc_seek_optional_work(actor_id)
+	if not remote:
+		sim._npc_commit_farm_jobs()
+	check(available and not farm.plot_view(cell).is_empty() and upkeep.stock_view(2)["counts"]["seed"]==stock["seed"]-1 and upkeep.stock_view(2)["counts"]["water"]==stock["water"]-1,"cultivation skill changes real work choice with unchanged paid recipe")
+
+func _run() -> void:
+	var scene = Preview.instantiate()
+	root.add_child(scene)
+	freeze(scene)
+	if not scene.get("_living_world"):
+		push_error("Run with --oz-outbreak --oz-shelter --oz-living-world")
+		quit(1)
+		return
+	var sim: RefCounted = scene.simulation()
+	var bases: RefCounted = scene.get("_bases")
+	var farm: RefCounted = scene.get("_agriculture")
+	var upkeep: RefCounted = scene.get("_maintenance")
+	var survival: RefCounted = scene.get("_survival")
+	var board: RefCounted = farm.planting_orders()
+	check(bases.independent_ids() == [1,2] and bases.active_id() == 0,"two independent claims, no player claim")
+	check(sim.registry.count() == 15 and board.members_at(1) == [10,11,12] and board.members_at(2) == [13,14,15],"six unique persistent residents")
+	var initial: Dictionary = upkeep.stock_view(1)
+	check(initial["counts"] == {"water":12,"food":12,"wood":4,"seed":3},"bounded initial endowment")
+	check(not upkeep.initialize_independent(1) and upkeep.stock_view(1) == initial,"no duplicate endowment")
+	check(not board.enroll_independent(2,10),"no duplicate member")
+	check(not bases.occupy(1) and not bases.abandon(1) and not bases.expand_community(1),"no player claim authority")
+	var start: Dictionary = scene.capture_play_state()
+	check(start.get("schema") == Codec.SCHEMA,"separate schema")
+	var raw := Codec.encode(start,1)
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state") == start,"exact binary roundtrip")
+	check(Previous.decode(raw,1).get("status") == "incompatible" and Codec.decode(Previous.encode(start["world"],1),1).get("status") == "incompatible","bidirectional save isolation")
+	if raw.size() > 20:
+		var corrupt := raw.duplicate()
+		corrupt[16] ^= 1
+		check(Codec.decode(corrupt,1).get("status") == "corrupt","wrong digest")
+	for kind in ["duplicate","missing_actor","player_owner","wrong_member","wrong_base","omitted_claim","changed_founder"]:
+		var bad := start.duplicate(true)
+		match kind:
+			"duplicate": bad["independent"].append(bad["independent"][0].duplicate())
+			"missing_actor": bad["independent"][0]["founder"] = 999
+			"player_owner": bad["independent"][0]["founder"] = 1
+			"wrong_member": bad["independent"][0]["founder"] = 2
+			"wrong_base": bad["independent"][0]["base"] = 999
+			"omitted_claim": bad["independent"].pop_back()
+			"changed_founder": bad["independent"][0]["founder"] = 11
+		check(Codec.encode(bad,1).is_empty() and not scene.restore_play_state(bad) and scene.capture_play_state() == start,"atomic invalid "+kind)
+	var store := Store.new(Codec.DIRECTORY,Codec)
+	scene.set("_outbreak_store",store)
+	scene._handle_save_action("save")
+	check(store.load_latest().get("state") == start,"F5 independent profile")
+	scene._handle_save_action("load")
+	freeze(scene)
+	check(scene.capture_play_state() == start,"F9 preserves exact identity and stock")
+	sim = scene.simulation()
+	bases = scene.get("_bases")
+	upkeep = scene.get("_maintenance")
+	survival = scene.get("_survival")
+	farm = scene.get("_agriculture")
+	board = farm.planting_orders()
+	check(not upkeep.initialize_independent(1),"no endowment after reload")
+	# Simulate a streaming handoff without moving the real player or rewriting
+	# any worker identity. Only the coarse ration path is eligible offscreen.
+	check(sim.registry.sync_active(Vector2i(3,3)) and sim.registry.outside_active_region(10),"remote handoff")
+	check(not sim.registry.outside_active_region(13),"nearby community stays physical")
+	# Use the real scheduler and shared clock/physiology throughout.
+	var tick_ok := true
+	for i in range(6):
+		tick_ok = sim.tick_survival(Vector2i(3,3),survival,Session.Activity.REST,true,false,false) and tick_ok
+	check(tick_ok,"sample generated")
+	var npc: Dictionary = sim.npc_needs_checkpoint()
+	for row in npc["records"]:
+		if row["id"] in [10,11,12]:
+			row["thirst"] = P.LIMIT
+			row["intent"] = Priority.Intent.WATER
+	check(sim.restore_npc_needs(npc),"critical thirst fixture")
+	var before_pack: Dictionary = survival.status_view()["pack"]
+	var before_actor: Dictionary = sim.registry.actor_view(10)
+	check(upkeep.remote_ration(1,10,"water") == "water" and upkeep.remote_ration(2,13,"water").is_empty(),"remote versus active ration gate")
+	check(not upkeep.consume_worker_ration(1,10,"water"),"physical debit denied remotely")
+	tick_ok = true
+	for i in range(54):
+		tick_ok = sim.tick_survival(Vector2i(3,3),survival,Session.Activity.REST,true,false,false) and tick_ok
+	check(tick_ok,"remote settlement through real scheduler")
+	var east_cost := 0 if farm.plot_view(Vector3i(29,19,0)).is_empty() else 1
+	check(upkeep.stock_view(1)["counts"]["water"] == 9 and upkeep.stock_view(2)["counts"]["water"] == 12-east_cost,"three paid rations in only remote community; east pays only its own farm")
+	check(sim.npc_needs_view(10)["values"].y < P.LIMIT and sim.registry.actor_view(10) == before_actor,"physiology relieved, no teleport or duplicate actor")
+	check(survival.status_view()["pack"] == before_pack,"player pack untouched")
+	tick_ok = true
+	for i in range(60):
+		tick_ok = sim.tick_survival(Vector2i(3,3),survival,Session.Activity.REST,true,false,false) and tick_ok
+	check(tick_ok and upkeep.stock_view(1)["counts"]["water"] == 9,"no repeated critical debit")
+	check(sim.registry.sync_active(Vector2i(0,0)) and upkeep.remote_ration(1,10,"water").is_empty(),"reactivation ends coarse work")
+	# Authorization must also hold when player is standing on the claim.
+	check(walk_to(sim.registry,Vector2i(48,48)) and walk_to(sim.registry,Vector2i(176,48)),"physical sample on claim")
+	check(not bases.can_access_stock(1) and not upkeep.transfer(1,"water",1,false),"no theft via stock transfer")
+	check(not bases.occupy(1) and not bases.abandon(1),"no takeover inside claim")
+	var party: RefCounted = scene.get("_escort")
+	party.contact = 10
+	check(party.in_reach(sim.registry,10) and not party.command(KEY_1,sim.registry,bases,scene.get("_agriculture")) and party.members.is_empty(),"resident refuses recruitment")
+	check(not survival.build_shelter(scene.get("_shelter"),Vector3i(5,2,0),"wall"),"no player building in foreign claim")
+	check(not bases.player_may_modify(Vector3i(5,2,0)) and not bases.player_may_modify(Vector3i(5,2,1)),"property edit denied")
+	check(bases.create_base(Rect2i(4,1,3,3)) == 0,"overlap denied")
+	scene.queue_free()
+	await process_frame
+	var farming_scene = Preview.instantiate()
+	root.add_child(farming_scene)
+	freeze(farming_scene)
+	test_farming(farming_scene)
+	farming_scene.queue_free()
+	await process_frame
+	var work_scene = Preview.instantiate()
+	root.add_child(work_scene)
+	freeze(work_scene)
+	test_remote_work(work_scene)
+	work_scene.queue_free()
+	await process_frame
+	var social_scene=Preview.instantiate()
+	root.add_child(social_scene)
+	freeze(social_scene)
+	test_social(social_scene)
+	social_scene.queue_free()
+	await process_frame
+	var social_b_scene=Preview.instantiate()
+	root.add_child(social_b_scene)
+	freeze(social_b_scene)
+	test_social_b(social_b_scene)
+	social_b_scene.queue_free()
+	await process_frame
+	var aging_scene=Preview.instantiate()
+	root.add_child(aging_scene)
+	freeze(aging_scene)
+	test_aging(aging_scene)
+	aging_scene.queue_free()
+	await process_frame
+	for remote in [false,true]:
+		var specialty_scene=Preview.instantiate()
+		root.add_child(specialty_scene)
+		freeze(specialty_scene)
+		test_specialization(specialty_scene,remote)
+		specialty_scene.queue_free()
+		await process_frame
+	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
+	if fails == 0:
+		print("OZ_LIVING_WORLD_PASS")
+	quit(0 if fails == 0 else 1)
