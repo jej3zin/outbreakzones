@@ -1,4 +1,4 @@
-# C02c R7d — Compartilhamento autônomo de conhecimento (DEV)
+# C02c R7d — Compartilhamento autônomo de conhecimento (homologada)
 
 Base: R7c homologada em 22/12/2026, PR #137, merge `356378c157a6955f5c22bba3d1c28283a3752151`. Esta etapa conserva a exploração individual, a fisiologia, o trabalho automático, os limites das expedições R7c e a conservação de recursos. Nenhuma dependência de IA externa.
 
@@ -28,10 +28,12 @@ Critérios manuais: (1) o receptor obtém de modo automático os dois tipos de r
 
 ## Limites DEV
 
-Sem sistema de linguagem natural, agendas de reunião, confiança/reputação variável, ensino completo, retransmissão de rumores, rádio, viagem entre regiões, expedições coletivas ou multiandar. As distâncias e frequências são parâmetros provisórios do protótipo. Não há garantia de troca caso os NPCs nunca se encontrem durante um ciclo elegível. Não há benchmark de grande escala de muitas comunidades; a política é limitada pelo número de atores ativos, uma troca bem-sucedida por residente e máximo de quatro informações por sentido. Homologação gráfica no hardware do proprietário permanece necessária antes da integração.
+Sem sistema de linguagem natural, agendas de reunião, confiança/reputação variável, ensino completo, retransmissão de rumores, rádio, viagem entre regiões, expedições coletivas ou multiandar. As distâncias e frequências são parâmetros provisórios do protótipo. Não há garantia de troca caso os NPCs nunca se encontrem durante um ciclo elegível. Não há benchmark de grande escala de muitas comunidades; a política é limitada pelo número de atores ativos, uma troca bem-sucedida por residente e máximo de quatro informações por sentido. Homologação gráfica confirmada pelo proprietário em 22/12/2026.
 
 ## Evidências executadas
 
 - Godot 4.8 stable oficial: importação sem erros, regressão completa **84/84** scripts `test_*.gd` PASS, sem `SCRIPT ERROR` ou `ERROR`. Suíte `test_scout_reports`: **85/85** verificações, incluindo cenário de barreira real construída, comunicação somente após remoção, proveniência, fontes esgotadas, limites e save/load atômico.
 - Aceite Linux `accept_npc_c02c_r7d_linux.sh`: **17/17** suítes PASS. Probe da demonstração `play_npc_c02c_r7d_demo_linux.sh --probe`: **22/22** verificações PASS, incluindo troca automática no runtime e repetição após F9. Boot headless de Shelter e Outbreak por 120 frames sem erro.
-- Nenhuma alteração de launcher, mapas, história, distribuição, dependências ou política integrada de R7c. A execução gráfica física e o desempenho de muitas comunidades estão pendentes; sem merge até homologação e autorização.
+- Nenhuma alteração de launcher, mapas, história, distribuição, dependências ou política integrada de R7c. Desempenho de muitas comunidades não medido. A homologação física foi confirmada pelo proprietário em 22/12/2026 com o retorno: “Funcionando como esperado.” A integração segue condicionada a autorização e checks verdes do head final.
+
+A homologação física corresponde ao commit de implementação `dd486261f99c8ee828d930ae94cc52bb4da9ace0`, com os sete workflows de PR concluídos com sucesso antes deste registro documental.
