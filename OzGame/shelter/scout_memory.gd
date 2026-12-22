@@ -14,7 +14,12 @@ const CAPS := [64,16,Containers.MAX_CONTAINERS,1]
 const MAX_ROWS := (Registry.MAX_ENTITIES-1)*(64+16+Containers.MAX_CONTAINERS+1)
 const DANGER_TICKS := 1800
 const SOURCE_TICKS := 7200
+# Reports are distinct from first-hand observations. A report cannot become
+# a visit, an expedition goal or an original witness for further transmission.
+const MAX_REPORT_ROWS := (Registry.MAX_ENTITIES-1)*(16+Containers.MAX_CONTAINERS)
+const REPORT_LIMIT := 4
 var _workers: Dictionary={}
+var _reports: Dictionary={}
 
 func _key(kind: int,pixel: Vector2i,value: int) -> int:
 	if kind==SOURCE:
@@ -46,9 +51,11 @@ func visit(worker: int,pixel: Vector2i,tick: int) -> void:
 
 func danger(worker: int,pixel: Vector2i,tick: int) -> void:
 	_put(worker,DANGER,pixel,0,0,tick)
+	_discard_superseded(worker,DANGER,_key(DANGER,pixel,0),tick)
 
 func source(worker: int,pixel: Vector2i,id: int,mask: int,tick: int) -> void:
 	_put(worker,SOURCE,pixel,id,mask,tick)
+	_discard_superseded(worker,SOURCE,id,tick)
 
 func goal(worker: int,pixel: Vector2i,base: int,tick: int) -> void:
 	_put(worker,GOAL,pixel,base,0,tick)
@@ -64,7 +71,18 @@ func last_visit(worker: int,pixel: Vector2i) -> int:
 	return newest
 
 func risky(worker: int,pixel: Vector2i,now: int) -> bool:
-	for row in _rows(worker,DANGER).values():
+	var direct:=_rows(worker,DANGER)
+	var reports:=_report_rows(worker,DANGER)
+	for key in direct:
+		var row: Dictionary=direct[key]
+		if reports.has(key) and reports[key]["tick"]>row["tick"]:
+			continue
+		if now-row["tick"]<=DANGER_TICKS and pixel.distance_squared_to(row["pixel"])<=48*48:
+			return true
+	for key in reports:
+		var row: Dictionary=reports[key]
+		if direct.has(key) and direct[key]["tick"]>=row["tick"]:
+			continue
 		if now-row["tick"]<=DANGER_TICKS and pixel.distance_squared_to(row["pixel"])<=48*48:
 			return true
 	return false
@@ -74,7 +92,12 @@ func planned(worker: int) -> Dictionary:
 
 func remembered(worker: int,now: int) -> Array[Dictionary]:
 	var result: Array[Dictionary]=[]
-	for row in _rows(worker,SOURCE).values():
+	var effective:=_rows(worker,SOURCE).duplicate()
+	for key in _report_rows(worker,SOURCE):
+		var row: Dictionary=_report_rows(worker,SOURCE)[key]
+		if not effective.has(key) or effective[key]["tick"]<row["tick"]:
+			effective[key]=row
+	for row in effective.values():
 		if row["mask"]!=0 and now-row["tick"]<=SOURCE_TICKS:
 			result.append(row.duplicate())
 	result.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
@@ -103,6 +126,7 @@ func checkpoint() -> Array:
 
 func clear() -> void:
 	_workers.clear()
+	_reports.clear()
 
 func restore(rows: Array,actors: RefCounted,supplies: RefCounted,bases: RefCounted,now: int) -> bool:
 	if rows.size()>MAX_ROWS:
@@ -141,7 +165,135 @@ func restore(rows: Array,actors: RefCounted,supplies: RefCounted,bases: RefCount
 		prior_kind=kind
 		prior_key=key
 	_workers=staged._workers
+	_reports.clear()
 	return true
 
 func new_memory() -> RefCounted:
 	return get_script().new()
+
+# R7d — individual second-hand observations with eyewitness provenance.
+func _report_rows(worker: int,kind: int) -> Dictionary:
+	return _reports.get(worker,{}).get(kind,{})
+
+func _discard_superseded(worker: int,kind: int,key: int,tick: int) -> void:
+	var rows:=_report_rows(worker,kind)
+	if rows.has(key) and rows[key]["tick"]<=tick:
+		rows.erase(key)
+
+func _put_report(row: Dictionary) -> void:
+	var worker: int=row["worker"]
+	var kind: int=row["kind"]
+	var key:=_key(kind,row["pixel"],row["value"])
+	var kinds: Dictionary=_reports.get(worker,{})
+	var rows: Dictionary=kinds.get(kind,{})
+	if not rows.has(key) and rows.size()>=CAPS[kind]:
+		var oldest: int=-1
+		for id in rows:
+			if oldest<0 or rows[id]["tick"]<rows[oldest]["tick"] or (rows[id]["tick"]==rows[oldest]["tick"] and id<oldest):
+				oldest=id
+		# Never evict a fresher report in favor of a stale one.
+		if row["tick"]<rows[oldest]["tick"] or (row["tick"]==rows[oldest]["tick"] and key<oldest):
+			return
+		rows.erase(oldest)
+	rows[key]=row.duplicate()
+	kinds[kind]=rows
+	_reports[worker]=kinds
+
+# The maintenance domain authorizes physical contact. Only the sender's
+# original visits to sources/danger are eligible; observation time never resets.
+func transmit(sender: int,recipient: int,now: int) -> int:
+	if sender<=1 or recipient<=1 or sender==recipient:
+		return 0
+	var candidates: Array[Dictionary]=[]
+	for kind in [DANGER,SOURCE]:
+		var ttl:=DANGER_TICKS if kind==DANGER else SOURCE_TICKS
+		var seen:=_rows(recipient,kind)
+		var reported:=_report_rows(recipient,kind)
+		for key in _rows(sender,kind):
+			var row: Dictionary=_rows(sender,kind)[key]
+			if row["tick"]>now or now-row["tick"]>ttl or (seen.has(key) and seen[key]["tick"]>=row["tick"]) or (reported.has(key) and reported[key]["tick"]>=row["tick"]):
+				continue
+			candidates.append(row)
+	candidates.sort_custom(func(a: Dictionary,b: Dictionary)->bool:
+		if a["kind"]!=b["kind"]:
+			return a["kind"]<b["kind"] # danger first
+		if a["tick"]!=b["tick"]:
+			return a["tick"]>b["tick"]
+		return _key(a["kind"],a["pixel"],a["value"])<_key(b["kind"],b["pixel"],b["value"]))
+	var transferred:=0
+	for observed in candidates:
+		if transferred>=REPORT_LIMIT:
+			break
+		var row:=observed.duplicate()
+		row["worker"]=recipient
+		row["sender"]=sender
+		row["received"]=now
+		_put_report(row)
+		var stored: Dictionary=_report_rows(recipient,row["kind"]).get(_key(row["kind"],row["pixel"],row["value"]),{})
+		if stored==row:
+			transferred+=1
+	return transferred
+
+func report_summary(worker: int,now: int) -> Dictionary:
+	var count: Dictionary={"sources":0,"danger":0}
+	for kind in [DANGER,SOURCE]:
+		var ttl:=DANGER_TICKS if kind==DANGER else SOURCE_TICKS
+		for row in _report_rows(worker,kind).values():
+			if now-row["tick"]<=ttl:
+				count["danger" if kind==DANGER else "sources"]+=1
+	return count
+
+func report_checkpoint() -> Array:
+	var result: Array=[]
+	var workers:=_reports.keys()
+	workers.sort()
+	for worker in workers:
+		for kind in [DANGER,SOURCE]:
+			var rows:=_report_rows(worker,kind)
+			var keys:=rows.keys()
+			keys.sort()
+			for key in keys:
+				result.append(rows[key].duplicate())
+	return result
+
+func restore_reports(rows: Array,actors: RefCounted,supplies: RefCounted,now: int) -> bool:
+	if rows.size()>MAX_REPORT_ROWS:
+		return false
+	var staged:=new_memory()
+	var prior_worker:=1
+	var prior_kind:=-1
+	var prior_key:=-1
+	var count:=0
+	for row in rows:
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=8 or typeof(row.get("worker"))!=TYPE_INT or typeof(row.get("sender"))!=TYPE_INT or typeof(row.get("kind"))!=TYPE_INT or typeof(row.get("pixel"))!=TYPE_VECTOR2I or typeof(row.get("value"))!=TYPE_INT or typeof(row.get("mask"))!=TYPE_INT or typeof(row.get("tick"))!=TYPE_INT or typeof(row.get("received"))!=TYPE_INT:
+			return false
+		var worker: int=row["worker"]
+		var sender: int=row["sender"]
+		var kind: int=row["kind"]
+		var pixel: Vector2i=row["pixel"]
+		var value: int=row["value"]
+		var mask: int=row["mask"]
+		if worker<=1 or sender<=1 or worker==sender or actors.actor_view(worker).is_empty() or actors.actor_view(sender).is_empty() or kind not in [DANGER,SOURCE] or pixel.x<Terrain.MIN_PIXEL or pixel.y<Terrain.MIN_PIXEL or pixel.x>=Terrain.MAX_PIXEL or pixel.y>=Terrain.MAX_PIXEL:
+			return false
+		if row["tick"]<0 or row["received"]<row["tick"] or row["received"]>now or row["received"]-row["tick"]>(DANGER_TICKS if kind==DANGER else SOURCE_TICKS):
+			return false
+		if kind==SOURCE:
+			if mask<0 or mask>=(1<<Containers.COMMUNITY_ITEMS.size()) or not supplies.npc_supply_position_matches(value,pixel):
+				return false
+		elif value!=0 or mask!=0:
+			return false
+		var key:=_key(kind,pixel,value)
+		var direct:=_rows(worker,kind)
+		if direct.has(key) and direct[key]["tick"]>=row["tick"]:
+			return false
+		if worker<prior_worker or (worker==prior_worker and (kind<prior_kind or (kind==prior_kind and key<=prior_key))):
+			return false
+		count=1 if worker!=prior_worker or kind!=prior_kind else count+1
+		if count>CAPS[kind]:
+			return false
+		staged._put_report(row)
+		prior_worker=worker
+		prior_kind=kind
+		prior_key=key
+	_reports=staged._reports
+	return true

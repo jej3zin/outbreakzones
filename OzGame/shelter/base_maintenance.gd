@@ -896,6 +896,40 @@ func restore_scout_memory(rows: Array) -> bool:
 func scout_memory_summary(worker: int) -> Dictionary:
 	return _scout_memory.summary(worker,_scout_now())
 
+# Contact is local, bilateral and verified against current geometry. Knowing a
+# source never authorizes stock debit; supply collection retains physical gates.
+const REPORT_REACH := 48
+const REPORT_INTERVAL := 60
+const REPORT_CONTACT_ATTEMPTS := 3
+
+func scout_report_eligible(base: int,worker: int) -> bool:
+	return scout_enabled(base) and _forage_actor(base,worker) and _repair_member(base,worker) and _bases.worker_inside(base,worker)
+
+func scout_exchange(base: int,first: int,second: int) -> int:
+	if first==second or not scout_report_eligible(base,first) or not scout_report_eligible(base,second):
+		return 0
+	var a: Dictionary=_actors.actor_view(first)
+	var b: Dictionary=_actors.actor_view(second)
+	if not _actors.can_sense(a["pixel"],0,b["pixel"],0,REPORT_REACH):
+		return 0
+	var now:=_scout_now()
+	return _scout_memory.transmit(first,second,now)+_scout_memory.transmit(second,first,now)
+
+func scout_report_checkpoint() -> Array:
+	return _scout_memory.report_checkpoint()
+
+func restore_scout_reports(rows: Array) -> bool:
+	return _scout_memory.restore_reports(rows,_actors,_supplies,_scout_now())
+
+func scout_report_summary(worker: int) -> Dictionary:
+	return _scout_memory.report_summary(worker,_scout_now())
+
+func scout_known_sources(worker: int) -> Array[Dictionary]:
+	return _scout_memory.remembered(worker,_scout_now())
+
+func scout_known_risk(worker: int,pixel: Vector2i) -> bool:
+	return _scout_memory.risky(worker,pixel,_scout_now())
+
 # Remembered containers are navigational hints only. Their latest stock is
 # unknown until sensed again; regular supply_sources/commit must authorize
 # any debit. No route may enter another claim or a recently sensed hazard.
