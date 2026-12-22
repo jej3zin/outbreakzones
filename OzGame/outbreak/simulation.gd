@@ -86,6 +86,8 @@ func _civilian_cycle() -> void:
 		_maintenance.prune_worker_repair()
 		_maintenance.prune_supply_bases()
 		_maintenance.prune_scout_bases()
+		if _agriculture!=null and _agriculture.has_community_board():
+			_maintenance.prune_expeditions(_agriculture.planting_orders().member_base)
 	if _agriculture != null and _agriculture.auto_has_cells():
 		_agriculture.prune_auto_cells()
 	var active: Array = registry.active_ids()
@@ -114,6 +116,10 @@ func _civilian_cycle() -> void:
 				best = distance
 				nearest = other
 		registry.set_threat(id, nearest != 0)
+		if _maintenance!=null and _agriculture!=null and _agriculture.has_community_board():
+			var member: int=_agriculture.planting_orders().member_base(id)
+			if _maintenance.expedition_phase(member,id)==Maintenance.EXP_OUT and (nearest!=0 or _npc_forage_base(id)==0 or not _npc_expedition_reserve(id,false)):
+				_maintenance.request_expedition_return(member,id)
 		if nearest != 0:
 			if _maintenance!=null:
 				_maintenance.scout_observe_danger(_npc_forage_base(id),id,nearest)
@@ -132,11 +138,13 @@ func _civilian_cycle() -> void:
 				continue
 			if _npc_seek_supply(id,true):
 				continue
+			if _npc_continue_expedition(id):
+				continue
 			if _npc_seek_repair_job(id):
 				continue
 			if _npc_seek_farm_job(id):
 				continue
-			if _npc_seek_supply(id,false) or _npc_seek_scout(id) or _npc_return_home(id):
+			if _npc_seek_supply(id,false) or _npc_start_expedition(id) or _npc_seek_scout(id) or _npc_return_home(id):
 				continue
 			var chunk: Vector2i = actor["chunk"]
 			if _agriculture != null:
@@ -911,3 +919,54 @@ func _npc_seek_scout(id: int) -> bool:
 
 func npc_scouting(id: int) -> String:
 	return _npc_scouting.get(id,"")
+
+
+# R7c: higher reserve at departure than the withdrawal threshold. The
+# expedition scheduler never supersedes immediate survival and explicit orders.
+func _npc_expedition_reserve(id: int,departure: bool) -> bool:
+	if not _npc_farm_ready(id):
+		return false
+	var actor: Dictionary=registry.actor_view(id)
+	var v: Vector4i=_npc_observer.view(id)["values"]
+	var maximum:=Clock.TICKS_PER_DAY
+	if departure:
+		return actor["health"]>=90 and v.x<maximum*50/100 and v.y<maximum*50/100 and v.z>=maximum*70/100 and v.w>=maximum*60/100
+	return actor["health"]>80 and v.x<maximum*75/100 and v.y<maximum*75/100 and v.z>maximum*55/100 and v.w>maximum*40/100
+
+func _npc_start_expedition(id: int) -> bool:
+	if _maintenance==null or _npc_observer==null:
+		return false
+	var base:=_npc_forage_base(id)
+	if base==0 or not _npc_expedition_reserve(id,true) or not _maintenance.start_expedition(base,id):
+		return false
+	return _npc_continue_expedition(id)
+
+func _npc_continue_expedition(id: int) -> bool:
+	if _maintenance==null or _npc_observer==null:
+		return false
+	var base:=_npc_forage_base(id)
+	var phase: int=_maintenance.expedition_phase(base,id)
+	if phase==Maintenance.EXP_IDLE:
+		return false
+	if phase==Maintenance.EXP_OUT:
+		if not _npc_expedition_reserve(id,false):
+			_maintenance.request_expedition_return(base,id)
+		else:
+			# Still uses real sensor, physical pickup and normal stock deposit.
+			if _npc_seek_supply(id,false):
+				_npc_scouting[id]="expedition"
+				return true
+			if _maintenance.supply_mark_count(base)==0:
+				_maintenance.scout_observe(base,id)
+	var route: Dictionary=_maintenance.expedition_route(base,id)
+	if route.get("status")=="walking":
+		if registry.move_step(id,route["delta"]):
+			_npc_scouting[id]=route["mode"]
+			return true
+	elif route.get("status")=="home":
+		return true
+	# No valid route: hold/replan rather than drifting out of bounds or
+	# teleporting. A failed outward step initiates a return attempt.
+	_maintenance.request_expedition_return(base,id)
+	_npc_scouting[id]="expedition_wait"
+	return true

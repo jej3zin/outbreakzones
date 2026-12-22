@@ -5,7 +5,7 @@ const ShelterPlacement = preload("res://shelter/placement.gd")
 const ShelterProjection = preload("res://shelter/projection.gd")
 const ShelterCheckpoint = preload("res://shelter/treatment_checkpoint.gd")
 const CommunityCheckpoint = preload("res://shelter/community_checkpoint.gd")
-const ShelterCodec = preload("res://shelter/scout_memory_codec.gd")
+const ShelterCodec = preload("res://shelter/expedition_codec.gd")
 const Party = preload("res://shelter/survivor_group.gd")
 const GROUP_KEYS := [KEY_2,KEY_3,KEY_4,KEY_6,KEY_ESCAPE]
 var _group_marks: Array[Line2D] = []
@@ -1019,9 +1019,22 @@ func _community_command(key: int, cell: Vector3i) -> bool:
 	if board == null or board.member_base(_worker) != base:
 		return false
 	match key:
-		KEY_DELETE: return board.leave(_worker)
+		KEY_DELETE:
+			if not board.leave(_worker):
+				return false
+			if _maintenance.expedition_view(base).get("worker")==_worker:
+				_maintenance._finish_expedition(base)
+			return true
 		KEY_BACKSPACE: return board.cancel(board.latest(_worker).get("id",0))
-		KEY_F10: return not board.assign(board.next_id(),base,_worker,cell,Crops.SEED_IDS[_crop_index]).is_empty()
+		KEY_F10:
+			var traveling: bool=_maintenance.expedition_phase(base,_worker)!=_maintenance.EXP_IDLE
+			if traveling and not _bases.worker_inside(base,_worker):
+				_maintenance.request_expedition_return(base,_worker)
+				return false
+			var accepted: bool=not board.assign(board.next_id(),base,_worker,cell,Crops.SEED_IDS[_crop_index]).is_empty()
+			if traveling and accepted:
+				_maintenance._finish_expedition(base)
+			return accepted
 	return false
 
 func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
@@ -1077,6 +1090,8 @@ func _report_community(key: int, ok: bool, cell: Vector3i) -> void:
 			message = "Use F8 para vincular o civil nesta base."
 		elif key == KEY_BACKSPACE:
 			message = "Nenhuma ordem ativa para cancelar."
+		elif key==KEY_F10 and _maintenance.expedition_phase(base,_worker)!=_maintenance.EXP_IDLE and not _bases.worker_inside(base,_worker):
+			message = "Retorno solicitado. Aguarde antes de atribuir ordem."
 		elif board != null and board.busy(_worker):
 			message = "Ordem ativa. Aguarde ou cancele com Backspace."
 		elif not _bases.worker_inside(base,_worker) or _worker not in _simulation.registry.active_ids():
@@ -1181,6 +1196,11 @@ func _community_text() -> String:
 			state += " | Explorando"
 		elif scouting=="return":
 			state += " | Retornando"
+		var mission: int=_maintenance.expedition_phase(base,_worker)
+		if mission==_maintenance.EXP_OUT:
+			state += " | Expedição"
+		elif mission==_maintenance.EXP_RETURN:
+			state += " | Retorno da expedição"
 		var cargo: Dictionary = _maintenance.supply_cargo(_worker)
 		if not cargo.is_empty():
 			state += " | Carga: "+STOCK_LABELS[STOCK_ITEMS.find(cargo["item"])]
