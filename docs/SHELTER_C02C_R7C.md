@@ -1,4 +1,4 @@
-# C02c R7c — Expedições autônomas (DEV)
+# C02c R7c — Expedições autônomas (homologado)
 
 Continuação da R7b homologada pelo proprietário, PR #136; base de desenvolvimento 681acc07104eb3197855e0ad33c382760926fed8 (a única alteração após a revisão física 91bec9218ba0b48fd1a194485ccac992c4cecbd5 foi o registro de homologação). R7c modifica somente o runtime Shelter, aceites e documentação, sem mudanças em launcher, cânone, mapas globais ou distribuição.
 
@@ -39,10 +39,10 @@ Os dois lançadores realizam testes headless isolados, não modificam saves reai
 
 ## Limites
 
-Expedições individuais dentro da região ativa atual, uma unidade de recurso estável por viagem, sem mochila de rações portátil completa, comboios/grupos, veículos, compartilhamento de memória ou expedições atravessando regiões inativas. A margem é provisória em pixels DEV, não distância canônica em quilômetros. Teste gráfico real no hardware do proprietário, carga com muitas comunidades simultâneas e benchmark de grande escala ainda pendentes.
+Expedições individuais dentro da região ativa atual, uma unidade de recurso estável por viagem, sem mochila de rações portátil completa, comboios/grupos, veículos, compartilhamento de memória ou expedições atravessando regiões inativas. A margem é provisória em pixels DEV, não distância canônica em quilômetros. Teste gráfico real no hardware do proprietário confirmado para os três cenários de aceite abaixo. Carga com muitas comunidades simultâneas e benchmark de grande escala ainda pendentes.
 
 ## Evidências executadas
 
 - Godot 4.8 stable oficial, execução headless e XDG isolado. Regressão final 83/83 scripts test_*.gd PASS sem SCRIPT ERROR/ERROR. Suíte test_expedition 64/64 verificações: saída autônoma após exploração local real, reparo prioritário, travessia do limite anterior, retorno físico, cooldown, conservação de carga distante, pausa/recall, perigo, reserva baixa, inatividade, morte, revogação de base, ordem F10 e revalidação de dados, F5/F9, corrupção e replay determinístico.
 - Probes dos dois cenários isolados: 16/16 expedição e 16/16 carga distante. Ambos os modos normais iniciaram headless por 120 frames sem erros. Importação, sintaxe dos lançadores e execução do aceite Linux: 16/16 suítes PASS.
-- Os cinco arquivos existentes alterados foram conferidos contra os blobs da revisão R7b homologada. Homologação visual R7c pendente de confirmação explícita do proprietário. A aprovação anterior não deve ser interpretada como teste presencial realizado. Revisão de código para homologação: `ec10d562f7ff70d2c0e6d109ebad911f1e414d80`. Integração condicionada à homologação, autorização explícita e aos checks do GitHub.
+- Os cinco arquivos existentes alterados foram conferidos contra os blobs da revisão R7b homologada. Homologação visual R7c confirmada explicitamente pelo proprietário em 22/12/2026 para os três critérios: saída autônoma para exploração, retorno à base e coleta distante com entrega de recursos. Revisão física: `ec10d562f7ff70d2c0e6d109ebad911f1e414d80`. Integração autorizada após aprovação de todos os checks do GitHub.
