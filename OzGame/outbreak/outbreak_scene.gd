@@ -83,6 +83,7 @@ var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
+const SettingsPolicy = preload("res://presentation/settings_policy.gd")
 const PauseMenu = preload("res://presentation/pause_menu.gd")
 var _pause_menu: CanvasLayer
 const IndustrialHUD = preload("res://presentation/industrial_hud.gd")
@@ -191,6 +192,7 @@ func _ready() -> void:
 	elif _benchmark:
 		add_child(OutbreakProbe.new())
 	elif _shelter != null and (DisplayServer.get_name() != "headless" or OS.get_cmdline_user_args().has("--oz-pause-test")):
+		SettingsPolicy.apply(get_tree(), SettingsPolicy.current(get_tree()), true, not from_menu, true)
 		_pause_menu = PauseMenu.new()
 		_pause_menu.name = "PauseMenu"
 		add_child(_pause_menu)
@@ -598,12 +600,15 @@ func _enable_industrial_hud() -> void:
 	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in engine_args or "-w" in engine_args):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
+func refresh_interface_settings() -> void:
+	_refresh_preview()
+
 func _present_industrial_hud(player: Dictionary, status: Dictionary) -> void:
 	if _industrial_hud == null:
 		return
 	var context_panel: bool = _escort != null and (_community_open or _escort.contact != 0 or _escort.panel) and not _player_dead
 	var legacy := _hud_debug or context_panel
-	_industrial_hud.visible = not legacy
+	_industrial_hud.visible = not legacy and SettingsPolicy.hud_enabled(get_tree())
 	_status.visible = _hud_debug and not context_panel
 	_location.visible = legacy
 	_outbreak_label.visible = legacy

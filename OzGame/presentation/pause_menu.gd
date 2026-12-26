@@ -6,8 +6,8 @@ var _overlay: Control
 var _buttons: Array[Button] = []
 var _notice: Label
 var _confirm: ConfirmationDialog
-var _settings: AcceptDialog
-var _fullscreen: CheckButton
+const SettingsPanel = preload("res://presentation/settings_panel.gd")
+var _settings: Control
 var _owns_pause := false
 var _font: SystemFont
 
@@ -76,15 +76,10 @@ func _ready() -> void:
 	_confirm.cancel_button_text = "Voltar"
 	_confirm.exclusive = true
 	add_child(_confirm)
-	_settings = AcceptDialog.new()
-	_settings.title = "Configurações"
-	_settings.ok_button_text = "Voltar"
-	_settings.exclusive = true
+	_settings = SettingsPanel.new()
+	_settings.name = "SettingsPanel"
 	add_child(_settings)
-	_fullscreen = CheckButton.new()
-	_fullscreen.text = "Tela cheia (sessão atual)"
-	_fullscreen.toggled.connect(_set_fullscreen)
-	_settings.add_child(_fullscreen)
+	_settings.visibility_changed.connect(_settings_visibility)
 	_overlay.hide()
 
 func _label(parent: Control, value: String, rect: Rect2, font_size: int, color: Color) -> Label:
@@ -167,8 +162,7 @@ func _action(index: int) -> void:
 			if _game.pause_menu_can_load():
 				_ask("Carregar o último save? O progresso atual não salvo será perdido.", _load)
 		3:
-			_fullscreen.set_pressed_no_signal(get_window().mode == Window.MODE_FULLSCREEN)
-			_settings.popup_centered(Vector2i(270, 100))
+			_settings.open(true)
 		4:
 			_ask("Voltar ao menu principal? O progresso não salvo será perdido.", _return_to_menu)
 
@@ -195,6 +189,8 @@ func _return_to_menu() -> void:
 	if error != OK:
 		_notice.text = "Não foi possível retornar ao menu."
 
-func _set_fullscreen(enabled: bool) -> void:
-	if DisplayServer.get_name() != "headless":
-		get_window().mode = Window.MODE_FULLSCREEN if enabled else Window.MODE_WINDOWED
+func _settings_visibility() -> void:
+	for button in _buttons:
+		button.focus_mode = Control.FOCUS_NONE if _settings.visible else Control.FOCUS_ALL
+	if not _settings.visible and _owns_pause:
+		_buttons[3].grab_focus()
