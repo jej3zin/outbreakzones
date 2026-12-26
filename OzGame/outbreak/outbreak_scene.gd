@@ -83,6 +83,21 @@ var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
+const SettingsPolicy = preload("res://presentation/settings_policy.gd")
+const JournalPanel = preload("res://presentation/journal_panel.gd")
+var _journal_panel: CanvasLayer
+const MapPanel = preload("res://presentation/map_panel.gd")
+var _map_panel: CanvasLayer
+const InventoryPanel = preload("res://presentation/inventory_panel.gd")
+var _inventory_panel: CanvasLayer
+const PauseMenu = preload("res://presentation/pause_menu.gd")
+var _pause_menu: CanvasLayer
+const IndustrialHUD = preload("res://presentation/industrial_hud.gd")
+const SocialContextHUD = preload("res://presentation/social_context_hud.gd")
+var _social_context: SocialContextHUD
+var _industrial_hud: IndustrialHUD
+var _hud_debug := false
+var _hud_last_notice := ""
 var _display_counter: int = 0
 var _attack_pending: bool = false
 var _attack_directional: bool = false
@@ -140,12 +155,25 @@ func _ready() -> void:
 	_combat_feedback = CombatFeedback.new()
 	_combat_feedback.name = "CombatFeedback"
 	add_child(_combat_feedback)
-	if OS.get_cmdline_user_args().has("--oz-shelter") and not _enable_shelter():
+	var from_menu := get_tree().has_meta("oz_menu_request")
+	if (from_menu or OS.get_cmdline_user_args().has("--oz-shelter")) and not _enable_shelter():
 		_fail_preview()
 		return
 	if OS.get_cmdline_user_args().has("--oz-survival") and not _enable_survival():
 		_fail_preview()
 		return
+	_enable_industrial_hud()
+	if from_menu:
+		var request: Dictionary = get_tree().get_meta("oz_menu_request")
+		get_tree().remove_meta("oz_menu_request")
+		if not request.is_empty():
+			if not restore_play_state(request["state"]):
+				get_tree().set_meta("oz_menu_error", "Save incompatível. Nenhum dado foi alterado.")
+				get_tree().remove_meta("oz_menu_session")
+				set_physics_process(false)
+				get_tree().call_deferred("change_scene_to_file", "res://scenes/main_menu.tscn")
+				return
+			_save_notice.text = "Shelter carregado: geração %d" % request["generation"]
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 	for arg in OS.get_cmdline_user_args():
@@ -171,6 +199,96 @@ func _ready() -> void:
 		add_child(ShelterFrameProbe.new())
 	elif _benchmark:
 		add_child(OutbreakProbe.new())
+	elif _shelter != null and (DisplayServer.get_name() != "headless" or OS.get_cmdline_user_args().has("--oz-pause-test")):
+		SettingsPolicy.apply(get_tree(), SettingsPolicy.current(get_tree()), true, not from_menu, true)
+		_pause_menu = PauseMenu.new()
+		_pause_menu.name = "PauseMenu"
+		add_child(_pause_menu)
+		_inventory_panel = InventoryPanel.new()
+		_inventory_panel.name = "InventoryPanel"
+		add_child(_inventory_panel)
+		_map_panel = MapPanel.new()
+		_map_panel.name = "MapPanel"
+		add_child(_map_panel)
+		_journal_panel = JournalPanel.new()
+		_journal_panel.name = "JournalPanel"
+		add_child(_journal_panel)
+
+func journal_can_open() -> bool:
+	return inventory_can_open() and (_inventory_panel == null or not _inventory_panel.is_open()) and (_map_panel == null or not _map_panel.is_open())
+
+func _journal_stamp() -> String:
+	return Calendar.label_at(_clock.day_index())+" • "+_clock.time_text()
+
+func journal_status_view() -> Dictionary:
+	if _survival == null or _bases == null or _escort == null:
+		return {}
+	var base: Dictionary = _bases.base_view(_bases.active_id())
+	return {"stamp":_journal_stamp(),"counts":inventory_pack_view().get("counts",{}),
+		"base":bool(base.get("claimed",false)),"group":_escort.members.size(),
+		"regions":_map_panel.visited_count() if _map_panel != null else 0}
+
+func _journal_record(code: String) -> void:
+	if _journal_panel != null:
+		_journal_panel.record(code,_journal_stamp())
+
+func map_can_open() -> bool:
+	return inventory_can_open() and (_inventory_panel == null or not _inventory_panel.is_open())
+
+func map_position_view() -> Dictionary:
+	var actor: Dictionary = _simulation.registry.actor_view(_simulation.registry.player_id())
+	if actor.is_empty():
+		return {}
+	var base_position: Variant = null
+	if _bases != null:
+		var base: Dictionary = _bases.base_view(_bases.active_id())
+		if base.get("claimed",false):
+			var bounds: Rect2i = base["bounds"]
+			base_position = Vector2(bounds.position)*Terrain.TILE_SIZE+Vector2(bounds.size)*Terrain.TILE_SIZE/2
+	return {"pixel":Vector2(actor["pixel"]),"floor":int(actor["floor"]),"base":base_position}
+
+func inventory_can_open() -> bool:
+	return _shelter != null and _survival != null and not _benchmark and not _shelter_perf and not _player_dead and not _survival_sleeping and not _clock.is_paused() and not _community_open and _escort != null and not _escort.panel and _escort.contact == 0 and _pending_save_action.is_empty() and _shelter_pending.is_empty() and not _attack_pending
+
+func inventory_pack_view() -> Dictionary:
+	return _survival.status_view().get("pack", {}) if _survival != null else {}
+
+func inventory_use(id: String) -> bool:
+	# Only the owning inventory overlay may issue this command; the established
+	# session still validates needs, injuries, clock and conserved inventory debit.
+	if _inventory_panel == null or not _inventory_panel.is_open() or not get_tree().paused or not inventory_can_open():
+		return false
+	if not Foods.RELIEF.has(id) and id not in ["water","bandage"]:
+		return false
+	var ok: bool = _survival.bandage() if id == "bandage" else _survival.consume(id)
+	if ok:
+		_journal_record("bandage" if id == "bandage" else ("drink" if id == "water" else "eat"))
+	_player.set_survival_controls(_survival.can_sprint(),_survival_sleeping)
+	_refresh_preview()
+	return ok
+
+func pause_menu_can_open() -> bool:
+	# Existing context panels retain Esc to close; the next Esc pauses.
+	return _shelter != null and not _benchmark and not _shelter_perf and (_inventory_panel == null or not _inventory_panel.is_open()) and (_map_panel == null or not _map_panel.is_open()) and (_journal_panel == null or not _journal_panel.is_open()) and (_escort == null or (not _escort.panel and _escort.contact == 0))
+
+func pause_menu_can_save() -> bool:
+	return get_tree().paused and not _player_dead and not _benchmark and not _shelter_perf and _pending_save_action.is_empty() and _shelter_pending.is_empty() and not _attack_pending
+
+func pause_menu_can_load() -> bool:
+	return get_tree().paused and not _benchmark and not _shelter_perf and _outbreak_store.load_latest().get("status") == "ok"
+
+func pause_menu_checkpoint(action: String) -> String:
+	if not get_tree().paused:
+		return "A partida não está pausada."
+	if action == "save" and not pause_menu_can_save():
+		return "Salvar indisponível."
+	if action == "load" and not pause_menu_can_load():
+		return "Save indisponível."
+	if action not in ["save", "load"]:
+		return "Ação inválida."
+	_handle_save_action(action)
+	_refresh_preview()
+	return _save_notice.text
 
 func _fail_preview() -> void:
 	push_error("Outbreak preview initialization failed")
@@ -205,6 +323,8 @@ func _physics_process(_delta: float) -> void:
 	if not _simulation.registry.sync_player_position(Vector2i(_player.global_position.round()), _floor):
 		_fail_preview()
 		return
+	if _map_panel != null:
+		_map_panel.track(_player.global_position.round())
 	if not _shelter_pending.is_empty():
 		var command: Dictionary = _shelter_pending.duplicate()
 		_shelter_pending.clear()
@@ -355,6 +475,11 @@ func restore_play_state(state: Dictionary) -> bool:
 		_survival_sleeping = false
 		_player.set_survival_controls(_survival.can_sprint(),false)
 	super.restore_state(world)
+	if _map_panel != null:
+		_map_panel.reset(Vector2(actor["pixel"]))
+	if _journal_panel != null:
+		_journal_panel.reset()
+		_journal_record("load")
 	if _shelter != null:
 		_refresh_shelter_projection()
 	_attack_pending = false
@@ -374,6 +499,11 @@ func restore_play_state(state: Dictionary) -> bool:
 
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
+		return
+	if _industrial_hud != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1:
+		_hud_debug = not _hud_debug
+		_refresh_preview()
+		get_viewport().set_input_as_handled()
 		return
 	if _escort != null and event is InputEventKey and event.pressed and not event.echo and not _player_dead and not _survival_sleeping:
 		var key: int = event.physical_keycode
@@ -436,6 +566,8 @@ func _handle_save_action(action: String) -> void:
 			return
 		var state := capture_play_state()
 		var result: Dictionary = _outbreak_store.save(state)
+		if result["status"] == "ok":
+			_journal_record("save")
 		_save_notice.text = "Outbreak salvo: geração %d" % result["generation"] if result["status"] == "ok" else "Save recusado: " + result["status"]
 		if result.get("lock_retained", false):
 			_save_notice.text += " | Bloqueio retido"
@@ -447,6 +579,7 @@ func _handle_save_action(action: String) -> void:
 			_save_notice.text = "Carga recusada: " + ("schema de partida inválido" if result["status"] == "ok" else result["status"])
 
 func _refresh_preview() -> void:
+	var context_view: Dictionary = {}
 	var registry = _simulation.registry
 	var visible_ids: Array[int] = []
 	var center := Terrain.chunk_at(_player.global_position)
@@ -516,14 +649,76 @@ func _refresh_preview() -> void:
 				_outbreak_label.position.y = 6
 				if _escort.panel:
 					_outbreak_label.text = _escort.summary(registry,_simulation.npc_defenses(),_simulation)
+					if _social_context != null and not _hud_debug:
+						context_view = _escort.presentation_view(registry,_simulation.npc_defenses(),_simulation)
+				elif talking:
+					_outbreak_label.text = _talk_text()
+					if _social_context != null and not _hud_debug:
+						context_view = _talk_projection()
 				else:
-					_outbreak_label.text = _talk_text() if talking else _community_text()
+					var projection := _community_projection()
+					_outbreak_label.text = projection.legacy
+					if _social_context != null and not _hud_debug:
+						context_view = projection
 			elif not _shelter_perf:
 				if _outbreak_label.has_theme_stylebox_override("normal"):
 					_outbreak_label.remove_theme_stylebox_override("normal")
 					_outbreak_label.position.y = 85
 				_outbreak_label.text = _outbreak_label.text.replace("NPCs:", "F6 Comunidade | NPCs:")
 			_outbreak_label.reset_size()
+		_present_industrial_hud(player,s,context_view)
+
+func _enable_industrial_hud() -> void:
+	if _survival == null or _benchmark:
+		return
+	var args := OS.get_cmdline_user_args()
+	if DisplayServer.get_name() == "headless" and "--oz-hud-test" not in args:
+		return
+	if "--oz-legacy-hud" in args or "--oz-shelter-perf" in args:
+		return
+	for arg in args:
+		if arg.begins_with("--oz-survival-save-fixture=") or arg.begins_with("--oz-outbreak-save-fixture="):
+			return
+	_industrial_hud = IndustrialHUD.new()
+	_industrial_hud.name = "IndustrialHUD"
+	get_node("HUD").add_child(_industrial_hud)
+	if _shelter != null:
+		_social_context = SocialContextHUD.new()
+		_social_context.name = "SocialContextHUD"
+		get_node("HUD").add_child(_social_context)
+	_hud_last_notice = _save_notice.text
+	_industrial_hud.present_notice("Tab inventário • F3 diário • F4 mapa")
+	# Normal interactive preview only; windowed CLI option and benchmarks retain their behavior.
+	var engine_args := OS.get_cmdline_args()
+	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in engine_args or "-w" in engine_args):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+func refresh_interface_settings() -> void:
+	_refresh_preview()
+
+func _present_industrial_hud(player: Dictionary, status: Dictionary, context_view: Dictionary = {}) -> void:
+	if _industrial_hud == null:
+		return
+	var context_panel: bool = _escort != null and (_community_open or _escort.contact != 0 or _escort.panel) and not _player_dead
+	var native_context := context_panel and not _hud_debug and _social_context != null and not context_view.is_empty()
+	var legacy := _hud_debug or (context_panel and not native_context)
+	if _social_context != null:
+		_social_context.present(context_view if native_context else {})
+	if native_context:
+		_community_result.hide()
+	_industrial_hud.visible = not context_panel and not legacy and SettingsPolicy.hud_enabled(get_tree())
+	_status.visible = _hud_debug and not context_panel
+	_location.visible = legacy
+	_outbreak_label.visible = legacy
+	_save_notice.visible = legacy
+	if legacy or native_context:
+		return
+	var weather: int = Climate.Weather.RAIN if _rain_preview else int(_climate["weather"])
+	var weather_text: String = Climate.weather_name(weather) + (" [DEV]" if _rain_preview else "")
+	_industrial_hud.present(IndustrialHUD.compose(
+		Calendar.label_at(_clock.day_index()), _clock.time_text(), weather_text,
+		int(_climate["temperature_c"]), int(player["health"]), status,
+		Foods.IDS if _shelter != null else [], _survival_sleeping, _player_dead))
 
 func _enable_survival() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
@@ -581,6 +776,9 @@ func _survival_command(key: int) -> bool:
 			ok = _survival.consume("water")
 		elif key == KEY_3:
 			ok = _survival.bandage()
+	if ok:
+		var journal_actions := {KEY_G:"collect",KEY_1:"eat",KEY_2:"drink",KEY_3:"bandage",KEY_H:"sleep" if _survival_sleeping else "wake"}
+		_journal_record(journal_actions[key])
 	_player.set_survival_controls(_survival.can_sprint(),_survival_sleeping)
 	_save_notice.text = "Survival: ação realizada" if ok else "Survival: ação indisponível"
 	_refresh_preview()
@@ -804,6 +1002,10 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 			var row: Dictionary = _shelter.structure_view(cell)
 			if row.get("kind") == "gate":
 				ok = _survival.set_shelter_gate(_shelter,cell,not row["open"])
+	if ok:
+		var journal_actions := {KEY_B:"base",KEY_N:"abandon",EXPAND_BASE:"expand",KEY_4:"build",KEY_5:"build",KEY_6:"build",KEY_R:"repair",KEY_U:"reinforce",KEY_J:"plant",KEY_K:"water_crop",KEY_M:"harvest"}
+		if journal_actions.has(key):
+			_journal_record(journal_actions[key])
 	_save_notice.text = "Shelter: ação realizada" if ok else "Shelter: ação indisponível (alcance, materiais ou ocupação)"
 	if ok and key in [KEY_I,KEY_O,KEY_P,KEY_L,KEY_F,KEY_Y]:
 		_save_notice.text = "Energia: mudança no próximo intervalo"
@@ -825,6 +1027,9 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 
 # Cursor is presentation only; the queued command revalidates all authority.
 func _process(_delta: float) -> void:
+	if _industrial_hud != null and _save_notice.text != _hud_last_notice:
+		_hud_last_notice = _save_notice.text
+		_industrial_hud.present_notice(_hud_last_notice, _player_dead)
 	if _shelter_cursor == null:
 		return
 	var pixel := get_global_mouse_position()
@@ -1138,9 +1343,16 @@ func _refresh_territory(panel: bool) -> void:
 		queue_redraw()
 
 func _community_text() -> String:
+	return _community_projection().legacy
+
+func _community_projection() -> Dictionary:
 	var base: int = _bases.base_at(_player_base_cell())
 	var here := _player_base_cell()
 	var lines := PackedStringArray(["COMUNIDADE    F6 fechar    F7 selecionar    F8 vincular    Del desvincular"])
+	var left: Array = []
+	var right: Array = []
+	var notice := _community_result.text if Time.get_ticks_msec() < _result_until else ""
+	var notice_color: Color = _community_result.modulate
 	lines.append("Vida %d   Posição (%d, %d)   7 escolher   8 depositar   9 retirar" % [_simulation.registry.entity(1)["health"],here.x,here.y])
 	var pack: Dictionary = _survival.status_view()["pack"]["counts"]
 	var item := STOCK_ITEMS[_stock_index]
@@ -1150,16 +1362,24 @@ func _community_text() -> String:
 		lines.append("B criar 8×4 centrada aqui • Shift+B ampliar depois")
 		var preview := BaseRegistry.centered(Vector2i(here.x,here.y),Vector2i(16,16))
 		lines.append("Previsão 16×16   X %d a %d   Y %d a %d" % [preview.position.x,preview.end.x-1,preview.position.y,preview.end.y-1])
-		return "\n".join(lines)
+		left.append({"title":"TERRITÓRIO","rows":["Vida %d • posição (%d, %d)" % [_simulation.registry.entity(1)["health"],here.x,here.y],"Sem acesso a uma base.",lines[3],lines[4]]})
+		left.append({"title":"CARGA SELECIONADA","rows":[selected,"7 escolher • 8 depositar • 9 retirar"]})
+		right.append({"title":"MEMBROS","rows":["Entre em uma base própria ou pressione B para criar.","F7 selecionar • F8 vincular","Del desvincular"]})
+		return {"mode":"community","legacy":"\n".join(lines),"left":left,"right":right,"notice":notice,"notice_color":notice_color}
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
+	left.append({"title":"ESTOQUE • BASE #%d" % base,"rows":[STOCK_LABELS[_stock_index],"Mochila %d   |   Base %d" % [pack.get(item,0),stock.get(item,0)],"7 escolher • 8 depositar • 9 retirar"]})
 	lines.append("F4 %s | F12 reparos %s | F3 coleta %s | Cargas %d" % [_maintenance.autonomy_status(base),"ON" if _maintenance.worker_repair_enabled(base) else "OFF","ON" if _maintenance.supply_enabled(base,item) else "OFF",_maintenance.supply_in_transit(base)])
+	left.append({"title":"AUTONOMIA","rows":["F4 "+_maintenance.autonomy_status(base),"F12 reparos: "+("ON" if _maintenance.worker_repair_enabled(base) else "OFF"),"F3 coleta: "+("ON" if _maintenance.supply_enabled(base,item) else "OFF"),"Cargas em trânsito: %d" % _maintenance.supply_in_transit(base)]})
 	var bounds: Rect2i = _bases.base_view(base)["bounds"]
 	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
 	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
+	var territory_rows := ["Vida %d • posição (%d, %d)" % [_simulation.registry.entity(1)["health"],here.x,here.y],lines[-1]]
 	if bounds.size != Vector2i(16,16):
 		var future := BaseRegistry.expansion(bounds)
 		lines.append("Após expansão   X %d a %d   Y %d a %d" % [future.position.x,future.end.x-1,future.position.y,future.end.y-1])
+		territory_rows.append(lines[-1])
+	left.push_front({"title":"TERRITÓRIO","rows":territory_rows})
 	var seed: String = Crops.SEED_IDS[_crop_index]
 	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
 	var valid: bool = _agriculture._worker_target(base,Vector3i(int(cursor.x),int(cursor.y),_floor))
@@ -1170,6 +1390,8 @@ func _community_text() -> String:
 	var authorized: Dictionary = _agriculture.auto_cell_view(Vector3i(int(cursor.x),int(cursor.y),_floor))
 	lines.append("F10 plantar (%d, %d) • %s | Backspace cancelar" % [cursor.x,cursor.y,reason])
 	lines.append("F11 cultivo automático: %s | %d/%d células" % ["marcado" if not authorized.is_empty() else "livre",_agriculture.auto_cell_count(base),_agriculture.MAX_PER_BASE])
+	right.append({"title":"CULTIVO","rows":[lines[-3],lines[-2],lines[-1]]})
+	var worker_rows: Array = []
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
 	var bound: bool = board != null and board.member_base(_worker) == base
 	if _worker == 0:
@@ -1178,6 +1400,7 @@ func _community_text() -> String:
 		var state := "VINCULADO" if bound else "SEM VÍNCULO LOCAL"
 		var actor: Dictionary = _simulation.registry.actor_view(_worker)
 		if not actor.is_empty():
+			worker_rows.append("Vida %d/100" % actor["health"])
 			var pos := (Vector2(actor["pixel"])/Terrain.TILE_SIZE).floor()
 			state += "   (%d, %d)" % [pos.x,pos.y]
 			if actor["floor"] != 0 or not bounds.has_point(Vector2i(pos)):
@@ -1208,11 +1431,26 @@ func _community_text() -> String:
 		if not cargo.is_empty():
 			state += " | Carga: "+STOCK_LABELS[STOCK_ITEMS.find(cargo["item"])]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
+	worker_rows.append(lines[-1])
 	if bound:
 		var row: Dictionary = board.latest(_worker)
 		if not row.is_empty():
 			lines.append("Ordem #%d   %s (%d, %d)   •   %s" % [row["id"],Crops.definition(row["seed"])["label"],row["cell"].x,row["cell"].y,ORDER_TEXT[row["state"]]])
-	return "\n".join(lines)
+			worker_rows.append(lines[-1])
+	right.append({"title":"CIVIL SELECIONADO","rows":worker_rows})
+	return {"mode":"community","legacy":"\n".join(lines),"left":left,"right":right,"notice":notice,"notice_color":notice_color}
+
+func _talk_projection() -> Dictionary:
+	var id: int = _escort.contact
+	var actor: Dictionary = _simulation.registry.actor_view(id)
+	if actor.is_empty():
+		return {}
+	var enrolled: bool = _escort.members.has(id)
+	var bleeding: int = _simulation.npc_injury_view(id).get("bleeding",0)
+	return {"mode":"talk","id":id,"health":actor["health"],"care":"Sangramento %d"%bleeding if bleeding>0 else "",
+		"status":_escort.members[id].status if enrolled else "Ainda não acompanha você",
+		"actions":["2  Siga-me","3  Aguarde aqui","4  Volte à base","5  Dispensar"] if enrolled else ["1  Convidar para acompanhar"],
+		"notice":_escort.notice}
 
 func _talk_command(key: int) -> bool:
 	var ok := true
@@ -1225,6 +1463,8 @@ func _talk_command(key: int) -> bool:
 			_community_open = false
 	else:
 		ok = _escort.command(key,_simulation.registry,_bases,_agriculture)
+		if ok and key in [KEY_1,KEY_5]:
+			_journal_record("recruit" if key == KEY_1 else "dismiss")
 	_save_notice.text = _escort.notice
 	print("OZ_C02 ",OS.get_keycode_string(key)," ",_escort.contact," ", "OK " if ok else "RECUSADO ",_escort.notice)
 	_refresh_preview()

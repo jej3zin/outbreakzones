@@ -82,3 +82,29 @@ Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e 
 ## OZ-D22 — Homologação por plataforma (14/12/2026)
 
 Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com homologação gráfica e funcional em hardware real. Windows continua suportado por builds x86_64 e testes automatizados nativos obrigatórios; sua distribuição deve ser identificada explicitamente como experimental até homologação gráfica. A indisponibilidade de Windows para teste manual não bloqueia o desenvolvimento ou a distribuição experimental, desde que os demais gates sejam satisfeitos. Não dispensar licenças, integridade, assinatura de produção, aceite de release e autorização de merge. A decisão não implica aprovação automática de publicação. Referência: PR #41, R17, comentário 7714774525.
+
+## Registro complementar — OzLauncher (26/12/2026)
+
+**APROVADO:** logo V1.0 de Shiba latindo para a esquerda, recorte parcial do corpo, moldura circular, pixel art PNG RGBA 64 × 64, sem a palavra Launcher. Escopo exclusivo do OzLauncher; ver [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md). Integração técnica sujeita a checks e homologação física.
+
+
+**APROVADO — OzLauncher interface R2 (26/12/2026):** tela inicial simples, wallpaper de entardecer aprovado, título central OUTBREAK ZONES, logo Shiba e botão Jogar vermelho. Sem navegação lateral nem textos removidos no mockup. Ferramentas existentes disponíveis pela engrenagem; estado local real em vez de versões de demonstração. Registro do ícone externo Linux sujeito a homologação. Referência: [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md).
+
+
+**HOMOLOGAÇÃO R2 / REFINAMENTO R3 (26/12/2026):** proprietário aprovou a interface em captura do próprio Linux e solicitou melhorar a qualidade do emblema e do wallpaper. Usar derivação de alta resolução da arte original para a UI e wallpaper sem perdas; preservar PNG oficial 64 × 64 do sistema, composição e operações. R3 posteriormente aprovada pelo proprietário em 26/12/2026; reconhecimento do ícone no GNOME não confirmado expressamente.
+
+## OzLauncher — publicação conjunta (26/12/2026)
+
+**APROVADO pelo proprietário:** incluir OzLauncher na mesma release que OzGame, inclusive na próxima candidata Shelter. Manter os quatro pacotes portáteis (OzGame e OzLauncher, Linux e Windows x86_64), produzidos a partir da mesma revisão validada e cobertos pelo mesmo inventário assinado. Windows permanece experimental conforme OZ-D22. Não republicar a v0.4.0 nem dispensar gates de CI, licenças e assinatura. A aprovação visual R3 não é autorização de publicação antecipada.
+
+## Modos e criação de personagem — adendo de 26/12/2026 (OZ-D07 / OZ-D15)
+
+Status: aprovado pelo proprietário. A criação de personagem é exclusiva do Sandbox. No modo História, por enquanto o jogador controla Kohn Norberg; não há criação de personagem nesse modo. A decisão não impede uma evolução narrativa posterior explicitamente aprovada. Não altera o catálogo de modos de OZ-D15 nem autoriza implementar os modos ainda ausentes. A seleção inicial usa o rótulo visual aprovado "Sobrevivência Livre" para a ponte de teste do Sandbox com Shelter DEV; não significa que todos os modos de sobrevivência independentes estejam implementados.
+
+## Dificuldades do Sandbox — adendo de 26/12/2026 (OZ-D15)
+
+Status: aprovado pelo proprietário. Cinco dificuldades em ordem crescente: **Fácil, Normal, Difícil, Pesadelo e Letal**. Normal é o padrão proposto para a interface, a confirmar se necessário. Configuração é um rascunho nesta etapa da V1.1 Interface; parâmetros de balanceamento, efeitos sobre NPCs/infectados/recursos e persistência são trabalho posterior. Não confundir seleção visual com alteração do mundo Shelter DEV.
+
+## Editor visual de personagem — adendo de 26/12/2026 (OZ-D07 / OZ-D15)
+
+Status: aprovado pelo proprietário. Exclusivo do Sandbox: nome, modelo corporal masculino ou feminino, tom de pele, estilo e cor do cabelo, vestuário inicial e visualização em quatro direções a partir de uma célula de 64×64 pixels. Kohn mantém a identidade fixa no modo História nesta etapa. O catálogo visual da prévia é provisório; não define atributos, profissões, vantagens, inventário ou mecânicas de gênero. Nenhum personagem canônico é substituído.
