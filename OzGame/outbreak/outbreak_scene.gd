@@ -84,6 +84,8 @@ var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
 const SettingsPolicy = preload("res://presentation/settings_policy.gd")
+const JournalPanel = preload("res://presentation/journal_panel.gd")
+var _journal_panel: CanvasLayer
 const MapPanel = preload("res://presentation/map_panel.gd")
 var _map_panel: CanvasLayer
 const InventoryPanel = preload("res://presentation/inventory_panel.gd")
@@ -206,6 +208,27 @@ func _ready() -> void:
 		_map_panel = MapPanel.new()
 		_map_panel.name = "MapPanel"
 		add_child(_map_panel)
+		_journal_panel = JournalPanel.new()
+		_journal_panel.name = "JournalPanel"
+		add_child(_journal_panel)
+
+func journal_can_open() -> bool:
+	return inventory_can_open() and (_inventory_panel == null or not _inventory_panel.is_open()) and (_map_panel == null or not _map_panel.is_open())
+
+func _journal_stamp() -> String:
+	return Calendar.label_at(_clock.day_index())+" • "+_clock.time_text()
+
+func journal_status_view() -> Dictionary:
+	if _survival == null or _bases == null or _escort == null:
+		return {}
+	var base: Dictionary = _bases.base_view(_bases.active_id())
+	return {"stamp":_journal_stamp(),"counts":inventory_pack_view().get("counts",{}),
+		"base":bool(base.get("claimed",false)),"group":_escort.members.size(),
+		"regions":_map_panel.visited_count() if _map_panel != null else 0}
+
+func _journal_record(code: String) -> void:
+	if _journal_panel != null:
+		_journal_panel.record(code,_journal_stamp())
 
 func map_can_open() -> bool:
 	return inventory_can_open() and (_inventory_panel == null or not _inventory_panel.is_open())
@@ -236,13 +259,15 @@ func inventory_use(id: String) -> bool:
 	if not Foods.RELIEF.has(id) and id not in ["water","bandage"]:
 		return false
 	var ok: bool = _survival.bandage() if id == "bandage" else _survival.consume(id)
+	if ok:
+		_journal_record("bandage" if id == "bandage" else ("drink" if id == "water" else "eat"))
 	_player.set_survival_controls(_survival.can_sprint(),_survival_sleeping)
 	_refresh_preview()
 	return ok
 
 func pause_menu_can_open() -> bool:
 	# Existing context panels retain Esc to close; the next Esc pauses.
-	return _shelter != null and not _benchmark and not _shelter_perf and (_inventory_panel == null or not _inventory_panel.is_open()) and (_map_panel == null or not _map_panel.is_open()) and (_escort == null or (not _escort.panel and _escort.contact == 0))
+	return _shelter != null and not _benchmark and not _shelter_perf and (_inventory_panel == null or not _inventory_panel.is_open()) and (_map_panel == null or not _map_panel.is_open()) and (_journal_panel == null or not _journal_panel.is_open()) and (_escort == null or (not _escort.panel and _escort.contact == 0))
 
 func pause_menu_can_save() -> bool:
 	return get_tree().paused and not _player_dead and not _benchmark and not _shelter_perf and _pending_save_action.is_empty() and _shelter_pending.is_empty() and not _attack_pending
@@ -450,6 +475,9 @@ func restore_play_state(state: Dictionary) -> bool:
 	super.restore_state(world)
 	if _map_panel != null:
 		_map_panel.reset(Vector2(actor["pixel"]))
+	if _journal_panel != null:
+		_journal_panel.reset()
+		_journal_record("load")
 	if _shelter != null:
 		_refresh_shelter_projection()
 	_attack_pending = false
@@ -536,6 +564,8 @@ func _handle_save_action(action: String) -> void:
 			return
 		var state := capture_play_state()
 		var result: Dictionary = _outbreak_store.save(state)
+		if result["status"] == "ok":
+			_journal_record("save")
 		_save_notice.text = "Outbreak salvo: geração %d" % result["generation"] if result["status"] == "ok" else "Save recusado: " + result["status"]
 		if result.get("lock_retained", false):
 			_save_notice.text += " | Bloqueio retido"
@@ -641,7 +671,7 @@ func _enable_industrial_hud() -> void:
 	_industrial_hud.name = "IndustrialHUD"
 	get_node("HUD").add_child(_industrial_hud)
 	_hud_last_notice = _save_notice.text
-	_industrial_hud.present_notice("Tab inventário • F4 mapa • F1 diagnóstico")
+	_industrial_hud.present_notice("Tab inventário • F3 diário • F4 mapa")
 	# Normal interactive preview only; windowed CLI option and benchmarks retain their behavior.
 	var engine_args := OS.get_cmdline_args()
 	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in engine_args or "-w" in engine_args):
@@ -725,6 +755,9 @@ func _survival_command(key: int) -> bool:
 			ok = _survival.consume("water")
 		elif key == KEY_3:
 			ok = _survival.bandage()
+	if ok:
+		var journal_actions := {KEY_G:"collect",KEY_1:"eat",KEY_2:"drink",KEY_3:"bandage",KEY_H:"sleep" if _survival_sleeping else "wake"}
+		_journal_record(journal_actions[key])
 	_player.set_survival_controls(_survival.can_sprint(),_survival_sleeping)
 	_save_notice.text = "Survival: ação realizada" if ok else "Survival: ação indisponível"
 	_refresh_preview()
@@ -948,6 +981,10 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 			var row: Dictionary = _shelter.structure_view(cell)
 			if row.get("kind") == "gate":
 				ok = _survival.set_shelter_gate(_shelter,cell,not row["open"])
+	if ok:
+		var journal_actions := {KEY_B:"base",KEY_N:"abandon",EXPAND_BASE:"expand",KEY_4:"build",KEY_5:"build",KEY_6:"build",KEY_R:"repair",KEY_U:"reinforce",KEY_J:"plant",KEY_K:"water_crop",KEY_M:"harvest"}
+		if journal_actions.has(key):
+			_journal_record(journal_actions[key])
 	_save_notice.text = "Shelter: ação realizada" if ok else "Shelter: ação indisponível (alcance, materiais ou ocupação)"
 	if ok and key in [KEY_I,KEY_O,KEY_P,KEY_L,KEY_F,KEY_Y]:
 		_save_notice.text = "Energia: mudança no próximo intervalo"
@@ -1372,6 +1409,8 @@ func _talk_command(key: int) -> bool:
 			_community_open = false
 	else:
 		ok = _escort.command(key,_simulation.registry,_bases,_agriculture)
+		if ok and key in [KEY_1,KEY_5]:
+			_journal_record("recruit" if key == KEY_1 else "dismiss")
 	_save_notice.text = _escort.notice
 	print("OZ_C02 ",OS.get_keycode_string(key)," ",_escort.contact," ", "OK " if ok else "RECUSADO ",_escort.notice)
 	_refresh_preview()

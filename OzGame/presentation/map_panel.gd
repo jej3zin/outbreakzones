@@ -143,6 +143,9 @@ func _layout() -> void:
 	_panel.scale = Vector2.ONE*factor
 	_panel.position = (_overlay.size-Vector2(600,324)*factor)*0.5
 
+func visited_count() -> int:
+	return _data.visited_count()
+
 func track(pixel: Vector2) -> void:
 	_data.track(pixel)
 
