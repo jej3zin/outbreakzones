@@ -1,7 +1,7 @@
 # Outbreak Zones (OZ)
 
 **Documentação de fundação — revisão 1.0 — 07/12/2026**  
-Estado (20/12/2026): Foundation, World, Outbreak, Survival e Shelter H01–H06 integradas à main; [Survival v0.4.0 DEV publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter 0.5.0 DEV em preparação H07, ainda sem release. Consulte [estado atualizado](docs/PROJECT_STATUS.md).  
+Estado (26/12/2026, candidata): Foundation, World, Outbreak, Survival e Shelter H01–H07b integradas à main; [Survival v0.4.0 DEV publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter R7d integrada à main; Shelter 0.5.0 DEV reconciliada em preparação [H07c/H07d](docs/SHELTER_RC_0_5_0.md), ainda sem release. Consulte [estado atualizado](docs/PROJECT_STATUS.md).
 Idioma de referência: português do Brasil.
 
 Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mundo pré e pós-apocalíptico zumbi. O jogador pode acompanhar o surgimento da infecção, o colapso da sociedade e a reconstrução de comunidades independentes. A apresentação é 2D com profundidade, em top-down 3/4 e pixel art de 64 × 64 pixels. O mundo é persistente e evolui independentemente do jogador.
@@ -32,7 +32,7 @@ Plataformas iniciais: Linux e Windows. Singleplayer offline primeiro; cooperaç�
 
 ## Estado e início
 
-As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. World, Outbreak e Survival são previews opt-in com slots independentes. Survival acrescenta inventário, recursos visíveis, necessidades, ferimentos, sono, exposição e save próprio. Shelter H01–H06 acrescenta construção, fortificação, bases, manutenção, energia, agricultura e água (save composto schema 16); benchmark nativo e CI pós-merge aprovados. O Launcher inclui Shelter DEV com [reparo local](docs/SHELTER_H07B_R3.md). O [plantio delegado](docs/SHELTER_COMMUNITY_C01.md) e o acompanhamento individual foram integrados pela #132. Os [grupos de sobreviventes](docs/SHELTER_C02.md) estão em teste. Veja [auditoria Shelter H07](docs/SHELTER_RELEASE_0_5_0.md) e [histórico Survival 0.4.0](docs/SURVIVAL_RELEASE_0_4_0.md). Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
+As 21 categorias conceituais foram aprovadas em 07/12/2026. Foundation está implementada; o código anterior permanece em Legacy/. World, Outbreak e Survival são previews opt-in com slots independentes. Survival acrescenta inventário, recursos visíveis, necessidades, ferimentos, sono, exposição e save próprio. Shelter H01–H06 acrescenta construção, fortificação, bases, manutenção, energia, agricultura e água (save composto schema 16); benchmark nativo e CI pós-merge aprovados. O Launcher inclui Shelter DEV com [reparo local](docs/SHELTER_H07B_R3.md). O [plantio delegado](docs/SHELTER_COMMUNITY_C01.md) e o acompanhamento individual foram integrados pela #132. Os [grupos de sobreviventes](docs/SHELTER_C02.md) e a autonomia comunitária avançaram até [R7c](docs/SHELTER_C02C_R7C.md), com homologação física registrada nas respectivas PRs. A candidata inclui R7c, mas integração/publicação e novos aceites ainda dependem dos gates. Veja [auditoria Shelter H07](docs/SHELTER_RELEASE_0_5_0.md) e [histórico Survival 0.4.0](docs/SURVIVAL_RELEASE_0_4_0.md). Consulte [estado atualizado](docs/PROJECT_STATUS.md), [ROADMAP.md](ROADMAP.md) e [DECISIONS.md](docs/DECISIONS.md).
 
 ## Convenções normativas
 
