@@ -23,6 +23,10 @@ grep -Fx 'OZ_MAIN_MENU: 54/54 PASS' "$RUN/logs/menu.log"
 export XDG_DATA_HOME="$RUN/pause-data" XDG_CONFIG_HOME="$RUN/pause-config" XDG_CACHE_HOME="$RUN/pause-cache"
 run pause.log --script res://tests/test_pause_menu.gd -- --oz-shelter --oz-pause-test
 grep -Fx 'OZ_PAUSE_MENU: 21/21 PASS' "$RUN/logs/pause.log"
+# Settings use a separate profile to avoid editing player preferences.
+export XDG_DATA_HOME="$RUN/settings-data" XDG_CONFIG_HOME="$RUN/settings-config" XDG_CACHE_HOME="$RUN/settings-cache"
+run settings.log --script res://tests/test_settings.gd
+grep -Fx 'OZ_SETTINGS: 22/22 PASS' "$RUN/logs/settings.log"
 # Fresh graphical profile; never reuse the generated test save.
 export XDG_DATA_HOME="$RUN/play-data" XDG_CONFIG_HOME="$RUN/play-config" XDG_CACHE_HOME="$RUN/play-cache"
 if [[ "${1:-}" == "--play" ]]; then

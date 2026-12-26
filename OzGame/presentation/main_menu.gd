@@ -14,7 +14,9 @@ var _previous: Dictionary = {}
 var _save: Dictionary = {}
 var _notice: Label
 var _dialog: ConfirmationDialog
-var _settings: AcceptDialog
+const SettingsPanel = preload("res://presentation/settings_panel.gd")
+const SettingsPolicy = preload("res://presentation/settings_policy.gd")
+var _settings: Control
 var _font: SystemFont
 var _mode_panel: Control
 var _world_panel: Control
@@ -30,8 +32,7 @@ func _ready() -> void:
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
-	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in OS.get_cmdline_args() or "-w" in OS.get_cmdline_args()):
-		window.mode = Window.MODE_FULLSCREEN
+	SettingsPolicy.apply(get_tree(), SettingsPolicy.current(get_tree()), false, not get_tree().has_meta("oz_menu_session"), true)
 	var background := TextureRect.new()
 	_background = background
 	background.texture = WALLPAPER
@@ -74,15 +75,10 @@ func _ready() -> void:
 	_dialog.ok_button_text = "Confirmar"
 	_dialog.cancel_button_text = "Voltar"
 	add_child(_dialog)
-	_settings = AcceptDialog.new()
-	_settings.title = "Configurações"
-	_settings.ok_button_text = "Voltar"
-	var toggle := CheckButton.new()
-	toggle.text = "Tela cheia (sessão atual)"
-	toggle.button_pressed = window.mode == Window.MODE_FULLSCREEN
-	toggle.toggled.connect(_set_fullscreen)
-	_settings.add_child(toggle)
+	_settings = SettingsPanel.new()
+	_settings.name = "SettingsPanel"
 	add_child(_settings)
+	_settings.visibility_changed.connect(_settings_visibility)
 	_mode_panel = ModePanel.new()
 	_mode_panel.name = "NewGameMode"
 	add_child(_mode_panel)
@@ -128,6 +124,8 @@ func _refresh_save() -> void:
 	_notice.text = "" if valid or _save.get("status") == "missing" else "Save indisponível: " + str(_save.get("status"))
 
 func _action(index: int) -> void:
+	if _settings.visible:
+		return
 	match index:
 		0:
 			_start(true)
@@ -138,7 +136,7 @@ func _action(index: int) -> void:
 			if _save.get("status") == "ok":
 				_confirm("Carregar a geração %d do Shelter DEV?" % _save["generation"], _start.bind(true))
 		3:
-			_settings.popup_centered(Vector2i(400, 150))
+			_settings.open(false)
 		4:
 			get_tree().quit()
 
@@ -203,9 +201,11 @@ func _confirm(message: String, callback: Callable) -> void:
 	_dialog.confirmed.connect(callback, CONNECT_ONE_SHOT)
 	_dialog.popup_centered(Vector2i(530, 180))
 
-func _set_fullscreen(enabled: bool) -> void:
-	if DisplayServer.get_name() != "headless":
-		get_window().mode = Window.MODE_FULLSCREEN if enabled else Window.MODE_WINDOWED
+func _settings_visibility() -> void:
+	for button in _buttons:
+		button.focus_mode = Control.FOCUS_NONE if _settings.visible else Control.FOCUS_ALL
+	if not _settings.visible:
+		_buttons[3].grab_focus()
 
 func _start(load_save: bool) -> void:
 	if load_save:
@@ -228,4 +228,4 @@ func _restore_scaling() -> void:
 	window.content_scale_size = _previous["size"]
 	window.content_scale_mode = _previous["mode"]
 	window.content_scale_aspect = _previous["aspect"]
-	window.content_scale_stretch = _previous["stretch"]
+	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_INTEGER if SettingsPolicy.current(get_tree()).integer_scale else Window.CONTENT_SCALE_STRETCH_FRACTIONAL
