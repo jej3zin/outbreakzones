@@ -2,6 +2,7 @@ extends SceneTree
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const Codec = preload("res://shelter/scout_report_codec.gd")
+const WorldPanel = preload("res://presentation/world_setup.gd")
 const ModePanel = preload("res://presentation/new_game_mode.gd")
 const MENU = "res://scenes/main_menu.tscn"
 var passed := 0
@@ -50,6 +51,35 @@ func _run() -> void:
 	_check(not mode.visible and menu._buttons[1].visible and menu._buttons[1].has_focus(), "Back restores main menu and focus")
 	menu._action(1)
 	mode._advance.pressed.emit()
+	var world = menu._world_panel
+	_check(world.visible and not mode.visible, "Sandbox advances to world setup")
+	_check(world._difficulty.item_count == 5 and WorldPanel.DIFFICULTIES == ["Fácil", "Normal", "Difícil", "Pesadelo", "Letal"] and world.draft()["difficulty"] == "Normal", "five approved difficulties with Normal default")
+	_check(world.draft()["spread"] == "regional_patient_zero", "regional propagation contract")
+	_check(WorldPanel.valid_seed("") and WorldPanel.valid_seed("0") and WorldPanel.valid_seed("2147483647") and not WorldPanel.valid_seed("2147483648") and not WorldPanel.valid_seed("-1") and not WorldPanel.valid_seed("abc"), "bounded seed validation")
+	world._seed.text = "abc"
+	world._validate()
+	_check(world._advance.disabled and world.draft().is_empty(), "invalid seed prevents advance")
+	world._random_seed()
+	_check(WorldPanel.valid_seed(world._seed.text) and not world._seed.text.is_empty() and not world._advance.disabled, "random seed is valid")
+	world._name_field.text = "   "
+	world._validate()
+	_check(world._advance.disabled, "blank name prevents advance")
+	world._name_field.text = "Teste OZ"
+	world._validate()
+	_check(WorldPanel.calendar_index(1, 4, 28) == 111 and WorldPanel.calendar_index(1, 0, 0) == 364 and WorldPanel.calendar_index(2, 1, 1) == 365 and WorldPanel.calendar_index(1, 1, 29) == -1, "fictional calendar including neutral day")
+	world._month.select(3)
+	world._day.value = 17
+	world._confirm_calendar()
+	world._difficulty.select(4)
+	_check(world.draft()["difficulty"] == "Letal" and world.draft()["start"] == "calendar" and world.draft()["day_index"] == 100, "custom date and difficulty captured in draft")
+	world._back.pressed.emit()
+	_check(mode.visible and not world.visible, "world setup Back returns to mode selection")
+	mode._advance.pressed.emit()
+	_check(world.draft()["name"] == "Teste OZ" and world.draft()["difficulty"] == "Letal", "draft survives Back and Forward")
+	world._advance.pressed.emit()
+	_check(menu._dialog.visible and menu._dialog.dialog_text.contains("ainda não alteram"), "explicit preview disclaimer before fixed Shelter")
+	_check(not has_meta("oz_menu_request") and store.load_latest()["status"] == "missing", "draft does not affect game or save")
+	menu._dialog.confirmed.emit()
 	await scene_changed
 	var game = current_scene
 	_check(game._shelter != null, "new game enters Shelter")
@@ -68,9 +98,11 @@ func _run() -> void:
 	_check(not menu._buttons[0].disabled and not menu._buttons[2].disabled, "valid save enables both actions")
 	menu._action(1)
 	menu._mode_panel._advance.pressed.emit()
-	_check(menu._dialog.visible, "new game with existing save requires confirmation")
+	menu._world_panel._advance.pressed.emit()
+	_check(menu._dialog.visible and menu._dialog.dialog_text.contains("não serão apagados"), "new game with existing save requires confirmation")
 	menu._dialog.hide()
-	_check(menu._mode_panel.visible and store.load_latest() == saved, "cancel leaves mode and save unchanged")
+	_check(menu._world_panel.visible and store.load_latest() == saved, "cancel leaves world setup and save unchanged")
+	menu._world_panel._back.pressed.emit()
 	menu._mode_panel._back.pressed.emit()
 	menu._action(2)
 	_check(menu._dialog.visible and menu._dialog.dialog_text.contains("1"), "load shows real save generation")
