@@ -4,6 +4,7 @@ const Store = preload("res://outbreak/checkpoint_store.gd")
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const Codec = preload("res://shelter/scout_report_codec.gd")
 const WALLPAPER = preload("res://art/menu/norberg_dusk.webp")
+const ModePanel = preload("res://presentation/new_game_mode.gd")
 const GAME = "res://outbreak/outbreak.tscn"
 const ACTIONS = ["CONTINUAR", "NOVO JOGO", "CARREGAR JOGO", "CONFIGURAÇÕES", "SAIR"]
 var _buttons: Array[Button] = []
@@ -13,6 +14,8 @@ var _notice: Label
 var _dialog: ConfirmationDialog
 var _settings: AcceptDialog
 var _font: SystemFont
+var _mode_panel: Control
+var _background: TextureRect
 
 func _ready() -> void:
 	var window := get_window()
@@ -25,6 +28,7 @@ func _ready() -> void:
 	if DisplayServer.get_name() != "headless" and not ("--windowed" in OS.get_cmdline_args() or "-w" in OS.get_cmdline_args()):
 		window.mode = Window.MODE_FULLSCREEN
 	var background := TextureRect.new()
+	_background = background
 	background.texture = WALLPAPER
 	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	background.stretch_mode = TextureRect.STRETCH_SCALE
@@ -74,6 +78,12 @@ func _ready() -> void:
 	toggle.toggled.connect(_set_fullscreen)
 	_settings.add_child(toggle)
 	add_child(_settings)
+	_mode_panel = ModePanel.new()
+	_mode_panel.name = "NewGameMode"
+	add_child(_mode_panel)
+	_mode_panel.hide()
+	_mode_panel.back_requested.connect(_close_modes)
+	_mode_panel.advance_requested.connect(_advance_mode)
 	_refresh_save()
 	_buttons[1].grab_focus()
 	if get_tree().has_meta("oz_menu_error"):
@@ -105,10 +115,7 @@ func _action(index: int) -> void:
 		0:
 			_start(true)
 		1:
-			if _save.get("status") == "ok":
-				_confirm("Iniciar uma nova partida Shelter DEV? Os saves existentes não serão apagados. F5 gravará uma nova geração no mesmo perfil.", _start.bind(false))
-			else:
-				_start(false)
+			_open_modes()
 		2:
 			_refresh_save()
 			if _save.get("status") == "ok":
@@ -117,6 +124,31 @@ func _action(index: int) -> void:
 			_settings.popup_centered(Vector2i(400, 150))
 		4:
 			get_tree().quit()
+
+func _open_modes() -> void:
+	_background.hide()
+	_notice.hide()
+	for button in _buttons:
+		button.hide()
+	_mode_panel.open()
+
+func _close_modes() -> void:
+	_mode_panel.hide()
+	_background.show()
+	_notice.show()
+	for button in _buttons:
+		button.show()
+	_refresh_save()
+	_buttons[1].grab_focus()
+
+func _advance_mode(mode: StringName) -> void:
+	if not _mode_panel.visible or not ModePanel.is_playable(mode):
+		return
+	_refresh_save()
+	if _save.get("status") == "ok":
+		_confirm("Iniciar uma nova partida Shelter DEV? Os saves existentes não serão apagados. F5 gravará uma nova geração no mesmo perfil.", _start.bind(false))
+	else:
+		_start(false)
 
 func _confirm(message: String, callback: Callable) -> void:
 	for connection in _dialog.confirmed.get_connections():
@@ -140,6 +172,7 @@ func _start(load_save: bool) -> void:
 	_restore_scaling()
 	var error := get_tree().change_scene_to_file(GAME)
 	if error != OK:
+		_close_modes()
 		get_tree().remove_meta("oz_menu_request")
 		get_tree().remove_meta("oz_menu_session")
 		_notice.text = "Não foi possível iniciar o jogo."

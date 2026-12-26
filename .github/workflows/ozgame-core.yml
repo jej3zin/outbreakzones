@@ -2,9 +2,9 @@ name: OZ Game core tests
 on:
   workflow_call:
   pull_request:
-    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**", "shelter/**"]
+    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**", "shelter/**", "interface/**"]
   push:
-    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**", "shelter/**"]
+    branches: [main, "foundation/**", "world/**", "outbreak/**", "survival/**", "shelter/**", "interface/**"]
 permissions:
   contents: read
 jobs:

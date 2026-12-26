@@ -2,6 +2,7 @@ extends SceneTree
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const Codec = preload("res://shelter/scout_report_codec.gd")
+const ModePanel = preload("res://presentation/new_game_mode.gd")
 const MENU = "res://scenes/main_menu.tscn"
 var passed := 0
 var failed := 0
@@ -36,6 +37,19 @@ func _run() -> void:
 	_check(menu._settings.visible, "settings opens")
 	menu._settings.hide()
 	menu._action(1)
+	var mode = menu._mode_panel
+	_check(mode.visible and not menu._buttons[1].visible, "new game displays mode selection")
+	_check(mode._history.disabled and not mode._sandbox.disabled, "Story disabled and Sandbox available")
+	_check(mode._sandbox.has_focus(), "Sandbox initially focused")
+	_check(ModePanel.STORY_PROTAGONIST == "Kohn Norberg", "Story uses Kohn Norberg")
+	_check(not ModePanel.allows_character_creation(ModePanel.STORY) and ModePanel.allows_character_creation(ModePanel.SANDBOX) and not ModePanel.allows_character_creation(&"other"), "character creation only in Sandbox")
+	_check(not ModePanel.is_playable(ModePanel.STORY) and not ModePanel.is_playable(&"other"), "Story and unknown modes cannot launch")
+	menu._advance_mode(ModePanel.STORY)
+	_check(current_scene == menu and not has_meta("oz_menu_request"), "Story cannot bypass disabled choice")
+	mode._back.pressed.emit()
+	_check(not mode.visible and menu._buttons[1].visible and menu._buttons[1].has_focus(), "Back restores main menu and focus")
+	menu._action(1)
+	mode._advance.pressed.emit()
 	await scene_changed
 	var game = current_scene
 	_check(game._shelter != null, "new game enters Shelter")
@@ -53,8 +67,11 @@ func _run() -> void:
 	menu = current_scene
 	_check(not menu._buttons[0].disabled and not menu._buttons[2].disabled, "valid save enables both actions")
 	menu._action(1)
+	menu._mode_panel._advance.pressed.emit()
 	_check(menu._dialog.visible, "new game with existing save requires confirmation")
 	menu._dialog.hide()
+	_check(menu._mode_panel.visible and store.load_latest() == saved, "cancel leaves mode and save unchanged")
+	menu._mode_panel._back.pressed.emit()
 	menu._action(2)
 	_check(menu._dialog.visible and menu._dialog.dialog_text.contains("1"), "load shows real save generation")
 	menu._dialog.confirmed.emit()
