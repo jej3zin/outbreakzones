@@ -14,7 +14,7 @@ body { margin: 0; }
 .local-status > span { font-size: 11px; letter-spacing: .1em; }
 .local-status strong { font-size: 15px; line-height: 1.3; }
 .play-area { margin-top: auto; display: flex; flex-direction: column; align-items: flex-start; gap: 22px; padding-top: 165px; }
-.shiba-logo { width: clamp(96px, 13vw, 160px); height: auto; aspect-ratio: 1; image-rendering: pixelated; object-fit: contain; background: #100b12e8; border: 3px solid #cd211a; border-radius: 15%; padding: 7px; box-shadow: 0 8px 30px #0009; }
+.shiba-logo { width: clamp(96px, 13vw, 160px); height: auto; aspect-ratio: 1; image-rendering: auto; object-fit: contain; background: #100b12e8; border: 3px solid #cd211a; border-radius: 15%; padding: 7px; box-shadow: 0 8px 30px #0009; }
 button { border: 1px solid #cf392e; background: #a9221c; color: #fff; padding: 10px 15px; border-radius: 5px; font: inherit; font-weight: 650; cursor: pointer; }
 button.secondary { background: #100d15d9; color: #f6f0e6; border-color: #81727c; }
 button:not(:disabled):hover { border-color: #fbc5b1; filter: brightness(1.13); }

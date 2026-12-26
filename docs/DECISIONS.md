@@ -90,3 +90,6 @@ Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com hom
 
 
 **APROVADO — OzLauncher interface R2 (26/12/2026):** tela inicial simples, wallpaper de entardecer aprovado, título central OUTBREAK ZONES, logo Shiba e botão Jogar vermelho. Sem navegação lateral nem textos removidos no mockup. Ferramentas existentes disponíveis pela engrenagem; estado local real em vez de versões de demonstração. Registro do ícone externo Linux sujeito a homologação. Referência: [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md).
+
+
+**HOMOLOGAÇÃO R2 / REFINAMENTO R3 (26/12/2026):** proprietário aprovou a interface em captura do próprio Linux e solicitou melhorar a qualidade do emblema e do wallpaper. Usar derivação de alta resolução da arte original para a UI e wallpaper sem perdas; preservar PNG oficial 64 × 64 do sistema, composição e operações. R3 ainda não homologada; reconhecimento do ícone no GNOME não confirmado expressamente.

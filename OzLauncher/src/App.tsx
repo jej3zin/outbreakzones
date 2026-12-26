@@ -103,7 +103,7 @@ export default function App() {
       <h1 className="game-title"><span className="hazard" aria-hidden="true">☣︎</span><span>OUTBREAK</span><span className="title-red">ZONES</span></h1>
       <div className="local-status" role="status"><span>ESTADO LOCAL</span><strong>{status ? labels[status.phase] : "Consultando ambiente..."}</strong>{status?.repair_pending && <span>Reparo pendente</span>}{error && <span className="error">Falha — consulte ferramentas</span>}</div>
       <div className="play-area">
-        <img className="shiba-logo" src={new URL("../src-tauri/icons/icon.png", import.meta.url).href} width={128} height={128} alt="Emblema oficial do OzLauncher" />
+        <img className="shiba-logo" src={new URL("./assets/shiba-logo-hd.png", import.meta.url).href} width={512} height={512} alt="Emblema oficial do OzLauncher" />
         <button className="play-button" disabled={busy || !canStart || status?.repair_pending} onClick={() => void request("start_game", undefined, true)}><span>{status ? modeLabels[status.mode] : "OzGame"}</span><strong>{active ? "EM EXECUÇÃO" : "JOGAR"}</strong><span aria-hidden="true" className="play-arrow">↗</span></button>
       </div>
       <section id="launcher-tools" className="tools-panel" hidden={!showTools} aria-label="Ferramentas e modos de jogo">
