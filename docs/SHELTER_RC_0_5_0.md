@@ -1,5 +1,11 @@
 # Shelter 0.5.0 DEV — H07c candidata e H07d aceite
 
+## R9 — candidata unificada (26/12/2026)
+
+Autorizada pelo proprietário: reconciliar PR #138 (R8 `922b0e248e1f47232016c28d3d732d2d8f9f2511`) com PR #141 (Entardecer R3 `4516e81bbb08170e0ab00b6f892ab82e8f87b64d`) na branch candidata, sem merge à main nem publicação. As duas CIs individuais passaram 8/8. Preservados os assets HD, registro Linux opt-in, controles de jogo/diagnóstico/reparo, guarda não bloqueante e teste R8; merges de `App.tsx` e `main.rs` revisados. Nenhuma mudança no código de OzGame, formatos de save ou branch 0.6.0.
+
+R8 física inconclusiva: proprietário confirmou integridade do ZIP e save; Launcher fechou sem `launcher-events.log` e o teste parou antes da validação. R9 acrescenta eventos `launcher_ready`, `select_mode_ok/failed` e estado de operação visível mesmo com ferramentas fechadas (somente durante atividade). Não é prova de correção do travamento. Novo CI integral e nova homologação física: abrir interface, engrenagem, escolher Shelter DEV, Verificar arquivos (deve rejeitar PCK alterado), confirmar reparo com referência independente, verificar novamente, iniciar/F9 e verificar save, histórico e slots. Não repetir benchmarks antes de destravar reparo; revisão final exige gates de identidade, desempenho e integração, licenças, assinatura e aprovação explícita.
+
 ## R8 — bloqueio do Launcher (26/12/2026)
 
 Revisão física anterior `a2028d654acc73338eccef7d80e98fd9896cfe5b`: 7/7 funcionais e gate gráfico 3/3 na rodada complementar (1% low 46,803 / 46,915 / 46,799 FPS, nenhum stall ≥100 ms). Primeira rodada reprovada segue no histórico. Recuperação física FAIL: o PCK isolado permaneceu corrompido; save íntegro, sessão limpa, nenhuma preparação/histórico observados. Launcher não respondeu à etapa de verificação. Causa física não estabelecida.

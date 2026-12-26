@@ -15,6 +15,7 @@ const labels: Record<Phase, string> = {
 };
 
 export default function App() {
+  const [showTools, setShowTools] = useState(false);
   const [status, setStatus] = useState<GameStatus | null>(null);
   const [error, setError] = useState("");
   const [diagnosis, setDiagnosis] = useState("");
@@ -103,13 +104,22 @@ export default function App() {
     if (confirmStop !== null && status?.run_id !== confirmStop) setConfirmStop(null);
   }, [status?.run_id, confirmStop]);
 
+  const needsAttention = Boolean(error || status?.repair_pending || status?.diagnostics_warning || status?.phase === "recovery_required");
+  useEffect(() => {
+    if (needsAttention) setShowTools(true);
+  }, [needsAttention]);
+
   return (
-    <main>
-      <header><span>OUTBREAK ZONES</span><span>FOUNDATION / WORLD / OUTBREAK / SURVIVAL / SHELTER</span></header>
-      <section>
-        <p className="eyebrow">OZLAUNCHER</p>
-        <h1>Iniciar OzGame</h1>
-        <p>Execução local, independente e sem conexão obrigatória.</p>
+    <main className="launcher">
+      <button className="gear secondary" aria-label="Ferramentas e modos de jogo" aria-expanded={showTools} aria-controls="launcher-tools" onClick={() => setShowTools(!showTools)}><span aria-hidden="true">⚙</span></button>
+      <h1 className="game-title"><span className="hazard" aria-hidden="true">☣︎</span><span>OUTBREAK</span><span className="title-red">ZONES</span></h1>
+      <div className="local-status" role="status"><span>ESTADO LOCAL</span><strong>{status ? labels[status.phase] : "Consultando ambiente..."}</strong>{status?.repair_pending && <span>Reparo pendente</span>}{busy && !showTools && <span>{working}{slow ? " Ainda aguardando…" : ""}</span>}{error && <span className="error">Falha — consulte ferramentas</span>}</div>
+      <div className="play-area">
+        <img className="shiba-logo" src={new URL("./assets/shiba-logo-hd.png", import.meta.url).href} width={512} height={512} alt="Emblema oficial do OzLauncher" />
+        <button className="play-button" disabled={busy || !canStart || status?.repair_pending} onClick={() => void request("start_game", undefined, true)}><span>{status ? modeLabels[status.mode] : "OzGame"}</span><strong>{active ? "EM EXECUÇÃO" : "JOGAR"}</strong><span aria-hidden="true" className="play-arrow">↗</span></button>
+      </div>
+      <section id="launcher-tools" className="tools-panel" hidden={!showTools} aria-label="Ferramentas e modos de jogo">
+        <div className="tools-heading"><h2>Modo de jogo</h2><button className="secondary close-tools" onClick={() => setShowTools(false)} aria-label="Fechar ferramentas">×</button></div>
         <div className="mode-picker" role="group" aria-label="Modo de jogo">
           {(["foundation", "world", "outbreak", "survival", "shelter"] as const).map((mode) => (
             <button key={mode} className={status?.mode === mode ? "" : "secondary"}
@@ -133,7 +143,6 @@ export default function App() {
         {diagnosis && <p role="status">{diagnosis}</p>}
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
-          <button disabled={busy || !canStart || status?.repair_pending} onClick={() => void request("start_game", undefined, true)}>{`Iniciar ${modeLabels[status?.mode ?? "foundation"]}`}</button>
           <button className="secondary" disabled={busy || !status || active || status.phase === "recovery_required"}
             onClick={() => status && void request("diagnose_installation", { mode: status.mode }, true)}>Verificar arquivos</button>
           <button className="secondary" disabled={busy || !active || status?.phase === "stopping"} onClick={() => setConfirmStop(status?.run_id ?? null)}>Forçar encerramento</button>

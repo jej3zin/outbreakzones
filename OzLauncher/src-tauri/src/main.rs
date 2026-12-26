@@ -29,7 +29,10 @@ fn game_status(window: WebviewWindow, state: State<'_, GameState>) -> Result<Gam
 #[tauri::command]
 fn select_game_mode(window: WebviewWindow, state: State<'_, GameState>, mode: GameMode) -> Result<GameStatus, String> {
     require_main(&window)?;
-    try_game(&state)?.select_mode(mode)
+    let mut game = try_game(&state)?;
+    let result = game.select_mode(mode);
+    game.log_event(if result.is_ok() { "select_mode_ok" } else { "select_mode_failed" }, None, None);
+    result
 }
 
 #[tauri::command]
@@ -74,10 +77,18 @@ fn force_stop_game(window: WebviewWindow, state: State<'_, GameState>, confirmed
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            if let (Some(window), Some(icon)) = (app.get_webview_window("main"), app.default_window_icon()) {
+                if let Err(err) = window.set_icon(icon.clone()) {
+                    eprintln!("Não foi possível definir o ícone da janela: {err}");
+                }
+            }
             let root = app.path().app_data_dir()?;
             let guard = lifecycle::InstanceGuard::acquire(&root)?;
             app.manage(guard);
-            app.manage(Arc::new(Mutex::new(GameProcess::new(root))));
+            let mut game = GameProcess::new(root);
+            game.log_event("launcher_ready", None, None);
+            app.manage(Arc::new(Mutex::new(game)));
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![game_status, select_game_mode, diagnose_installation, repair_shelter, start_game, force_stop_game])
