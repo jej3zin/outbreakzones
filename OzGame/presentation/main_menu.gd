@@ -1,0 +1,152 @@
+extends Control
+## Native menu for the existing Shelter DEV profile. No save writes.
+const Store = preload("res://outbreak/checkpoint_store.gd")
+const ShelterStore = preload("res://shelter/treatment_store.gd")
+const Codec = preload("res://shelter/scout_report_codec.gd")
+const WALLPAPER = preload("res://art/menu/norberg_dusk.webp")
+const GAME = "res://outbreak/outbreak.tscn"
+const ACTIONS = ["CONTINUAR", "NOVO JOGO", "CARREGAR JOGO", "CONFIGURAÇÕES", "SAIR"]
+var _buttons: Array[Button] = []
+var _previous: Dictionary = {}
+var _save: Dictionary = {}
+var _notice: Label
+var _dialog: ConfirmationDialog
+var _settings: AcceptDialog
+var _font: SystemFont
+
+func _ready() -> void:
+	var window := get_window()
+	_previous = {"size": window.content_scale_size, "mode": window.content_scale_mode,
+		"aspect": window.content_scale_aspect, "stretch": window.content_scale_stretch}
+	window.content_scale_size = Vector2i(1672, 941)
+	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
+	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
+	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
+	if DisplayServer.get_name() != "headless" and not ("--windowed" in OS.get_cmdline_args() or "-w" in OS.get_cmdline_args()):
+		window.mode = Window.MODE_FULLSCREEN
+	var background := TextureRect.new()
+	background.texture = WALLPAPER
+	background.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	background.stretch_mode = TextureRect.STRETCH_SCALE
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	background.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	add_child(background)
+	_font = SystemFont.new()
+	_font.font_names = PackedStringArray(["DejaVu Sans Condensed", "Liberation Sans Narrow", "Noto Sans"])
+	_font.font_weight = 800
+	_font.font_stretch = 85
+	for i in ACTIONS.size():
+		var button := Button.new()
+		button.name = ["Continue", "NewGame", "LoadGame", "Settings", "Quit"][i]
+		button.text = ACTIONS[i]
+		button.position = Vector2(36, 383 + i * 80)
+		button.size = Vector2(365, 72)
+		button.alignment = HORIZONTAL_ALIGNMENT_LEFT
+		button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		button.add_theme_font_override("font", _font)
+		button.add_theme_font_size_override("font_size", 32)
+		for state in ["normal", "hover", "pressed", "focus", "disabled"]:
+			button.add_theme_stylebox_override(state, _style(state))
+		button.add_theme_color_override("font_color", Color("#f0dfb9"))
+		button.add_theme_color_override("font_disabled_color", Color("#82796b"))
+		button.add_theme_color_override("font_focus_color", Color("#fff0d1"))
+		button.pressed.connect(_action.bind(i))
+		add_child(button)
+		_buttons.append(button)
+	_notice = Label.new()
+	_notice.position = Vector2(48, 795)
+	_notice.size = Vector2(360, 105)
+	_notice.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_notice.add_theme_color_override("font_color", Color("#f0dfb9"))
+	_notice.add_theme_font_size_override("font_size", 19)
+	add_child(_notice)
+	_dialog = ConfirmationDialog.new()
+	_dialog.title = "Outbreak Zones"
+	_dialog.ok_button_text = "Confirmar"
+	_dialog.cancel_button_text = "Voltar"
+	add_child(_dialog)
+	_settings = AcceptDialog.new()
+	_settings.title = "Configurações"
+	_settings.ok_button_text = "Voltar"
+	var toggle := CheckButton.new()
+	toggle.text = "Tela cheia (sessão atual)"
+	toggle.button_pressed = window.mode == Window.MODE_FULLSCREEN
+	toggle.toggled.connect(_set_fullscreen)
+	_settings.add_child(toggle)
+	add_child(_settings)
+	_refresh_save()
+	_buttons[1].grab_focus()
+	if get_tree().has_meta("oz_menu_error"):
+		_notice.text = str(get_tree().get_meta("oz_menu_error"))
+		get_tree().remove_meta("oz_menu_error")
+	print("OZ_MAIN_MENU_READY")
+
+func _style(state: String) -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color.TRANSPARENT
+	style.content_margin_left = 37
+	style.content_margin_right = 12
+	if state in ["hover", "pressed", "focus"]:
+		style.bg_color = Color("#641817ed") if state != "pressed" else Color("#8b211b")
+		style.border_color = Color("#a69774")
+		style.set_border_width_all(3)
+		style.set_corner_radius_all(8)
+	return style
+
+func _refresh_save() -> void:
+	_save = Store.new(ShelterStore.DIRECTORY, Codec).load_latest()
+	var valid: bool = _save.get("status") == "ok"
+	_buttons[0].disabled = not valid
+	_buttons[2].disabled = not valid
+	_notice.text = "" if valid or _save.get("status") == "missing" else "Save indisponível: " + str(_save.get("status"))
+
+func _action(index: int) -> void:
+	match index:
+		0:
+			_start(true)
+		1:
+			if _save.get("status") == "ok":
+				_confirm("Iniciar uma nova partida Shelter DEV? Os saves existentes não serão apagados. F5 gravará uma nova geração no mesmo perfil.", _start.bind(false))
+			else:
+				_start(false)
+		2:
+			_refresh_save()
+			if _save.get("status") == "ok":
+				_confirm("Carregar a geração %d do Shelter DEV?" % _save["generation"], _start.bind(true))
+		3:
+			_settings.popup_centered(Vector2i(400, 150))
+		4:
+			get_tree().quit()
+
+func _confirm(message: String, callback: Callable) -> void:
+	for connection in _dialog.confirmed.get_connections():
+		_dialog.confirmed.disconnect(connection["callable"])
+	_dialog.dialog_text = message
+	_dialog.confirmed.connect(callback, CONNECT_ONE_SHOT)
+	_dialog.popup_centered(Vector2i(530, 180))
+
+func _set_fullscreen(enabled: bool) -> void:
+	if DisplayServer.get_name() != "headless":
+		get_window().mode = Window.MODE_FULLSCREEN if enabled else Window.MODE_WINDOWED
+
+func _start(load_save: bool) -> void:
+	if load_save:
+		_refresh_save()
+		if _save.get("status") != "ok":
+			_notice.text = "Não foi possível carregar o save."
+			return
+	get_tree().set_meta("oz_menu_session", true)
+	get_tree().set_meta("oz_menu_request", _save if load_save else {})
+	_restore_scaling()
+	var error := get_tree().change_scene_to_file(GAME)
+	if error != OK:
+		get_tree().remove_meta("oz_menu_request")
+		get_tree().remove_meta("oz_menu_session")
+		_notice.text = "Não foi possível iniciar o jogo."
+
+func _restore_scaling() -> void:
+	var window := get_window()
+	window.content_scale_size = _previous["size"]
+	window.content_scale_mode = _previous["mode"]
+	window.content_scale_aspect = _previous["aspect"]
+	window.content_scale_stretch = _previous["stretch"]
