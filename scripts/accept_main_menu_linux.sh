@@ -35,6 +35,10 @@ grep -Fx 'OZ_INVENTORY: 30/30 PASS' "$RUN/logs/inventory.log"
 export XDG_DATA_HOME="$RUN/map-data" XDG_CONFIG_HOME="$RUN/map-config" XDG_CACHE_HOME="$RUN/map-cache"
 run map.log --script res://tests/test_map_panel.gd -- --oz-shelter --oz-pause-test
 grep -Fx 'OZ_MAP: 36/36 PASS' "$RUN/logs/map.log"
+# Journal acceptance runs in an isolated profile.
+export XDG_DATA_HOME="$RUN/journal-data" XDG_CONFIG_HOME="$RUN/journal-config" XDG_CACHE_HOME="$RUN/journal-cache"
+run journal.log --script res://tests/test_journal_panel.gd -- --oz-shelter --oz-pause-test
+grep -Fx 'OZ_JOURNAL: 41/41 PASS' "$RUN/logs/journal.log"
 # Fresh graphical profile; never reuse the generated test save.
 export XDG_DATA_HOME="$RUN/play-data" XDG_CONFIG_HOME="$RUN/play-config" XDG_CACHE_HOME="$RUN/play-cache"
 if [[ "${1:-}" == "--play" ]]; then
