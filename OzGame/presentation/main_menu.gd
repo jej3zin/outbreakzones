@@ -4,6 +4,7 @@ const Store = preload("res://outbreak/checkpoint_store.gd")
 const ShelterStore = preload("res://shelter/treatment_store.gd")
 const Codec = preload("res://shelter/scout_report_codec.gd")
 const WALLPAPER = preload("res://art/menu/norberg_dusk.webp")
+const CharacterPanel = preload("res://presentation/character_setup.gd")
 const WorldPanel = preload("res://presentation/world_setup.gd")
 const ModePanel = preload("res://presentation/new_game_mode.gd")
 const GAME = "res://outbreak/outbreak.tscn"
@@ -17,6 +18,8 @@ var _settings: AcceptDialog
 var _font: SystemFont
 var _mode_panel: Control
 var _world_panel: Control
+var _character_panel: Control
+var _selected_mode: StringName = &""
 var _background: TextureRect
 
 func _ready() -> void:
@@ -92,6 +95,12 @@ func _ready() -> void:
 	_world_panel.hide()
 	_world_panel.back_requested.connect(_return_to_modes)
 	_world_panel.advance_requested.connect(_advance_world)
+	_character_panel = CharacterPanel.new()
+	_character_panel.name = "CharacterSetup"
+	add_child(_character_panel)
+	_character_panel.hide()
+	_character_panel.back_requested.connect(_return_to_world)
+	_character_panel.start_requested.connect(_start_character)
 	_refresh_save()
 	_buttons[1].grab_focus()
 	if get_tree().has_meta("oz_menu_error"):
@@ -141,6 +150,8 @@ func _open_modes() -> void:
 	_mode_panel.open()
 
 func _close_modes() -> void:
+	_character_panel.hide()
+	_selected_mode = &""
 	_world_panel.hide()
 	_mode_panel.hide()
 	_background.show()
@@ -153,18 +164,34 @@ func _close_modes() -> void:
 func _advance_mode(mode: StringName) -> void:
 	if not _mode_panel.visible or not ModePanel.is_playable(mode):
 		return
+	_selected_mode = mode
 	_mode_panel.hide()
 	_world_panel.open()
 
 func _return_to_modes() -> void:
+	_selected_mode = &""
 	_world_panel.hide()
 	_mode_panel.open()
 
 func _advance_world(config: Dictionary) -> void:
 	if not _world_panel.visible or config.is_empty() or config != _world_panel.draft():
 		return
+	if not ModePanel.allows_character_creation(_selected_mode):
+		return
+	_world_panel.hide()
+	_character_panel.open(_selected_mode)
+
+func _return_to_world() -> void:
+	_character_panel.hide()
+	_world_panel.open()
+
+func _start_character(config: Dictionary) -> void:
+	if not _character_panel.visible or not ModePanel.allows_character_creation(_selected_mode):
+		return
+	if config.is_empty() or config != _character_panel.draft() or _world_panel.draft().is_empty():
+		return
 	_refresh_save()
-	var warning := "As configurações do Sandbox são uma prévia e ainda não alteram o jogo. Testar Shelter DEV com o mundo fixo atual?"
+	var warning := "As configurações de mundo e personagem são uma prévia e ainda não alteram o jogo. Testar Shelter DEV com o mundo e personagem fixos atuais?"
 	if _save.get("status") == "ok":
 		warning += "\nOs saves existentes não serão apagados. F5 gravará nova geração no perfil atual."
 	_confirm(warning, _start.bind(false))

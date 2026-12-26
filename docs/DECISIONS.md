@@ -90,3 +90,7 @@ Status: aprovado pelo proprietário. A criação de personagem é exclusiva do S
 ## Dificuldades do Sandbox — adendo de 26/12/2026 (OZ-D15)
 
 Status: aprovado pelo proprietário. Cinco dificuldades em ordem crescente: **Fácil, Normal, Difícil, Pesadelo e Letal**. Normal é o padrão proposto para a interface, a confirmar se necessário. Configuração é um rascunho nesta etapa da V1.1 Interface; parâmetros de balanceamento, efeitos sobre NPCs/infectados/recursos e persistência são trabalho posterior. Não confundir seleção visual com alteração do mundo Shelter DEV.
+
+## Editor visual de personagem — adendo de 26/12/2026 (OZ-D07 / OZ-D15)
+
+Status: aprovado pelo proprietário. Exclusivo do Sandbox: nome, modelo corporal masculino ou feminino, tom de pele, estilo e cor do cabelo, vestuário inicial e visualização em quatro direções a partir de uma célula de 64×64 pixels. Kohn mantém a identidade fixa no modo História nesta etapa. O catálogo visual da prévia é provisório; não define atributos, profissões, vantagens, inventário ou mecânicas de gênero. Nenhum personagem canônico é substituído.
