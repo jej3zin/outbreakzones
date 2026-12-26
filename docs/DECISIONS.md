@@ -87,3 +87,6 @@ Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com hom
 ## Registro complementar — OzLauncher (26/12/2026)
 
 **APROVADO:** logo V1.0 de Shiba latindo para a esquerda, recorte parcial do corpo, moldura circular, pixel art PNG RGBA 64 × 64, sem a palavra Launcher. Escopo exclusivo do OzLauncher; ver [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md). Integração técnica sujeita a checks e homologação física.
+
+
+**APROVADO — OzLauncher interface R2 (26/12/2026):** tela inicial simples, wallpaper de entardecer aprovado, título central OUTBREAK ZONES, logo Shiba e botão Jogar vermelho. Sem navegação lateral nem textos removidos no mockup. Ferramentas existentes disponíveis pela engrenagem; estado local real em vez de versões de demonstração. Registro do ícone externo Linux sujeito a homologação. Referência: [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md).
