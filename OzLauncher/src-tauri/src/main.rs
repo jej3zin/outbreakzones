@@ -60,6 +60,12 @@ fn force_stop_game(window: WebviewWindow, state: State<'_, GameState>, confirmed
 fn main() {
     tauri::Builder::default()
         .setup(|app| {
+            #[cfg(target_os = "linux")]
+            if let (Some(window), Some(icon)) = (app.get_webview_window("main"), app.default_window_icon()) {
+                if let Err(err) = window.set_icon(icon.clone()) {
+                    eprintln!("Não foi possível definir o ícone da janela: {err}");
+                }
+            }
             let root = app.path().app_data_dir()?;
             let guard = lifecycle::InstanceGuard::acquire(&root)?;
             app.manage(guard);
