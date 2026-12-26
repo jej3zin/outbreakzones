@@ -19,6 +19,10 @@ run() {
 run import.log --editor --import --quit
 run menu.log --script res://tests/test_main_menu.gd
 grep -Fx 'OZ_MAIN_MENU: 54/54 PASS' "$RUN/logs/menu.log"
+# A distinct profile so the pause test starts without the main-menu test's save.
+export XDG_DATA_HOME="$RUN/pause-data" XDG_CONFIG_HOME="$RUN/pause-config" XDG_CACHE_HOME="$RUN/pause-cache"
+run pause.log --script res://tests/test_pause_menu.gd -- --oz-shelter --oz-pause-test
+grep -Fx 'OZ_PAUSE_MENU: 21/21 PASS' "$RUN/logs/pause.log"
 # Fresh graphical profile; never reuse the generated test save.
 export XDG_DATA_HOME="$RUN/play-data" XDG_CONFIG_HOME="$RUN/play-config" XDG_CACHE_HOME="$RUN/play-cache"
 if [[ "${1:-}" == "--play" ]]; then
