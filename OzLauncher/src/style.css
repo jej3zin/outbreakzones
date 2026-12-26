@@ -22,3 +22,8 @@ code { overflow-wrap: anywhere; }
 .note { font-size: 13px; }
 
 .mode-picker { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 20px; }
+
+/* Identidade visual OzLauncher V1.0 */
+header { align-items: center; gap: 16px; flex-wrap: wrap; }
+.launcher-brand { display: inline-flex; align-items: center; gap: 12px; }
+.launcher-brand img { flex: none; width: 64px; height: 64px; image-rendering: pixelated; }

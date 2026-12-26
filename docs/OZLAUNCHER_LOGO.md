@@ -9,6 +9,10 @@
 - Arquivo aprovado: `OzLauncher-logo-64.png`.
 - SHA-256: `a59067aa14d0f031d25b9370ebd50b97e82c40ecfce8d2d47226f1ad1c9fb92f`.
 
-## Integração técnica (pendente)
+## Integração técnica
 
-Preservar o PNG aprovado, identificar os caminhos reais dos recursos React e Tauri, gerar os formatos de ícone exigidos pelo empacotamento e atualizar as referências existentes. Não modificar a arte sem aprovação. Validar a interface e os ícones no Linux; validar empacotamento Windows em ambiente apropriado. A aprovação artística não equivale à homologação do binário.
+- Fonte operacional única: [`OzLauncher/src-tauri/icons/icon.png`](../OzLauncher/src-tauri/icons/icon.png), bytes idênticos ao PNG aprovado.
+- `icon.ico`: derivação para Windows, sem suavização, com resoluções 16, 32, 48, 64, 128 e 256 px.
+- React e favicon referenciam a mesma fonte; cabeçalho exibe 64 × 64 com `image-rendering: pixelated`. A imagem tem alternativa vazia porque o nome ao lado já identifica o aplicativo.
+- Tauri continua usando os caminhos existentes em `tauri.conf.json`. Não alterar a política de empacotamento (`bundle.active: false`).
+- Arte aprovada; build e homologação física no Linux pendentes, Windows sujeito a validação de build em ambiente apropriado. Sem mudanças na lógica de execução ou nos saves.

@@ -82,3 +82,8 @@ Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e 
 ## OZ-D22 — Homologação por plataforma (14/12/2026)
 
 Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com homologação gráfica e funcional em hardware real. Windows continua suportado por builds x86_64 e testes automatizados nativos obrigatórios; sua distribuição deve ser identificada explicitamente como experimental até homologação gráfica. A indisponibilidade de Windows para teste manual não bloqueia o desenvolvimento ou a distribuição experimental, desde que os demais gates sejam satisfeitos. Não dispensar licenças, integridade, assinatura de produção, aceite de release e autorização de merge. A decisão não implica aprovação automática de publicação. Referência: PR #41, R17, comentário 7714774525.
+
+
+## Registro complementar — OzLauncher (26/12/2026)
+
+**APROVADO:** logo V1.0 de Shiba latindo para a esquerda, recorte parcial do corpo, moldura circular, pixel art PNG RGBA 64 × 64, sem a palavra Launcher. Escopo exclusivo do OzLauncher; ver [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md). Integração técnica sujeita a checks e homologação física.

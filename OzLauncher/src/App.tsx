@@ -93,7 +93,7 @@ export default function App() {
 
   return (
     <main>
-      <header><span>OUTBREAK ZONES</span><span>FOUNDATION / WORLD / OUTBREAK / SURVIVAL / SHELTER</span></header>
+      <header><span className="launcher-brand"><img src={new URL("../src-tauri/icons/icon.png", import.meta.url).href} width={64} height={64} alt="" />OUTBREAK ZONES</span><span>FOUNDATION / WORLD / OUTBREAK / SURVIVAL / SHELTER</span></header>
       <section>
         <p className="eyebrow">OZLAUNCHER</p>
         <h1>Iniciar OzGame</h1>
