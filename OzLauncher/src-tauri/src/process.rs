@@ -300,7 +300,8 @@ impl GameProcess {
             GameMode::World => { command.args(["--", "--oz-world"]); },
             GameMode::Outbreak => { command.args(["--", "--oz-outbreak"]); },
             GameMode::Survival => { command.args(["--", "--oz-outbreak", "--oz-survival"]); },
-            GameMode::Shelter => { command.args(["--", "--oz-outbreak", "--oz-shelter"]); },
+            // Keep the Shelter flags so pre-menu exports still open the original preview.
+            GameMode::Shelter => { command.args(["--", "--oz-outbreak", "--oz-shelter", "--oz-menu"]); },
         }
         Ok(command)
     }
@@ -760,7 +761,7 @@ mod tests {
         install_fixture(&game);
         let command = game.game_command(&[]).unwrap();
         assert_eq!(command.get_args().map(|a| a.to_str().unwrap()).collect::<Vec<_>>(),
-                   vec!["--", "--oz-outbreak", "--oz-shelter"]);
+                   vec!["--", "--oz-outbreak", "--oz-shelter", "--oz-menu"]);
         let folder = game.install_dir();
         let executable = game.executable();
         let exe = executable.file_name().unwrap().to_str().unwrap();
@@ -931,7 +932,7 @@ mod tests {
             (GameMode::World, "OZ_WORLD_READY", "world"),
             (GameMode::Outbreak, "OZ_OUTBREAK_READY", "outbreak"),
             (GameMode::Survival, "OZ_SURVIVAL_READY", "survival"),
-            (GameMode::Shelter, "OZ_SHELTER_READY", "shelter"),
+            (GameMode::Shelter, "OZ_MAIN_MENU_READY", "shelter"),
         ]);
     }
 
@@ -1042,7 +1043,8 @@ mod tests {
             assert!(!lifecycle::pending(&temp.0).unwrap());
             let content = fs::read_to_string(log).unwrap();
             assert!(content.lines().any(|line| line.trim() == marker), "{name}: {content}");
-            assert_eq!(content.lines().any(|line| line.trim() == "OZ_SHELTER_READY"), mode == GameMode::Shelter);
+            assert!(!content.lines().any(|line| line.trim() == "OZ_SHELTER_READY"), "Shelter must open the menu before beginning gameplay");
+            assert_eq!(content.lines().any(|line| line.trim() == "OZ_MAIN_MENU_READY"), mode == GameMode::Shelter);
             assert_eq!(content.lines().any(|line| line.trim() == "OZ_SURVIVAL_READY"), mode == GameMode::Survival);
             assert!(!content.contains("SCRIPT ERROR:") && !content.lines().any(|line| line.starts_with("ERROR:")));
             println!("OZ_REAL_MODE_PASS {name}");

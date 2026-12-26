@@ -6,9 +6,13 @@ var _clock = WorldClock.new()
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
-	if args == PackedStringArray(["--oz-menu"]):
+	if args in [PackedStringArray(["--oz-menu"]), PackedStringArray(["--oz-outbreak", "--oz-shelter", "--oz-menu"])]:
 		set_physics_process(false)
 		get_tree().call_deferred("change_scene_to_file", "res://scenes/main_menu.tscn")
+		return
+	if "--oz-menu" in args:
+		push_error("Conflicting menu arguments")
+		get_tree().quit(1)
 		return
 	if "--oz-shelter-perf" in args and ("--oz-shelter" not in args or DisplayServer.get_name() == "headless"):
 		push_error("Shelter performance requires the graphical Shelter profile")

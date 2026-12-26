@@ -22,7 +22,7 @@ Depth: chão, sombras, objetos, entidades ordenadas por Y, elementos altos, teto
 | Sobrevivência | desgaste, vegetação, barricadas, materiais reaproveitados |
 | Reconstrução | reparos visíveis, agricultura, energia restaurada, marcas comunitárias |
 
-Paleta final e identidade gráfica do logo ainda pendentes. Evitar filtro cinza constante, usar contraste de valor e cor para separar chão, elementos interativos, personagens e perigo. Não usar somente cor para indicar estado.
+Paleta final e identidade gráfica geral do jogo ainda pendentes. A [logo oficial do OzLauncher V1.0](OZLAUNCHER_LOGO.md), porém, foi homologada em 26/12/2026. Evitar filtro cinza constante, usar contraste de valor e cor para separar chão, elementos interativos, personagens e perigo. Não usar somente cor para indicar estado.
 
 ## 4. Sprites e animações
 

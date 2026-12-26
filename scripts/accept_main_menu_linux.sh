@@ -17,6 +17,25 @@ run() {
   if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUN/logs/$log"; then return 1; fi
 }
 run import.log --editor --import --quit
+# Exercise the actual entry scene, rather than bypassing it in scene tests.
+run entry-menu.log --quit-after 60 -- --oz-menu
+grep -Fx 'OZ_MAIN_MENU_READY' "$RUN/logs/entry-menu.log"
+run entry-launcher.log --quit-after 60 -- --oz-outbreak --oz-shelter --oz-menu
+grep -Fx 'OZ_MAIN_MENU_READY' "$RUN/logs/entry-launcher.log"
+if grep -Fx 'OZ_SHELTER_READY' "$RUN/logs/entry-launcher.log"; then exit 1; fi
+run entry-legacy.log --quit-after 60 -- --oz-outbreak --oz-shelter
+grep -Fx 'OZ_SHELTER_READY' "$RUN/logs/entry-legacy.log"
+if grep -Fx 'OZ_MAIN_MENU_READY' "$RUN/logs/entry-legacy.log"; then exit 1; fi
+for conflict in --oz-survival --oz-shelter-perf --oz-outbreak-save-fixture=invalid; do
+  code=0
+  timeout 30 "$GODOT_BIN" --headless --path "$ROOT/OzGame" --quit-after 60 -- --oz-outbreak --oz-shelter --oz-menu "$conflict" >"$RUN/logs/entry-conflict.log" 2>&1 || code=$?
+  [[ "$code" == 1 ]]
+  grep -F 'Conflicting menu arguments' "$RUN/logs/entry-conflict.log"
+  if grep -E 'OZ_MAIN_MENU_READY|OZ_SHELTER_READY' "$RUN/logs/entry-conflict.log"; then exit 1; fi
+done
+echo 'OZ_INTERFACE_ENTRY: 6/6 PASS'
+# The direct Shelter smoke must not seed the menu test's save profile.
+export XDG_DATA_HOME="$RUN/menu-data" XDG_CONFIG_HOME="$RUN/menu-config" XDG_CACHE_HOME="$RUN/menu-cache"
 run menu.log --script res://tests/test_main_menu.gd
 grep -Fx 'OZ_MAIN_MENU: 54/54 PASS' "$RUN/logs/menu.log"
 # A distinct profile so the pause test starts without the main-menu test's save.
@@ -42,6 +61,6 @@ grep -Fx 'OZ_JOURNAL: 41/41 PASS' "$RUN/logs/journal.log"
 # Fresh graphical profile; never reuse the generated test save.
 export XDG_DATA_HOME="$RUN/play-data" XDG_CONFIG_HOME="$RUN/play-config" XDG_CACHE_HOME="$RUN/play-cache"
 if [[ "${1:-}" == "--play" ]]; then
-  "$GODOT_BIN" --path "$ROOT/OzGame" -- --oz-menu
+  "$GODOT_BIN" --path "$ROOT/OzGame" -- --oz-outbreak --oz-shelter --oz-menu
 fi
 echo "Logs: $RUN/logs"
