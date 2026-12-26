@@ -50,3 +50,6 @@ A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation, World e O
 ## Atualização factual — candidata 21/12/2026
 
 C02b e R7a–R7b integrados; R7c homologada fisicamente na PR #137 e incluída nesta candidata, sem presumir merge. H07c prepara metadados 0.5.0, distribuição portátil dos cinco modos e verificadores; H07d exige a CI completa, aceite físico do pacote final e benchmark RTX 2050. Consulte [a candidata 0.5.0](docs/SHELTER_RC_0_5_0.md). Não altera critérios de saída nem antecipa Living World.
+
+
+**26/12/2026:** R7d (#140) integrada e homologada fisicamente; candidata #138 reconciliada com main sem Living World (#139). Os gates de pacote, CI, homologação física final e distribuição continuam obrigatórios.

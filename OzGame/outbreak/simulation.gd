@@ -159,6 +159,57 @@ func _civilian_cycle() -> void:
 				var offset := Vector2i(80 + (int(id) % 4) * 40, 32)
 				registry.steer(id, chunk * Terrain.CHUNK_SIZE + offset)
 
+	# Once per second, after immediate threat decisions, safe residents may
+	# talk without replacing their real task or moving them into contact.
+	if clock.tick_of_day()%Maintenance.REPORT_INTERVAL==0:
+		_npc_share_reports(active)
+
+func _npc_share_reports(active: Array) -> void:
+	if _maintenance==null or _npc_observer==null or _agriculture==null or not _agriculture.has_community_board():
+		return
+	var groups: Dictionary={}
+	for id in active:
+		var base:=_npc_forage_base(id)
+		if base==0 or not _maintenance.scout_report_eligible(base,id) or not _npc_farm_ready(id):
+			continue
+		var members: Array=groups.get(base,[])
+		members.append(id)
+		groups[base]=members
+	var bases:=groups.keys()
+	bases.sort()
+	var epoch:=floori(float(clock.day_index()*Clock.TICKS_PER_DAY+clock.tick_of_day())/Maintenance.REPORT_INTERVAL)
+	for base in bases:
+		var members: Array=groups[base]
+		if members.size()<2:
+			continue
+		members.sort()
+		var used: Dictionary={}
+		var count:=members.size()
+		for i in range(count):
+			var first: int=members[(i+epoch)%count]
+			if used.has(first):
+				continue
+			var a: Dictionary=registry.actor_view(first)
+			var attempts:=0
+			# Rotate candidates as well as the starting member so a permanent
+			# nearest neighbor cannot monopolize all successful exchanges.
+			for j in range(count-1):
+				var offset:=1+posmod(j+epoch,count-1)
+				var second: int=members[(i+offset+epoch)%count]
+				if used.has(second):
+					continue
+				var b: Dictionary=registry.actor_view(second)
+				var dist: int=Vector2i(a["pixel"]).distance_squared_to(b["pixel"])
+				if dist>Maintenance.REPORT_REACH*Maintenance.REPORT_REACH or not registry.can_sense(a["pixel"],0,b["pixel"],0,Maintenance.REPORT_REACH):
+					continue
+				attempts+=1
+				if _maintenance.scout_exchange(base,first,second)>0:
+					used[first]=true
+					used[second]=true
+					break
+				if attempts>=Maintenance.REPORT_CONTACT_ATTEMPTS:
+					break
+
 # Ground routines derive their phase from the saved clock and actor ID.
 # Every step still goes through the registry, including gate and wall checks.
 func _shelter_routine(id: int, pixel: Vector2i, chunk: Vector2i) -> void:

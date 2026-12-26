@@ -1,5 +1,12 @@
 # Shelter 0.5.0 DEV — H07c candidata e H07d aceite
 
+## Reconciliação R7d — 26/12/2026
+
+A candidata incorpora a main `4768788bc4fd37267205273da5f04438f0de0305` (PR #140, R7d homologada fisicamente em 22/12), mantendo a ancestralidade da candidata `18616cea090b68970e09420d33b1d02ec69be234`. O merge de três arquivos compartilhados preserva a otimização e os relatos autônomos; agora a CI exige 16 suítes comunitárias, incluindo `test_scout_reports.gd`. O formato Shelter final é schema 29; preservar também a migração de saves R7c/schema 28. O teste histórico de metadados 0.4.0 agora valida seu contrato fixo; a árvore real é verificada pelo teste 0.5.0 e pelo gate de tag exata.
+
+Living World PR #139 permanece em sua própria branch, sem seus commits na candidata. Nenhum tag ou release foi publicado. Os resultados H07c abaixo são históricos: não transferir aprovação para o novo merge. A homologação final deve incluir comunicação entre NPCs (relatos de fonte/perigo, barreiras, pausa e persistência F5/F9), além das verificações anteriores. Confira o SHA do artefato do run exato; no evento pull_request ele pode ser o SHA de merge de teste e não o head. A publicação exige novamente CI, identidade do build final, aceite físico, licenças e assinatura do manifesto da execução da tag. O aceite Windows gráfico permanece experimental conforme OZ-D22.
+
+
 Data: 21/12/2026. Base: R7c homologada na PR #137, revisão de documentação `886de5da189a75514e26bfdcd5e418a5baff6bcd`. O proprietário autorizou continuar desenvolvimento e testes automatizados sem aguardar teste físico a cada revisão, com arte/teclas provisórias permitidas. Não é aprovação de release, integração de nova PR ou licenças. A v0.4.0 publicada permanece intocada.
 
 ## Escopo fechado para a candidata DEV

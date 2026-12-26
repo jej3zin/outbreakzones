@@ -738,14 +738,14 @@ jobs:
           grep -Fx 'OZ_SHELTER_VISIBILITY_BROADPHASE_PASS' "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-shelter-visibility-broadphase.log"; then exit 1; fi
 
-      - name: Shelter community NPC physiology, autonomy, memory and expeditions (15 required suites)
+      - name: Shelter community NPC physiology, autonomy, memory and expeditions and reports (16 required suites)
         shell: bash
         run: |
           set -euo pipefail
           root="$(mktemp -d "$RUNNER_TEMP/oz-community.XXXXXXXX")"
           export XDG_DATA_HOME="$root/data" XDG_CONFIG_HOME="$root/config" XDG_CACHE_HOME="$root/cache"
           mkdir -p "$XDG_DATA_HOME" "$XDG_CONFIG_HOME" "$XDG_CACHE_HOME"
-          suites=(physiology npc_observer npc_checkpoint npc_foraging npc_rest npc_defense npc_injuries auto_farm auto_repair_policy auto_repair_behavior auto_supply auto_resident scout_memory scout_memory_index expedition)
+          suites=(physiology npc_observer npc_checkpoint npc_foraging npc_rest npc_defense npc_injuries auto_farm auto_repair_policy auto_repair_behavior auto_supply auto_resident scout_memory scout_memory_index expedition scout_reports)
           for suite in "${suites[@]}"; do
             test -s "OzGame/tests/test_$suite.gd"
             log="$RUNNER_TEMP/oz-community-$suite.log"
@@ -753,4 +753,4 @@ jobs:
             grep -Eq '^[[:alnum:] ]+: [1-9][0-9]* checks, 0 failures$' "$log"
             if grep -E 'SCRIPT ERROR:|^ERROR:' "$log"; then exit 1; fi
           done
-          echo 'OZ_COMMUNITY_REGRESSION_PASS 15/15'
+          echo 'OZ_COMMUNITY_REGRESSION_PASS 16/16'
