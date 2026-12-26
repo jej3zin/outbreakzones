@@ -144,13 +144,25 @@ func _ready() -> void:
 	_combat_feedback = CombatFeedback.new()
 	_combat_feedback.name = "CombatFeedback"
 	add_child(_combat_feedback)
-	if OS.get_cmdline_user_args().has("--oz-shelter") and not _enable_shelter():
+	var from_menu := get_tree().has_meta("oz_menu_request")
+	if (from_menu or OS.get_cmdline_user_args().has("--oz-shelter")) and not _enable_shelter():
 		_fail_preview()
 		return
 	if OS.get_cmdline_user_args().has("--oz-survival") and not _enable_survival():
 		_fail_preview()
 		return
 	_enable_industrial_hud()
+	if from_menu:
+		var request: Dictionary = get_tree().get_meta("oz_menu_request")
+		get_tree().remove_meta("oz_menu_request")
+		if not request.is_empty():
+			if not restore_play_state(request["state"]):
+				get_tree().set_meta("oz_menu_error", "Save incompatível. Nenhum dado foi alterado.")
+				get_tree().remove_meta("oz_menu_session")
+				set_physics_process(false)
+				get_tree().call_deferred("change_scene_to_file", "res://scenes/main_menu.tscn")
+				return
+			_save_notice.text = "Shelter carregado: geração %d" % request["generation"]
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 	for arg in OS.get_cmdline_user_args():
@@ -554,7 +566,7 @@ func _enable_industrial_hud() -> void:
 	_industrial_hud.present_notice("F1 diagnóstico • F5 salvar • F9 carregar")
 	# Normal interactive preview only; windowed CLI option and benchmarks retain their behavior.
 	var engine_args := OS.get_cmdline_args()
-	if DisplayServer.get_name() != "headless" and not ("--windowed" in engine_args or "-w" in engine_args):
+	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in engine_args or "-w" in engine_args):
 		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
 
 func _present_industrial_hud(player: Dictionary, status: Dictionary) -> void:

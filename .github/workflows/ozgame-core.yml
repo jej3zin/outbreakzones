@@ -750,3 +750,10 @@ jobs:
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_industrial_hud_integration.gd -- --oz-shelter --oz-hud-test 2>&1 | tee "$RUNNER_TEMP/oz-hud-integration.log"
           grep -Fx 'OZ_INDUSTRIAL_HUD_INTEGRATION: 10/10 PASS' "$RUNNER_TEMP/oz-hud-integration.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-hud.log" "$RUNNER_TEMP/oz-hud-integration.log"; then exit 1; fi
+
+      - name: Main menu native actions and checkpoint safety
+        shell: bash
+        run: |
+          set -euo pipefail
+          export GODOT_BIN="$(command -v Godot_v4.7.2-stable_linux.x86_64)"
+          bash scripts/accept_main_menu_linux.sh
