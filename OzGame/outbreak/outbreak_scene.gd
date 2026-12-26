@@ -83,6 +83,10 @@ var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
+const IndustrialHUD = preload("res://presentation/industrial_hud.gd")
+var _industrial_hud: IndustrialHUD
+var _hud_debug := false
+var _hud_last_notice := ""
 var _display_counter: int = 0
 var _attack_pending: bool = false
 var _attack_directional: bool = false
@@ -146,6 +150,7 @@ func _ready() -> void:
 	if OS.get_cmdline_user_args().has("--oz-survival") and not _enable_survival():
 		_fail_preview()
 		return
+	_enable_industrial_hud()
 	_refresh_preview()
 	print("OZ_OUTBREAK_READY")
 	for arg in OS.get_cmdline_user_args():
@@ -375,6 +380,11 @@ func restore_play_state(state: Dictionary) -> bool:
 func _unhandled_key_input(event: InputEvent) -> void:
 	if _benchmark or _shelter_perf:
 		return
+	if _industrial_hud != null and event is InputEventKey and event.pressed and not event.echo and event.physical_keycode == KEY_F1:
+		_hud_debug = not _hud_debug
+		_refresh_preview()
+		get_viewport().set_input_as_handled()
+		return
 	if _escort != null and event is InputEventKey and event.pressed and not event.echo and not _player_dead and not _survival_sleeping:
 		var key: int = event.physical_keycode
 		if key == KEY_F2 or (_escort.panel and key in GROUP_KEYS):
@@ -524,6 +534,47 @@ func _refresh_preview() -> void:
 					_outbreak_label.position.y = 85
 				_outbreak_label.text = _outbreak_label.text.replace("NPCs:", "F6 Comunidade | NPCs:")
 			_outbreak_label.reset_size()
+		_present_industrial_hud(player,s)
+
+func _enable_industrial_hud() -> void:
+	if _survival == null or _benchmark:
+		return
+	var args := OS.get_cmdline_user_args()
+	if DisplayServer.get_name() == "headless" and "--oz-hud-test" not in args:
+		return
+	if "--oz-legacy-hud" in args or "--oz-shelter-perf" in args:
+		return
+	for arg in args:
+		if arg.begins_with("--oz-survival-save-fixture=") or arg.begins_with("--oz-outbreak-save-fixture="):
+			return
+	_industrial_hud = IndustrialHUD.new()
+	_industrial_hud.name = "IndustrialHUD"
+	get_node("HUD").add_child(_industrial_hud)
+	_hud_last_notice = _save_notice.text
+	_industrial_hud.present_notice("F1 diagnóstico • F5 salvar • F9 carregar")
+	# Normal interactive preview only; windowed CLI option and benchmarks retain their behavior.
+	var engine_args := OS.get_cmdline_args()
+	if DisplayServer.get_name() != "headless" and not ("--windowed" in engine_args or "-w" in engine_args):
+		DisplayServer.window_set_mode(DisplayServer.WINDOW_MODE_FULLSCREEN)
+
+func _present_industrial_hud(player: Dictionary, status: Dictionary) -> void:
+	if _industrial_hud == null:
+		return
+	var context_panel: bool = _escort != null and (_community_open or _escort.contact != 0 or _escort.panel) and not _player_dead
+	var legacy := _hud_debug or context_panel
+	_industrial_hud.visible = not legacy
+	_status.visible = _hud_debug and not context_panel
+	_location.visible = legacy
+	_outbreak_label.visible = legacy
+	_save_notice.visible = legacy
+	if legacy:
+		return
+	var weather: int = Climate.Weather.RAIN if _rain_preview else int(_climate["weather"])
+	var weather_text: String = Climate.weather_name(weather) + (" [DEV]" if _rain_preview else "")
+	_industrial_hud.present(IndustrialHUD.compose(
+		Calendar.label_at(_clock.day_index()), _clock.time_text(), weather_text,
+		int(_climate["temperature_c"]), int(player["health"]), status,
+		Foods.IDS if _shelter != null else [], _survival_sleeping, _player_dead))
 
 func _enable_survival() -> bool:
 	if _benchmark or _survival != null or _simulation.clock == null:
@@ -825,6 +876,9 @@ func _shelter_command(key: int, cell: Vector3i) -> bool:
 
 # Cursor is presentation only; the queued command revalidates all authority.
 func _process(_delta: float) -> void:
+	if _industrial_hud != null and _save_notice.text != _hud_last_notice:
+		_hud_last_notice = _save_notice.text
+		_industrial_hud.present_notice(_hud_last_notice, _player_dead)
 	if _shelter_cursor == null:
 		return
 	var pixel := get_global_mouse_position()
