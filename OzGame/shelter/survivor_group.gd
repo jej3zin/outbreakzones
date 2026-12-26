@@ -168,21 +168,35 @@ func advance(actors: RefCounted,bases: RefCounted,farm: RefCounted,site: RefCoun
 		rally.clear()
 		notice = "Reagrupamento concluído. Use 2 para seguir."
 
-func summary(actors: RefCounted, defenses: Dictionary = {}, simulation: RefCounted = null) -> String:
-	var lines := PackedStringArray(["GRUPO   %d/%d     Líder • você     F2 fechar" % [members.size(),LIMIT],
-		"2 Seguir   3 Aguardar   4 Voltar à base   6 Reagrupar"])
+# Read-only shared projection for both the native panel and F1 diagnostic.
+func presentation_view(actors: RefCounted, defenses: Dictionary = {}, simulation: RefCounted = null) -> Dictionary:
+	var rows: Array[Dictionary] = []
 	for id in members:
 		var a: Dictionary = actors.actor_view(id)
+		if a.is_empty():
+			continue
 		var label: String = "defendendo" if defenses.has(id) and a.get("state") == Registry.State.FLEE else members[id].status
-		if not can_hear(actors,id):
+		var separated := not can_hear(actors,id)
+		if separated:
 			label = "separado • " + label
-		var care := " • proteger" if a["health"] <= VULNERABLE else ""
+		var care := "proteger" if a["health"] <= VULNERABLE else ""
+		var bleeding := 0
 		if simulation != null:
 			var wound: Dictionary = simulation.npc_injury_view(id)
-			if wound.get("bleeding",0)>0:
-				care += " S%d"%wound["bleeding"]
+			bleeding = int(wound.get("bleeding",0))
 			if simulation.npc_medical_actions().has(id):
 				label = "tratando"
-		lines.append("#%d   Vida %d%s   |   %s   |   %s" % [id,a["health"],care,label,replies.get(id,"")])
+		rows.append({"id":id,"health":a["health"],"care":care,"bleeding":bleeding,"status":label,"separated":separated,"reply":replies.get(id,"")})
+	return {"mode":"group","members":rows,"limit":LIMIT,"notice":notice}
+
+func summary(actors: RefCounted, defenses: Dictionary = {}, simulation: RefCounted = null) -> String:
+	var view := presentation_view(actors,defenses,simulation)
+	var lines := PackedStringArray(["GRUPO   %d/%d     Líder • você     F2 fechar" % [members.size(),LIMIT],
+		"2 Seguir   3 Aguardar   4 Voltar à base   6 Reagrupar"])
+	for row in view.members:
+		var care := " • "+str(row.care) if not str(row.care).is_empty() else ""
+		if row.bleeding>0:
+			care += " S%d"%row.bleeding
+		lines.append("#%d   Vida %d%s   |   %s   |   %s" % [row.id,row.health,care,row.status,row.reply])
 	lines.append(notice)
 	return "\n".join(lines)

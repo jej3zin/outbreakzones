@@ -38,7 +38,7 @@ func _run() -> void:
 	check(hud.visible and not scene.get_node("HUD/OutbreakStatus").visible,"F1 restores")
 	scene._community_open = true
 	scene._refresh_preview()
-	check(not hud.visible and scene.get_node("HUD/OutbreakStatus").visible,"community remains accessible")
+	check(not hud.visible and not scene.get_node("HUD/OutbreakStatus").visible and scene.get_node("HUD/SocialContextHUD").visible,"native community remains accessible")
 	scene._community_open = false
 	scene._refresh_preview()
 	check(hud.visible,"exit community restores HUD")

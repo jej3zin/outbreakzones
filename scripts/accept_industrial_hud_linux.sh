@@ -25,6 +25,9 @@ run hud.log --script res://tests/test_industrial_hud.gd
 grep -Fx 'OZ_INDUSTRIAL_HUD: 18/18 PASS' "$RUN/logs/hud.log"
 run integration.log --script res://tests/test_industrial_hud_integration.gd -- --oz-shelter --oz-hud-test
 grep -Fx 'OZ_INDUSTRIAL_HUD_INTEGRATION: 10/10 PASS' "$RUN/logs/integration.log"
+export XDG_DATA_HOME="$RUN/social-data" XDG_CONFIG_HOME="$RUN/social-config" XDG_CACHE_HOME="$RUN/social-cache"
+run social.log --script res://tests/test_social_context.gd -- --oz-shelter --oz-hud-test --oz-pause-test
+grep -Fx 'OZ_SOCIAL_CONTEXT: 38/38 PASS' "$RUN/logs/social.log"
 echo "Logs: $RUN/logs"
 if [[ "${1:-}" == "--play" ]]; then
   "$GODOT_BIN" --path "$ROOT/OzGame" res://outbreak/outbreak.tscn -- --oz-shelter

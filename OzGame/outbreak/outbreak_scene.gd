@@ -93,6 +93,8 @@ var _inventory_panel: CanvasLayer
 const PauseMenu = preload("res://presentation/pause_menu.gd")
 var _pause_menu: CanvasLayer
 const IndustrialHUD = preload("res://presentation/industrial_hud.gd")
+const SocialContextHUD = preload("res://presentation/social_context_hud.gd")
+var _social_context: SocialContextHUD
 var _industrial_hud: IndustrialHUD
 var _hud_debug := false
 var _hud_last_notice := ""
@@ -577,6 +579,7 @@ func _handle_save_action(action: String) -> void:
 			_save_notice.text = "Carga recusada: " + ("schema de partida inválido" if result["status"] == "ok" else result["status"])
 
 func _refresh_preview() -> void:
+	var context_view: Dictionary = {}
 	var registry = _simulation.registry
 	var visible_ids: Array[int] = []
 	var center := Terrain.chunk_at(_player.global_position)
@@ -646,15 +649,24 @@ func _refresh_preview() -> void:
 				_outbreak_label.position.y = 6
 				if _escort.panel:
 					_outbreak_label.text = _escort.summary(registry,_simulation.npc_defenses(),_simulation)
+					if _social_context != null and not _hud_debug:
+						context_view = _escort.presentation_view(registry,_simulation.npc_defenses(),_simulation)
+				elif talking:
+					_outbreak_label.text = _talk_text()
+					if _social_context != null and not _hud_debug:
+						context_view = _talk_projection()
 				else:
-					_outbreak_label.text = _talk_text() if talking else _community_text()
+					var projection := _community_projection()
+					_outbreak_label.text = projection.legacy
+					if _social_context != null and not _hud_debug:
+						context_view = projection
 			elif not _shelter_perf:
 				if _outbreak_label.has_theme_stylebox_override("normal"):
 					_outbreak_label.remove_theme_stylebox_override("normal")
 					_outbreak_label.position.y = 85
 				_outbreak_label.text = _outbreak_label.text.replace("NPCs:", "F6 Comunidade | NPCs:")
 			_outbreak_label.reset_size()
-		_present_industrial_hud(player,s)
+		_present_industrial_hud(player,s,context_view)
 
 func _enable_industrial_hud() -> void:
 	if _survival == null or _benchmark:
@@ -670,6 +682,10 @@ func _enable_industrial_hud() -> void:
 	_industrial_hud = IndustrialHUD.new()
 	_industrial_hud.name = "IndustrialHUD"
 	get_node("HUD").add_child(_industrial_hud)
+	if _shelter != null:
+		_social_context = SocialContextHUD.new()
+		_social_context.name = "SocialContextHUD"
+		get_node("HUD").add_child(_social_context)
 	_hud_last_notice = _save_notice.text
 	_industrial_hud.present_notice("Tab inventário • F3 diário • F4 mapa")
 	# Normal interactive preview only; windowed CLI option and benchmarks retain their behavior.
@@ -680,17 +696,22 @@ func _enable_industrial_hud() -> void:
 func refresh_interface_settings() -> void:
 	_refresh_preview()
 
-func _present_industrial_hud(player: Dictionary, status: Dictionary) -> void:
+func _present_industrial_hud(player: Dictionary, status: Dictionary, context_view: Dictionary = {}) -> void:
 	if _industrial_hud == null:
 		return
 	var context_panel: bool = _escort != null and (_community_open or _escort.contact != 0 or _escort.panel) and not _player_dead
-	var legacy := _hud_debug or context_panel
-	_industrial_hud.visible = not legacy and SettingsPolicy.hud_enabled(get_tree())
+	var native_context := context_panel and not _hud_debug and _social_context != null and not context_view.is_empty()
+	var legacy := _hud_debug or (context_panel and not native_context)
+	if _social_context != null:
+		_social_context.present(context_view if native_context else {})
+	if native_context:
+		_community_result.hide()
+	_industrial_hud.visible = not context_panel and not legacy and SettingsPolicy.hud_enabled(get_tree())
 	_status.visible = _hud_debug and not context_panel
 	_location.visible = legacy
 	_outbreak_label.visible = legacy
 	_save_notice.visible = legacy
-	if legacy:
+	if legacy or native_context:
 		return
 	var weather: int = Climate.Weather.RAIN if _rain_preview else int(_climate["weather"])
 	var weather_text: String = Climate.weather_name(weather) + (" [DEV]" if _rain_preview else "")
@@ -1322,9 +1343,16 @@ func _refresh_territory(panel: bool) -> void:
 		queue_redraw()
 
 func _community_text() -> String:
+	return _community_projection().legacy
+
+func _community_projection() -> Dictionary:
 	var base: int = _bases.base_at(_player_base_cell())
 	var here := _player_base_cell()
 	var lines := PackedStringArray(["COMUNIDADE    F6 fechar    F7 selecionar    F8 vincular    Del desvincular"])
+	var left: Array = []
+	var right: Array = []
+	var notice := _community_result.text if Time.get_ticks_msec() < _result_until else ""
+	var notice_color: Color = _community_result.modulate
 	lines.append("Vida %d   Posição (%d, %d)   7 escolher   8 depositar   9 retirar" % [_simulation.registry.entity(1)["health"],here.x,here.y])
 	var pack: Dictionary = _survival.status_view()["pack"]["counts"]
 	var item := STOCK_ITEMS[_stock_index]
@@ -1334,16 +1362,24 @@ func _community_text() -> String:
 		lines.append("B criar 8×4 centrada aqui • Shift+B ampliar depois")
 		var preview := BaseRegistry.centered(Vector2i(here.x,here.y),Vector2i(16,16))
 		lines.append("Previsão 16×16   X %d a %d   Y %d a %d" % [preview.position.x,preview.end.x-1,preview.position.y,preview.end.y-1])
-		return "\n".join(lines)
+		left.append({"title":"TERRITÓRIO","rows":["Vida %d • posição (%d, %d)" % [_simulation.registry.entity(1)["health"],here.x,here.y],"Sem acesso a uma base.",lines[3],lines[4]]})
+		left.append({"title":"CARGA SELECIONADA","rows":[selected,"7 escolher • 8 depositar • 9 retirar"]})
+		right.append({"title":"MEMBROS","rows":["Entre em uma base própria ou pressione B para criar.","F7 selecionar • F8 vincular","Del desvincular"]})
+		return {"mode":"community","legacy":"\n".join(lines),"left":left,"right":right,"notice":notice,"notice_color":notice_color}
 	var stock: Dictionary = _maintenance.stock_view(base)["counts"]
 	lines.append(selected + "   |   Base #%d • %d" % [base,stock.get(item,0)])
+	left.append({"title":"ESTOQUE • BASE #%d" % base,"rows":[STOCK_LABELS[_stock_index],"Mochila %d   |   Base %d" % [pack.get(item,0),stock.get(item,0)],"7 escolher • 8 depositar • 9 retirar"]})
 	lines.append("F4 %s | F12 reparos %s | F3 coleta %s | Cargas %d" % [_maintenance.autonomy_status(base),"ON" if _maintenance.worker_repair_enabled(base) else "OFF","ON" if _maintenance.supply_enabled(base,item) else "OFF",_maintenance.supply_in_transit(base)])
+	left.append({"title":"AUTONOMIA","rows":["F4 "+_maintenance.autonomy_status(base),"F12 reparos: "+("ON" if _maintenance.worker_repair_enabled(base) else "OFF"),"F3 coleta: "+("ON" if _maintenance.supply_enabled(base,item) else "OFF"),"Cargas em trânsito: %d" % _maintenance.supply_in_transit(base)]})
 	var bounds: Rect2i = _bases.base_view(base)["bounds"]
 	var hint := "Shift+B ampliar para 16×16" if bounds.size != Vector2i(16,16) else "Área máxima"
 	lines.append("%d×%d   X %d a %d   Y %d a %d   |   %s" % [bounds.size.x,bounds.size.y,bounds.position.x,bounds.end.x-1,bounds.position.y,bounds.end.y-1,hint])
+	var territory_rows := ["Vida %d • posição (%d, %d)" % [_simulation.registry.entity(1)["health"],here.x,here.y],lines[-1]]
 	if bounds.size != Vector2i(16,16):
 		var future := BaseRegistry.expansion(bounds)
 		lines.append("Após expansão   X %d a %d   Y %d a %d" % [future.position.x,future.end.x-1,future.position.y,future.end.y-1])
+		territory_rows.append(lines[-1])
+	left.push_front({"title":"TERRITÓRIO","rows":territory_rows})
 	var seed: String = Crops.SEED_IDS[_crop_index]
 	var cursor := (get_global_mouse_position()/Terrain.TILE_SIZE).floor()
 	var valid: bool = _agriculture._worker_target(base,Vector3i(int(cursor.x),int(cursor.y),_floor))
@@ -1354,6 +1390,8 @@ func _community_text() -> String:
 	var authorized: Dictionary = _agriculture.auto_cell_view(Vector3i(int(cursor.x),int(cursor.y),_floor))
 	lines.append("F10 plantar (%d, %d) • %s | Backspace cancelar" % [cursor.x,cursor.y,reason])
 	lines.append("F11 cultivo automático: %s | %d/%d células" % ["marcado" if not authorized.is_empty() else "livre",_agriculture.auto_cell_count(base),_agriculture.MAX_PER_BASE])
+	right.append({"title":"CULTIVO","rows":[lines[-3],lines[-2],lines[-1]]})
+	var worker_rows: Array = []
 	var board: RefCounted = _agriculture.planting_orders() if _agriculture.has_community_board() else null
 	var bound: bool = board != null and board.member_base(_worker) == base
 	if _worker == 0:
@@ -1362,6 +1400,7 @@ func _community_text() -> String:
 		var state := "VINCULADO" if bound else "SEM VÍNCULO LOCAL"
 		var actor: Dictionary = _simulation.registry.actor_view(_worker)
 		if not actor.is_empty():
+			worker_rows.append("Vida %d/100" % actor["health"])
 			var pos := (Vector2(actor["pixel"])/Terrain.TILE_SIZE).floor()
 			state += "   (%d, %d)" % [pos.x,pos.y]
 			if actor["floor"] != 0 or not bounds.has_point(Vector2i(pos)):
@@ -1392,11 +1431,26 @@ func _community_text() -> String:
 		if not cargo.is_empty():
 			state += " | Carga: "+STOCK_LABELS[STOCK_ITEMS.find(cargo["item"])]
 		lines.append("Civil #%d   •   %s" % [_worker,state])
+	worker_rows.append(lines[-1])
 	if bound:
 		var row: Dictionary = board.latest(_worker)
 		if not row.is_empty():
 			lines.append("Ordem #%d   %s (%d, %d)   •   %s" % [row["id"],Crops.definition(row["seed"])["label"],row["cell"].x,row["cell"].y,ORDER_TEXT[row["state"]]])
-	return "\n".join(lines)
+			worker_rows.append(lines[-1])
+	right.append({"title":"CIVIL SELECIONADO","rows":worker_rows})
+	return {"mode":"community","legacy":"\n".join(lines),"left":left,"right":right,"notice":notice,"notice_color":notice_color}
+
+func _talk_projection() -> Dictionary:
+	var id: int = _escort.contact
+	var actor: Dictionary = _simulation.registry.actor_view(id)
+	if actor.is_empty():
+		return {}
+	var enrolled: bool = _escort.members.has(id)
+	var bleeding: int = _simulation.npc_injury_view(id).get("bleeding",0)
+	return {"mode":"talk","id":id,"health":actor["health"],"care":"Sangramento %d"%bleeding if bleeding>0 else "",
+		"status":_escort.members[id].status if enrolled else "Ainda não acompanha você",
+		"actions":["2  Siga-me","3  Aguarde aqui","4  Volte à base","5  Dispensar"] if enrolled else ["1  Convidar para acompanhar"],
+		"notice":_escort.notice}
 
 func _talk_command(key: int) -> bool:
 	var ok := true
