@@ -86,3 +86,7 @@ Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com hom
 ## Modos e criação de personagem — adendo de 26/12/2026 (OZ-D07 / OZ-D15)
 
 Status: aprovado pelo proprietário. A criação de personagem é exclusiva do Sandbox. No modo História, por enquanto o jogador controla Kohn Norberg; não há criação de personagem nesse modo. A decisão não impede uma evolução narrativa posterior explicitamente aprovada. Não altera o catálogo de modos de OZ-D15 nem autoriza implementar os modos ainda ausentes. A seleção inicial usa o rótulo visual aprovado "Sobrevivência Livre" para a ponte de teste do Sandbox com Shelter DEV; não significa que todos os modos de sobrevivência independentes estejam implementados.
+
+## Dificuldades do Sandbox — adendo de 26/12/2026 (OZ-D15)
+
+Status: aprovado pelo proprietário. Cinco dificuldades em ordem crescente: **Fácil, Normal, Difícil, Pesadelo e Letal**. Normal é o padrão proposto para a interface, a confirmar se necessário. Configuração é um rascunho nesta etapa da V1.1 Interface; parâmetros de balanceamento, efeitos sobre NPCs/infectados/recursos e persistência são trabalho posterior. Não confundir seleção visual com alteração do mundo Shelter DEV.
