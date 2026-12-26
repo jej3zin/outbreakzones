@@ -82,3 +82,7 @@ Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e 
 ## OZ-D22 — Homologação por plataforma (14/12/2026)
 
 Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com homologação gráfica e funcional em hardware real. Windows continua suportado por builds x86_64 e testes automatizados nativos obrigatórios; sua distribuição deve ser identificada explicitamente como experimental até homologação gráfica. A indisponibilidade de Windows para teste manual não bloqueia o desenvolvimento ou a distribuição experimental, desde que os demais gates sejam satisfeitos. Não dispensar licenças, integridade, assinatura de produção, aceite de release e autorização de merge. A decisão não implica aprovação automática de publicação. Referência: PR #41, R17, comentário 7714774525.
+
+## Modos e criação de personagem — adendo de 26/12/2026 (OZ-D07 / OZ-D15)
+
+Status: aprovado pelo proprietário. A criação de personagem é exclusiva do Sandbox. No modo História, por enquanto o jogador controla Kohn Norberg; não há criação de personagem nesse modo. A decisão não impede uma evolução narrativa posterior explicitamente aprovada. Não altera o catálogo de modos de OZ-D15 nem autoriza implementar os modos ainda ausentes. A seleção inicial usa o rótulo visual aprovado "Sobrevivência Livre" para a ponte de teste do Sandbox com Shelter DEV; não significa que todos os modos de sobrevivência independentes estejam implementados.

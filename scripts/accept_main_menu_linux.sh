@@ -18,7 +18,7 @@ run() {
 }
 run import.log --editor --import --quit
 run menu.log --script res://tests/test_main_menu.gd
-grep -Fx 'OZ_MAIN_MENU: 17/17 PASS' "$RUN/logs/menu.log"
+grep -Fx 'OZ_MAIN_MENU: 26/26 PASS' "$RUN/logs/menu.log"
 # Fresh graphical profile; never reuse the generated test save.
 export XDG_DATA_HOME="$RUN/play-data" XDG_CONFIG_HOME="$RUN/play-config" XDG_CACHE_HOME="$RUN/play-cache"
 if [[ "${1:-}" == "--play" ]]; then
