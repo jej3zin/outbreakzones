@@ -84,6 +84,8 @@ var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
 const SettingsPolicy = preload("res://presentation/settings_policy.gd")
+const MapPanel = preload("res://presentation/map_panel.gd")
+var _map_panel: CanvasLayer
 const InventoryPanel = preload("res://presentation/inventory_panel.gd")
 var _inventory_panel: CanvasLayer
 const PauseMenu = preload("res://presentation/pause_menu.gd")
@@ -201,6 +203,24 @@ func _ready() -> void:
 		_inventory_panel = InventoryPanel.new()
 		_inventory_panel.name = "InventoryPanel"
 		add_child(_inventory_panel)
+		_map_panel = MapPanel.new()
+		_map_panel.name = "MapPanel"
+		add_child(_map_panel)
+
+func map_can_open() -> bool:
+	return inventory_can_open() and (_inventory_panel == null or not _inventory_panel.is_open())
+
+func map_position_view() -> Dictionary:
+	var actor: Dictionary = _simulation.registry.actor_view(_simulation.registry.player_id())
+	if actor.is_empty():
+		return {}
+	var base_position: Variant = null
+	if _bases != null:
+		var base: Dictionary = _bases.base_view(_bases.active_id())
+		if base.get("claimed",false):
+			var bounds: Rect2i = base["bounds"]
+			base_position = Vector2(bounds.position)*Terrain.TILE_SIZE+Vector2(bounds.size)*Terrain.TILE_SIZE/2
+	return {"pixel":Vector2(actor["pixel"]),"floor":int(actor["floor"]),"base":base_position}
 
 func inventory_can_open() -> bool:
 	return _shelter != null and _survival != null and not _benchmark and not _shelter_perf and not _player_dead and not _survival_sleeping and not _clock.is_paused() and not _community_open and _escort != null and not _escort.panel and _escort.contact == 0 and _pending_save_action.is_empty() and _shelter_pending.is_empty() and not _attack_pending
@@ -222,7 +242,7 @@ func inventory_use(id: String) -> bool:
 
 func pause_menu_can_open() -> bool:
 	# Existing context panels retain Esc to close; the next Esc pauses.
-	return _shelter != null and not _benchmark and not _shelter_perf and (_inventory_panel == null or not _inventory_panel.is_open()) and (_escort == null or (not _escort.panel and _escort.contact == 0))
+	return _shelter != null and not _benchmark and not _shelter_perf and (_inventory_panel == null or not _inventory_panel.is_open()) and (_map_panel == null or not _map_panel.is_open()) and (_escort == null or (not _escort.panel and _escort.contact == 0))
 
 func pause_menu_can_save() -> bool:
 	return get_tree().paused and not _player_dead and not _benchmark and not _shelter_perf and _pending_save_action.is_empty() and _shelter_pending.is_empty() and not _attack_pending
@@ -276,6 +296,8 @@ func _physics_process(_delta: float) -> void:
 	if not _simulation.registry.sync_player_position(Vector2i(_player.global_position.round()), _floor):
 		_fail_preview()
 		return
+	if _map_panel != null:
+		_map_panel.track(_player.global_position.round())
 	if not _shelter_pending.is_empty():
 		var command: Dictionary = _shelter_pending.duplicate()
 		_shelter_pending.clear()
@@ -426,6 +448,8 @@ func restore_play_state(state: Dictionary) -> bool:
 		_survival_sleeping = false
 		_player.set_survival_controls(_survival.can_sprint(),false)
 	super.restore_state(world)
+	if _map_panel != null:
+		_map_panel.reset(Vector2(actor["pixel"]))
 	if _shelter != null:
 		_refresh_shelter_projection()
 	_attack_pending = false
@@ -617,7 +641,7 @@ func _enable_industrial_hud() -> void:
 	_industrial_hud.name = "IndustrialHUD"
 	get_node("HUD").add_child(_industrial_hud)
 	_hud_last_notice = _save_notice.text
-	_industrial_hud.present_notice("Tab inventário • F1 diagnóstico • F5/F9 save")
+	_industrial_hud.present_notice("Tab inventário • F4 mapa • F1 diagnóstico")
 	# Normal interactive preview only; windowed CLI option and benchmarks retain their behavior.
 	var engine_args := OS.get_cmdline_args()
 	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in engine_args or "-w" in engine_args):
