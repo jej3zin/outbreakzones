@@ -35,6 +35,10 @@ func _run() -> void:
 	check(hud.presentation_snapshot()["health"]==85,"isolated presentation")
 	hud.present_notice("Save concluído")
 	check(hud.mouse_filter==Control.MOUSE_FILTER_IGNORE,"no input interception")
+	check(hud._typeface.base_font == ThemeDB.fallback_font and hud._typeface.variation_embolden > 0.0,"consistent font weight")
+	check(hud.text_width("100%",hud.fit_text_size("100%",10,29)) <= 29 and hud.text_width("Sangramento",hud.fit_text_size("Sangramento",10,75)) <= 75,"compact texts fit panels")
+	check(hud.text_width("Desarmado",hud.fit_text_size("Desarmado",11,76)) <= 76 and hud.text_width("100/100",hud.fit_text_size("100/100",11,90)) <= 90,"important labels fit")
+	check(hud._typeface.has_char(0x00e7) and hud._typeface.has_char(0x00b0),"Portuguese and temperature glyphs")
 	await process_frame
 	await process_frame
 	var neutral := Hud.compose("Ano 1 | Dia de Ano","00:00","Chuva",3,0,status,[],false,true)

@@ -746,7 +746,7 @@ jobs:
           export XDG_CONFIG_HOME="$RUNNER_TEMP/oz-hud-config"
           export XDG_CACHE_HOME="$RUNNER_TEMP/oz-hud-cache"
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_industrial_hud.gd 2>&1 | tee "$RUNNER_TEMP/oz-hud.log"
-          grep -Fx 'OZ_INDUSTRIAL_HUD: 14/14 PASS' "$RUNNER_TEMP/oz-hud.log"
+          grep -Fx 'OZ_INDUSTRIAL_HUD: 18/18 PASS' "$RUNNER_TEMP/oz-hud.log"
           timeout 90s Godot_v4.7.2-stable_linux.x86_64 --headless --path OzGame --script res://tests/test_industrial_hud_integration.gd -- --oz-shelter --oz-hud-test 2>&1 | tee "$RUNNER_TEMP/oz-hud-integration.log"
           grep -Fx 'OZ_INDUSTRIAL_HUD_INTEGRATION: 10/10 PASS' "$RUNNER_TEMP/oz-hud-integration.log"
           if grep -E 'SCRIPT ERROR:|^ERROR:' "$RUNNER_TEMP/oz-hud.log" "$RUNNER_TEMP/oz-hud-integration.log"; then exit 1; fi

@@ -22,7 +22,7 @@ run() {
 }
 run import.log --editor --import --quit
 run hud.log --script res://tests/test_industrial_hud.gd
-grep -Fx 'OZ_INDUSTRIAL_HUD: 14/14 PASS' "$RUN/logs/hud.log"
+grep -Fx 'OZ_INDUSTRIAL_HUD: 18/18 PASS' "$RUN/logs/hud.log"
 run integration.log --script res://tests/test_industrial_hud_integration.gd -- --oz-shelter --oz-hud-test
 grep -Fx 'OZ_INDUSTRIAL_HUD_INTEGRATION: 10/10 PASS' "$RUN/logs/integration.log"
 echo "Logs: $RUN/logs"

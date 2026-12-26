@@ -16,4 +16,8 @@
 
 `GODOT_BIN=/caminho/godot bash scripts/accept_industrial_hud_linux.sh --play` (dados XDG temporários, sem alterar saves do jogador). Conferir fullscreen 1920×1080, leitura do calendário, coleta G e consumo 1–3, dano e bandagem, F1, F2, F6, E, F5/F9, sono e interface em modo janela. Testar DPI/resoluções e desempenho antes de homologar. A arte é uma referência, não um bitmap colado ao jogo.
 
-Testes headless Godot 4.8 no snapshot recuperado da main `4768788`: contrato 14/14, integração 10/10, importação e smoke Shelter sem erros; 17/17 suítes de regressão C02c R7d passaram. CI usa Godot fixado no workflow. Renderização e fullscreen físicos pendentes; não afirmar paridade visual antes do aceite. Sem merge ou publicação automática.
+Testes headless Godot 4.8 no snapshot recuperado da main `4768788`: contrato 18/18, integração 10/10, importação e smoke Shelter sem erros; 17/17 suítes de regressão C02c R7d passaram. CI usa Godot fixado no workflow. Renderização e fullscreen físicos pendentes; não afirmar paridade visual antes do aceite. Sem merge ou publicação automática.
+
+### Refinamento tipográfico R3.1
+
+Peso sintético moderado da fonte interna do Godot, texto marfim mais claro, sombra de um pixel lógico, algarismos maiores nas áreas críticas e ajuste de tamanho aos espaços disponíveis. Mantém a resolução lógica de 640 × 360, a escala inteira do cenário, a geometria dos painéis e os comandos. A fonte continua sendo rasterizada nessa resolução lógica; não é um HUD nativo 1080p. Validação gráfica pendente.
