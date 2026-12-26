@@ -30,7 +30,7 @@ func _ready() -> void:
 	window.content_scale_mode = Window.CONTENT_SCALE_MODE_CANVAS_ITEMS
 	window.content_scale_aspect = Window.CONTENT_SCALE_ASPECT_KEEP
 	window.content_scale_stretch = Window.CONTENT_SCALE_STRETCH_FRACTIONAL
-	if DisplayServer.get_name() != "headless" and not ("--windowed" in OS.get_cmdline_args() or "-w" in OS.get_cmdline_args()):
+	if DisplayServer.get_name() != "headless" and not get_tree().has_meta("oz_menu_session") and not ("--windowed" in OS.get_cmdline_args() or "-w" in OS.get_cmdline_args()):
 		window.mode = Window.MODE_FULLSCREEN
 	var background := TextureRect.new()
 	_background = background

@@ -83,6 +83,8 @@ var _outbreak_store = OutbreakStore.new(PLAY_DIRECTORY)
 var _simulation = Simulation.new()
 var _markers: Dictionary = {}
 var _outbreak_label: Label
+const PauseMenu = preload("res://presentation/pause_menu.gd")
+var _pause_menu: CanvasLayer
 const IndustrialHUD = preload("res://presentation/industrial_hud.gd")
 var _industrial_hud: IndustrialHUD
 var _hud_debug := false
@@ -188,6 +190,33 @@ func _ready() -> void:
 		add_child(ShelterFrameProbe.new())
 	elif _benchmark:
 		add_child(OutbreakProbe.new())
+	elif _shelter != null and (DisplayServer.get_name() != "headless" or OS.get_cmdline_user_args().has("--oz-pause-test")):
+		_pause_menu = PauseMenu.new()
+		_pause_menu.name = "PauseMenu"
+		add_child(_pause_menu)
+
+func pause_menu_can_open() -> bool:
+	# Existing context panels retain Esc to close; the next Esc pauses.
+	return _shelter != null and not _benchmark and not _shelter_perf and (_escort == null or (not _escort.panel and _escort.contact == 0))
+
+func pause_menu_can_save() -> bool:
+	return get_tree().paused and not _player_dead and not _benchmark and not _shelter_perf and _pending_save_action.is_empty() and _shelter_pending.is_empty() and not _attack_pending
+
+func pause_menu_can_load() -> bool:
+	return get_tree().paused and not _benchmark and not _shelter_perf and _outbreak_store.load_latest().get("status") == "ok"
+
+func pause_menu_checkpoint(action: String) -> String:
+	if not get_tree().paused:
+		return "A partida não está pausada."
+	if action == "save" and not pause_menu_can_save():
+		return "Salvar indisponível."
+	if action == "load" and not pause_menu_can_load():
+		return "Save indisponível."
+	if action not in ["save", "load"]:
+		return "Ação inválida."
+	_handle_save_action(action)
+	_refresh_preview()
+	return _save_notice.text
 
 func _fail_preview() -> void:
 	push_error("Outbreak preview initialization failed")
