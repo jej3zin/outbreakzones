@@ -1,5 +1,11 @@
 # Shelter 0.5.0 DEV — H07c candidata e H07d aceite
 
+## R8 — bloqueio do Launcher (26/12/2026)
+
+Revisão física anterior `a2028d654acc73338eccef7d80e98fd9896cfe5b`: 7/7 funcionais e gate gráfico 3/3 na rodada complementar (1% low 46,803 / 46,915 / 46,799 FPS, nenhum stall ≥100 ms). Primeira rodada reprovada segue no histórico. Recuperação física FAIL: o PCK isolado permaneceu corrompido; save íntegro, sessão limpa, nenhuma preparação/histórico observados. Launcher não respondeu à etapa de verificação. Causa física não estabelecida.
+
+R8 elimina a espera pelo mutex nos callbacks síncronos da interface e de fechamento; mantém exclusão de operações, recusa fechar durante trabalho ativo, clona a referência ao estado antes do worker, registra `diagnose_begin/ok/failed` e `repair_begin/ok/failed`, mostra espera/atividade e aviso de demora sem liberar o gate nem cancelar a transação. Não altera algoritmo de reparo, inventário, SHA-256, saves ou código de jogo. Teste novo verifica aquisição não bloqueante sob contenção. Build nativo e CI Linux/Windows obrigatórios; aguardar nova homologação gráfica focada, correlacionar eventos e confirmar a restauração do PCK, histórico, integridade do save e demais slots. A evidência anterior não é aceite automático de artefato novo; revisar a identidade da exportação e revalidar os gates da revisão final. Nenhum merge/tag/release autorizado.
+
 ## Reconciliação R7d — 26/12/2026
 
 A candidata incorpora a main `4768788bc4fd37267205273da5f04438f0de0305` (PR #140, R7d homologada fisicamente em 22/12), mantendo a ancestralidade da candidata `18616cea090b68970e09420d33b1d02ec69be234`. O merge de três arquivos compartilhados preserva a otimização e os relatos autônomos; agora a CI exige 16 suítes comunitárias, incluindo `test_scout_reports.gd`. O formato Shelter final é schema 29; preservar também a migração de saves R7c/schema 28. O teste histórico de metadados 0.4.0 agora valida seu contrato fixo; a árvore real é verificada pelo teste 0.5.0 e pelo gate de tag exata.

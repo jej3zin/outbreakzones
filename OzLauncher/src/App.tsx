@@ -22,6 +22,8 @@ export default function App() {
   const [confirmed, setConfirmed] = useState(false);
   const [repairMessage, setRepairMessage] = useState("");
   const [busy, setBusy] = useState(false);
+  const [working, setWorking] = useState("");
+  const [slow, setSlow] = useState(false);
   const [confirmStop, setConfirmStop] = useState<string | null>(null);
   const gate = useRef(false);
   const alive = useRef(false);
@@ -37,7 +39,11 @@ export default function App() {
       setDiagnosis("");
       setError("");
       setBusy(true);
+      setSlow(false);
+      const operation = command === "diagnose_installation" ? "Verificando arquivos…" : command === "repair_shelter" ? "Reparando Shelter DEV…" : "Processando solicitação…";
+      setWorking(pending.current ? "Aguardando consulta anterior…" : operation);
       await pending.current;
+      if (alive.current) setWorking(operation);
     } else if (gate.current || interactiveGate.current) {
       return;
     }
@@ -69,7 +75,7 @@ export default function App() {
         gate.current = false;
         if (interactive) {
           interactiveGate.current = false;
-          if (alive.current) setBusy(false);
+          if (alive.current) { setBusy(false); setWorking(""); setSlow(false); }
         }
       }
     })();
@@ -84,6 +90,12 @@ export default function App() {
     const timer = window.setInterval(() => { void request("game_status"); }, 750);
     return () => { alive.current = false; window.clearInterval(timer); };
   }, []);
+
+  useEffect(() => {
+    if (!busy) return;
+    const timer = window.setTimeout(() => setSlow(true), 10000);
+    return () => window.clearTimeout(timer);
+  }, [busy]);
 
   const active = status?.phase === "running" || status?.phase === "stopping";
   const canStart = status?.phase === "available" || status?.phase === "exited";
@@ -117,6 +129,7 @@ export default function App() {
           {status?.phase === "recovery_required" && <p>Uma sessão anterior não foi encerrada de forma confirmada. O início está bloqueado. Consulte o guia de recuperação; não encerre processos por PID.</p>}
           {status?.diagnostics_warning && <p role="alert">{status.diagnostics_warning}</p>}
         </div>
+        {busy && <p role="status">{working}{slow ? " Ainda aguardando o Launcher; não reinicie ou force o encerramento durante o reparo." : ""}</p>}
         {diagnosis && <p role="status">{diagnosis}</p>}
         {error && <p role="alert" className="error">{error} <button className="secondary" onClick={() => setError("")}>Dispensar</button></p>}
         <div className="actions">
