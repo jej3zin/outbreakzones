@@ -27,6 +27,10 @@ grep -Fx 'OZ_PAUSE_MENU: 21/21 PASS' "$RUN/logs/pause.log"
 export XDG_DATA_HOME="$RUN/settings-data" XDG_CONFIG_HOME="$RUN/settings-config" XDG_CACHE_HOME="$RUN/settings-cache"
 run settings.log --script res://tests/test_settings.gd
 grep -Fx 'OZ_SETTINGS: 22/22 PASS' "$RUN/logs/settings.log"
+# Inventory tests use another clean profile.
+export XDG_DATA_HOME="$RUN/inventory-data" XDG_CONFIG_HOME="$RUN/inventory-config" XDG_CACHE_HOME="$RUN/inventory-cache"
+run inventory.log --script res://tests/test_inventory_panel.gd -- --oz-shelter --oz-pause-test
+grep -Fx 'OZ_INVENTORY: 30/30 PASS' "$RUN/logs/inventory.log"
 # Fresh graphical profile; never reuse the generated test save.
 export XDG_DATA_HOME="$RUN/play-data" XDG_CONFIG_HOME="$RUN/play-config" XDG_CACHE_HOME="$RUN/play-cache"
 if [[ "${1:-}" == "--play" ]]; then
