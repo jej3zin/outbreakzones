@@ -75,13 +75,13 @@ def stage(source, destination, target, revision):
     command = "./OzGame" if target == "linux" else ".\\OzGame.exe"
     prep = "sha256sum -c SHA256SUMS.txt && chmod +x OzGame\n" if target == "linux" else "Verifique SHA256SUMS.txt com ferramenta SHA-256 confiavel.\n"
     (destination / "LEIA-ME.txt").write_text(
-        "Outbreak Zones Shelter DEV H07a - preview de desenvolvimento, nao release 0.5.0.\n"
+        "Outbreak Zones Shelter 0.5.0 DEV - candidata; nao implica publicacao.\n"
         "Extraia em pasta separada e confira a revisao exata do run.\n"
         + prep + f"Executar: {command} -- --oz-outbreak --oz-shelter\n"
         + (f"Alternativa Linux/NVIDIA: {command} --fullscreen --resolution 1920x1080 --disable-vsync --max-fps 60 -- --oz-outbreak --oz-shelter\n" if target == "linux" else "")
         + "OzLauncher: copie os seis arquivos verificados para versions/shelter-dev; preserve os quatro slots anteriores.\n"
-        + "Save independente user://shelter-play/v1 (schema 16). F5 salva, F9 restaura. Nao misture saves de outros modos.\n"
-        + "Nao abra duas instancias no mesmo perfil. Sem instalador, reparo, download ou assinatura de producao.\n"
+        + "Save independente user://shelter-play/v1 (schemas 16-28, conforme o estado). F5 salva, F9 restaura. Nao misture saves de outros modos.\n"
+        + "Nao abra duas instancias no mesmo perfil. Sem instalador ou download automatico. Reparo local via Launcher exige referencia verificada.\n"
         + "Checksums e identidade DEV detectam inconsistencias; nao autenticam o publicador.\n",
         encoding="utf-8", newline="\n",
     )

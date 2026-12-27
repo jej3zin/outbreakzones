@@ -46,3 +46,10 @@ OZ-F01 não bloqueia criação limpa caso os arquivos antigos não sejam recuper
 ## Estado atual (19/12/2026)
 
 A revisão conceitual de 07/12/2026 mantém-se homologada. Foundation, World e Outbreak estão integradas à main. Survival 0.4.0 DEV foi [publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter H01–H06 foi integrado pela PR #119; benchmark Linux RTX 2050 3/3, CI pós-merge 5/5. A distribuição 0.5.0 não está liberada: H07a e H07b estão integrados (cinco modos, diagnóstico e reparo local de Shelter). A #132 integrou o [plantio delegado](docs/SHELTER_COMMUNITY_C01.md) e o acompanhamento individual. Restam a confirmação física do ciclo de plantio, os testes de [grupos](docs/SHELTER_C02.md), empacotamento e homologação da candidata. Consulte [auditoria Shelter e preparação H07](docs/SHELTER_RELEASE_0_5_0.md), [histórico Survival](docs/SURVIVAL_RELEASE_0_4_0.md) e [estado do projeto](docs/PROJECT_STATUS.md). Os critérios de saída acima não foram alterados.
+
+## Atualização factual — candidata 21/12/2026
+
+C02b e R7a–R7b integrados; R7c homologada fisicamente na PR #137 e incluída nesta candidata, sem presumir merge. H07c prepara metadados 0.5.0, distribuição portátil dos cinco modos e verificadores; H07d exige a CI completa, aceite físico do pacote final e benchmark RTX 2050. Consulte [a candidata 0.5.0](docs/SHELTER_RC_0_5_0.md). Não altera critérios de saída nem antecipa Living World.
+
+
+**26/12/2026:** R7d (#140) integrada e homologada fisicamente; candidata #138 reconciliada com main sem Living World (#139). Os gates de pacote, CI, homologação física final e distribuição continuam obrigatórios.

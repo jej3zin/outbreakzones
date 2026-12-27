@@ -5,12 +5,17 @@ on:
     paths:
       - ".github/workflows/**"
       - "scripts/package_release.py"
+      - "scripts/accept_shelter_rc_linux.py"
       - "scripts/test_package_release.py"
       - "scripts/verify_world_version.py"
       - "scripts/verify_outbreak_version.py"
       - "scripts/test_outbreak_version.py"
       - "scripts/verify_survival_version.py"
       - "scripts/test_survival_version.py"
+      - "scripts/verify_shelter_version.py"
+      - "scripts/test_shelter_version.py"
+      - "scripts/stage_shelter_preview.py"
+      - "scripts/test_stage_shelter_preview.py"
       - "scripts/stage_outbreak_preview.py"
       - "OzTools/release-proof/**"
       - "OzGame/**"
@@ -51,12 +56,20 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: OzGame-OUTBREAK-DEV-linux-x86_64-${{ github.sha }}
+          name: OzGame-SHELTER-DEV-linux-x86_64-${{ github.sha }}
           path: inputs/OzGame-linux
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: OzGame-OUTBREAK-DEV-windows-x86_64-${{ github.sha }}
+          name: OzGame-OUTBREAK-DEV-linux-x86_64-${{ github.sha }}
+          path: inputs/OzGame-other-linux
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-SHELTER-DEV-windows-x86_64-${{ github.sha }}
           path: inputs/OzGame-windows
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: OzGame-OUTBREAK-DEV-windows-x86_64-${{ github.sha }}
+          path: inputs/OzGame-other-windows
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: OzLauncher-DEV-ubuntu-24.04-${{ github.sha }}
@@ -66,9 +79,10 @@ jobs:
           name: OzLauncher-DEV-windows-2025-${{ github.sha }}
           path: inputs/OzLauncher-windows
       - run: python3 -m unittest discover -s scripts -p test_package_release.py -v
-      - run: python3 -m unittest discover -s scripts -p test_survival_version.py -v
-      - run: python3 scripts/verify_survival_version.py
-      - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA" --survival
+      - run: python3 -m unittest discover -s scripts -p test_stage_shelter_preview.py -v
+      - run: python3 -m unittest discover -s scripts -p test_shelter_version.py -v
+      - run: python3 scripts/verify_shelter_version.py
+      - run: python3 scripts/package_release.py inputs release-assets "$GITHUB_SHA" --shelter
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
           name: OZ-R5-license-inventory
@@ -113,7 +127,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          test "$GITHUB_REF_NAME" = "v0.4.0"
+          test "$GITHUB_REF_NAME" = "v0.5.0"
           test "$RELEASE_APPROVED" = "$GITHUB_SHA"
           # Separate explicit clearance for licensing, runtime acceptance and signing policy.
           test "$DISTRIBUTION_CLEARANCE" = "$GITHUB_SHA"
@@ -130,7 +144,7 @@ jobs:
           if gh release view "$tag" --repo "$GITHUB_REPOSITORY" --json isDraft,assets > "$RUNNER_TEMP/release.json"; then
             jq -e '.isDraft and (.assets | length == 0)' "$RUNNER_TEMP/release.json"
           else
-            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --notes "Survival 0.4.0 portable DEV packages (four modes). Linux/NVIDIA fallback: --disable-vsync --max-fps 60. Linux: homologated only after explicit owner clearance. Windows: experimental graphical support; native automated validation required. Manual installation; verify signed checksums. Revision: $GITHUB_SHA"
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --notes "Shelter 0.5.0 portable DEV packages (five modes; separate Shelter and other-modes inventories). Linux/NVIDIA fallback: --disable-vsync --max-fps 60. Linux: homologated only after explicit owner clearance. Windows: experimental graphical support; native automated validation required. Manual installation; verify signed checksums. Revision: $GITHUB_SHA"
           fi
           gh release upload "$tag" --repo "$GITHUB_REPOSITORY" ./*
           mkdir "$RUNNER_TEMP/verify-release"

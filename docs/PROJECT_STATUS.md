@@ -1,3 +1,15 @@
+# Estado da candidata Shelter 0.5.0 DEV — 26/12/2026
+
+Reconciliação da PR #138 com main incluindo R7d (#140 integrada e fisicamente homologada). Schema 29, 16 suítes comunitárias obrigatórias na CI, metadados 0.5.0 preservados. Living World #139 permanece isolada. A candidata requer nova CI completa, pacote nativo, aceite físico Linux, benchmark e clearance de distribuição; nenhuma publicação autorizada automaticamente. Consulte [roteiro de aceite](SHELTER_RC_0_5_0.md).
+
+## Registro histórico (21/12/2026)
+
+# Estado da candidata Shelter 0.5.0 DEV — 21/12/2026
+
+A candidata H07c/H07d parte da R7c homologada na PR #137 (886de5da189a75514e26bfdcd5e418a5baff6bcd; revisão física anterior ec10d562f7ff70d2c0e6d109ebad911f1e414d80). Inclui o empacotamento 0.5.0, auditoria de CI comunitária e otimizações sem alterar regras ou schema 28. Ver [matriz de aceite, evidências e rollback](SHELTER_RC_0_5_0.md). Nova CI, homologação do pacote Linux e benchmark de hardware ainda são necessários; não afirma publicação nem bug zero.
+
+## Registro histórico (estado em 20/12/2026)
+
 # Estado do projeto — Shelter DEV (20/12/2026)
 
 H07a e H07b integrados. O merge [#126](https://github.com/jej3zin/outbreakzones/pull/126) preservou os quatro commits de #123–#126. O GitHub marcou as quatro PRs como integradas. A comparação entre a ponta `fbaad900c32822ac7e1600da589b825dc78e2242` e o merge `d5cac8f84f9935d3cf7466b483dfcd64dedecf30` não apresentou diferenças de arquivos.

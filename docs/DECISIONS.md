@@ -82,3 +82,18 @@ Aprovado pelo proprietário: meses de 28 dias, inclusão de Sol, 1 dia neutro e 
 ## OZ-D22 — Homologação por plataforma (14/12/2026)
 
 Status: aprovado pelo proprietário. Linux é a plataforma prioritária, com homologação gráfica e funcional em hardware real. Windows continua suportado por builds x86_64 e testes automatizados nativos obrigatórios; sua distribuição deve ser identificada explicitamente como experimental até homologação gráfica. A indisponibilidade de Windows para teste manual não bloqueia o desenvolvimento ou a distribuição experimental, desde que os demais gates sejam satisfeitos. Não dispensar licenças, integridade, assinatura de produção, aceite de release e autorização de merge. A decisão não implica aprovação automática de publicação. Referência: PR #41, R17, comentário 7714774525.
+
+
+## Registro complementar — OzLauncher (26/12/2026)
+
+**APROVADO:** logo V1.0 de Shiba latindo para a esquerda, recorte parcial do corpo, moldura circular, pixel art PNG RGBA 64 × 64, sem a palavra Launcher. Escopo exclusivo do OzLauncher; ver [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md). Integração técnica sujeita a checks e homologação física.
+
+
+**APROVADO — OzLauncher interface R2 (26/12/2026):** tela inicial simples, wallpaper de entardecer aprovado, título central OUTBREAK ZONES, logo Shiba e botão Jogar vermelho. Sem navegação lateral nem textos removidos no mockup. Ferramentas existentes disponíveis pela engrenagem; estado local real em vez de versões de demonstração. Registro do ícone externo Linux sujeito a homologação. Referência: [OZLAUNCHER_LOGO.md](OZLAUNCHER_LOGO.md).
+
+
+**HOMOLOGAÇÃO R2 / REFINAMENTO R3 (26/12/2026):** proprietário aprovou a interface em captura do próprio Linux e solicitou melhorar a qualidade do emblema e do wallpaper. Usar derivação de alta resolução da arte original para a UI e wallpaper sem perdas; preservar PNG oficial 64 × 64 do sistema, composição e operações. R3 posteriormente aprovada pelo proprietário em 26/12/2026; reconhecimento do ícone no GNOME não confirmado expressamente.
+
+## OzLauncher — publicação conjunta (26/12/2026)
+
+**APROVADO pelo proprietário:** incluir OzLauncher na mesma release que OzGame, inclusive na próxima candidata Shelter. Manter os quatro pacotes portáteis (OzGame e OzLauncher, Linux e Windows x86_64), produzidos a partir da mesma revisão validada e cobertos pelo mesmo inventário assinado. Windows permanece experimental conforme OZ-D22. Não republicar a v0.4.0 nem dispensar gates de CI, licenças e assinatura. A aprovação visual R3 não é autorização de publicação antecipada.

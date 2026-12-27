@@ -196,7 +196,7 @@ impl GameProcess {
         self.checked_installation().map(|(_, revision)| revision)
     }
 
-    fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
+    pub(super) fn log_event(&mut self, event: &str, pid: Option<u32>, code: Option<i32>) {
         if lifecycle::log(&self.data_root, event, pid, code).is_err() {
             self.diagnostics_warning = Some("Não foi possível gravar o log local.".into());
         }
