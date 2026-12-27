@@ -14,7 +14,7 @@ import subprocess
 import tarfile
 import tempfile
 
-from package_release import digest, regular, verify_world
+from package_release import digest, regular, verify_world, NOTICE_BY_PLATFORM, MPL_SOURCE, NOTICE_README
 from stage_shelter_preview import METADATA, verify as verify_shelter
 
 REPO = Path(__file__).resolve().parents[1]
@@ -79,10 +79,18 @@ def extract_exact(archive, dest, names):
 def verify_and_stage(assets, root, revision):
     game = root / "game"
     launcher = root / "launcher-archive"
+    # Historical DEV packages omitted embedded notices. Current packages use an exact extra set.
+    embedded = {NOTICE_BY_PLATFORM["linux"], MPL_SOURCE, NOTICE_README}
+    with tarfile.open(assets / "OzGame-linux-x86_64.tar.gz", "r:gz") as archive:
+        has_notices = bool(embedded & set(archive.getnames()))
+    extras = EXTRA | embedded if has_notices else EXTRA
     extract_exact(assets / "OzGame-linux-x86_64.tar.gz", game,
-                  EXTRA | {f"shelter/{n}" for n in SHELTER} | {f"other-modes/{n}" for n in GAME})
-    extract_exact(assets / "OzLauncher-linux-x86_64.tar.gz", launcher, LAUNCHER | EXTRA)
+                  extras | {f"shelter/{n}" for n in SHELTER} | {f"other-modes/{n}" for n in GAME})
+    extract_exact(assets / "OzLauncher-linux-x86_64.tar.gz", launcher, LAUNCHER | extras)
     for folder in (game, launcher):
+        if has_notices:
+            for name in embedded - {NOTICE_README}:
+                require(digest(folder / name) == digest(assets / name), "Embedded notice mismatch")
         require((folder / "REVISION.txt").read_bytes() == (revision + "\n").encode(),
                 "Archive revision mismatch")
     verify_shelter(game / "shelter", "linux", revision)
