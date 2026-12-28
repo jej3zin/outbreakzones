@@ -437,6 +437,75 @@ func migration_route(origin: int,destination: int,worker: int,returning: bool) -
 			_migration_routes[worker]={"base":target_base,"other":other,"target":point["pixel"],"origin":pixel,"path":route["path"]}
 	return route
 
+# Bounded frontier sectors derived only from the resident's own claim.
+# No foreign center is consulted; all other claims remain obstacles.
+const SOCIAL_SURVEY_MARGIN := 896
+const SOCIAL_SECTOR_OFFSETS := [Vector2i(640,544),Vector2i(768,0),Vector2i(640,-544),Vector2i(0,-768),Vector2i(-640,-544),Vector2i(-768,0),Vector2i(-640,544),Vector2i(0,768)]
+var _survey_routes: Dictionary={}
+
+func social_survey_route(base: int,worker: int,sector: int,returning: bool) -> Dictionary:
+	if not _bases.is_independent(base) or not _repair_member(base,worker) or worker not in _actors.active_ids() or sector<0 or sector>=SOCIAL_SECTOR_OFFSETS.size():
+		return {}
+	var actor: Dictionary=_actors.actor_view(worker)
+	if actor.get("state",-1)!=Registry.State.ROUTINE or actor["floor"]!=0:
+		return {}
+	var territory: Rect2i=_bases.base_view(base)["bounds"]
+	var claim:=RationRoute.bounds_pixels(territory)
+	var target: Vector2i=claim.get_center()+SOCIAL_SECTOR_OFFSETS[sector]
+	if not returning:
+		# Small deterministic adjustment around a generic frontier marker;
+		# a blocked marker never requires stepping into a foreign claim.
+		var marker:=target
+		var found:=false
+		for offset in [Vector2i.ZERO,Vector2i(8,0),Vector2i(-8,0),Vector2i(0,8),Vector2i(0,-8),Vector2i(16,0),Vector2i(-16,0),Vector2i(0,16),Vector2i(0,-16)]:
+			var candidate: Vector2i=marker+offset
+			if Movement.walkable(candidate,0) and not _site.blocked_at(candidate,0) and _bases.base_at(RationRoute.cell(candidate))==0:
+				target=candidate
+				found=true
+				break
+		if not found:
+			return {}
+	if returning:
+		var home:=ration_point(base)
+		if home.is_empty():
+			return {}
+		target=home["pixel"]
+	var region:=_active_region()
+	var limit:=claim.grow(SOCIAL_SURVEY_MARGIN).intersection(region)
+	var pixel: Vector2i=actor["pixel"]
+	if not RationRoute._allowed(pixel,limit,_bases,base) or not RationRoute._allowed(target,limit,_bases,base) or not Movement.walkable(target,0) or _site.blocked_at(target,0):
+		return {}
+	if not returning and (_bases.base_at(RationRoute.cell(target))!=0 or _scout_memory.risky(worker,target,_scout_now())):
+		return {}
+	var reach:=RationRoute.ACCESS if returning else 8
+	if RationRoute._goal(_site,pixel,target,claim,returning,reach,not returning):
+		_survey_routes.erase(worker)
+		return {"status":"access"}
+	var cached: Dictionary=_survey_routes.get(worker,{})
+	if cached.get("base")==base and cached.get("target")==target and cached.get("returning")==returning:
+		var path: Array=cached["path"]
+		if not path.is_empty() and pixel==path[0]:
+			path.pop_front()
+			cached["origin"]=pixel
+		if pixel==cached["origin"] and not path.is_empty():
+			var next: Vector2i=path[0]
+			var delta:=next-pixel
+			if RationRoute._allowed(next,limit,_bases,base) and (not _scout_memory.risky(worker,next,_scout_now()) or (returning and _scout_memory.risky(worker,pixel,_scout_now()))) and _site.can_step(pixel,delta,0):
+				return {"status":"walking","delta":delta}
+	_survey_routes.erase(worker)
+	var route:=RationRoute.next_step(_site,_bases,base,territory,pixel,target,returning,reach,not returning,RationRoute.RETURN_MARGIN,region,0,limit,true)
+	# Near a narrow public corridor the 32px lattice may have no valid
+	# node even though legal 8px steps exist. Refine without granting
+	# any additional territory access.
+	if route.is_empty() and (pixel-target).length_squared()<=128*128:
+		route=RationRoute.next_step(_site,_bases,base,territory,pixel,target,returning,reach,not returning,RationRoute.RETURN_MARGIN,region,0,limit,false)
+	if route.get("status")=="walking":
+		if _scout_memory.risky(worker,pixel+route["delta"],_scout_now()) and (not returning or not _scout_memory.risky(worker,pixel,_scout_now())):
+			return {}
+		if route.has("path"):
+			_survey_routes[worker]={"base":base,"target":target,"returning":returning,"origin":pixel,"path":route["path"]}
+	return route
+
 func consume_worker_ration(base: int,worker: int,item: String) -> bool:
 	if not _forage_actor(base,worker) or not _bases.worker_inside(base,worker):
 		return false

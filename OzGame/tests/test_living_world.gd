@@ -265,7 +265,7 @@ func test_social(scene: Node) -> void:
 	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
 	freeze(scene)
 	var migrated: Dictionary = scene.capture_play_state()
-	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema36 saves a new generation")
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema37 saves a new generation")
 	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
 	sim=scene.simulation()
 	social=sim.social
@@ -320,13 +320,13 @@ func schema29_fixture(state: Dictionary,generation: int) -> PackedByteArray:
 
 func legacy_social_fixture(state: Dictionary,generation: int,schema: int) -> PackedByteArray:
 	var raw := Codec.encode(state,generation)
-	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34,35] else schema29_fixture(state,generation)
+	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34,35,36] else schema29_fixture(state,generation)
 	var body := raw.slice(0,Codec.HEADER)
 	body.encode_s32(4,schema)
 	body.encode_s32(12,nested.size())
 	var offset := Codec.HEADER
 	for row in state["social"]["people"]:
-		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.MIGRATION_PERSON_BYTES if schema==35 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES)))))
+		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.DISCOVERY_PERSON_BYTES if schema==36 else (Codec.MIGRATION_PERSON_BYTES if schema==35 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES))))))
 		offset+=Codec.PERSON_BYTES
 	for row in state["social"]["links"]:
 		body.append_array(raw.slice(offset,offset+(12 if schema==30 else Codec.LINK_BYTES)))
@@ -357,7 +357,7 @@ func test_social_b(scene: Node) -> void:
 	var expected31 := directional.duplicate(true)
 	expected31["schema"]=31
 	for row in expected31["social"]["people"]:
-		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick","community_lead"]:
+		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick","community_lead","survey_phase","survey_sector","survey_tick"]:
 			row.erase(field)
 	check(Codec.decode(raw31,1).get("state")==expected31 and Codec.encode(expected31,1).is_empty(),"legacy31 direction and player trust retained, read-only")
 	check(scene.restore_play_state(expected31),"legacy31 restored")
@@ -374,7 +374,7 @@ func test_social_b(scene: Node) -> void:
 	var expected34:=directional.duplicate(true)
 	expected34["schema"]=34
 	for row in expected34["social"]["people"]:
-		for field in ["known_base","migration_target","migration_tick","community_lead"]:
+		for field in ["known_base","migration_target","migration_tick","community_lead","survey_phase","survey_sector","survey_tick"]:
 			row.erase(field)
 	check(Codec.decode(raw34,1).get("state")==expected34 and Codec.encode(expected34,1).is_empty(),"schema34 membership reads without new migration fields")
 	check(scene.restore_play_state(expected34),"schema34 migrates into new session")
@@ -395,7 +395,7 @@ func test_social_b(scene: Node) -> void:
 	var store := Store.new(legacy_store,Codec)
 	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
 	freeze(scene)
-	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 36 generation")
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 37 generation")
 	sim=scene.simulation()
 	social=sim.social
 	actors=sim.registry
@@ -533,7 +533,7 @@ func test_report_reconciliation(scene: Node) -> void:
 		return
 	check(upkeep.scout_exchange(1,11,10)==0 and upkeep.scout_report_checkpoint()==reports,"reported danger cannot circulate as direct observation")
 	var state: Dictionary=scene.capture_play_state()
-	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema36 nests R7d reports")
+	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema37 nests R7d reports")
 	var raw:=Codec.encode(state,5)
 	check(not raw.is_empty() and Codec.decode(raw,5).get("state")==state,"claims, social data and reports round-trip together")
 	var shelter_raw:=Reports.encode(state["world"],5)
@@ -719,7 +719,7 @@ func test_discovery(scene: Node) -> void:
 	check(social.person(11)["discovered_base"]==0,"reported lead cannot be retransmitted as firsthand")
 	var state: Dictionary=scene.capture_play_state()
 	var raw:=Codec.encode(state,1)
-	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==state,"schema36 preserves provenance")
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==state,"schema37 preserves provenance")
 	var legacy:=legacy_social_fixture(state,1,35)
 	var decoded:=Codec.decode(legacy,1)
 	check(decoded.get("status")=="ok","schema35 byte fixture is readable")
@@ -734,6 +734,87 @@ func test_discovery(scene: Node) -> void:
 	scene.get("_escort").contact=10
 	check(scene._talk_text().contains("Comunidade conhecida: 2 (relato)"),"conversation displays report provenance")
 
+func test_survey(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var social: RefCounted=sim.social
+	var actors: RefCounted=sim.registry
+	var survival: RefCounted=scene.get("_survival")
+	var bases: RefCounted=scene.get("_bases")
+	var board: RefCounted=scene.get("_agriculture").planting_orders()
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	check(social.person(12)["discovered_base"]==0 and social.survey_phase(12)==Social.SURVEY_IDLE,"survey initial ignorance")
+	var initial: Dictionary=scene.capture_play_state()
+	var old36:=Codec.decode(legacy_social_fixture(initial,1,36),1)
+	var staged36:=Codec.restore(old36.get("state",{}))
+	check(not staged36.is_empty() and staged36["simulation"].social.survey_phase(12)==Social.SURVEY_IDLE,"schema36 migration defaults to no expedition")
+	var started:=false
+	var left:=false
+	var found:=false
+	var returned:=false
+	var legal:=true
+	var peak:=0
+	var reloaded:=false
+	var demo_saved:=false
+	for i in range(6000):
+		var before: Vector2i=actors.actor_view(12)["pixel"]
+		if not sim.tick_survival(Vector2i.ZERO,survival,Session.Activity.REST,true,false,false):
+			check(false,"live scheduler survey tick")
+			break
+		var after: Vector2i=actors.actor_view(12)["pixel"]
+		var phase: int=social.survey_phase(12)
+		if phase!=Social.SURVEY_IDLE:
+			started=true
+			peak=maxi(peak,absi(after.x-176)+absi(after.y-80))
+			if not bases.worker_inside(1,12):
+				left=true
+			if (after-before).length()>8 or bases.base_at(Vector3i(floori(float(after.x)/32),floori(float(after.y)/32),0)) not in [0,1]:
+				legal=false
+		if started and not demo_saved and "--oz-survey-demo-save" in OS.get_cmdline_user_args():
+			var demo:=Store.new("user://living-world-survey-demo/v1",Codec)
+			check(demo.save(scene.capture_play_state()).get("status")=="ok","isolated survey demo saved")
+			demo_saved=true
+		if left and not reloaded and phase==Social.SURVEY_OUT and peak>300:
+			var in_flight: Dictionary=scene.capture_play_state()
+			var raw:=Codec.encode(in_flight,1)
+			check(not raw.is_empty() and Codec.decode(raw,1).get("state")==in_flight,"survey checkpoint roundtrip midflight")
+			for invalid in ["survey_phase","survey_sector","survey_tick"]:
+				var bad:=in_flight.duplicate(true)
+				for row in bad["social"]["people"]:
+					if row["id"]==12:
+						row[invalid]=999999999999
+				check(Codec.encode(bad,1).is_empty(),"reject invalid "+invalid)
+			check(not sim._social_membership_free(12),"survey blocks concurrent membership change")
+			scene.get("_escort").contact=12
+			sim._npc_social_survey_step(12)
+			check(actors.actor_view(12)["pixel"]==after,"conversation pauses survey")
+			scene.get("_escort").contact=0
+			check(scene._maintenance.social_survey_route(1,12,99,false).is_empty(),"reject invalid frontier sector")
+			check(scene.restore_play_state(in_flight),"reload in-flight survey")
+			freeze(scene)
+			sim=scene.simulation()
+			social=sim.social
+			actors=sim.registry
+			survival=scene.get("_survival")
+			bases=scene.get("_bases")
+			board=scene.get("_agriculture").planting_orders()
+			check(social.survey_phase(12)==Social.SURVEY_OUT and actors.actor_view(12)["pixel"]==after,"exact survey position and phase restored")
+			reloaded=true
+		if social.person(12)["discovered_base"]==2:
+			found=true
+		if started and phase==Social.SURVEY_IDLE and bases.worker_inside(1,12):
+			returned=true
+			break
+		if i%600==0:
+			print("OZ_SURVEY_TRACE ",i," ",phase," ",after," lead ",social.person(12)["discovered_base"]," sector ",social.survey_sector(12)," host ",actors.actor_view(13)["pixel"]," host state ",actors.actor_view(13)["state"])
+	check(started and left,"live scheduler dispatches actual scout")
+	check(legal and board.member_base(12)==1,"bounded walking no foreign territory or affiliation change")
+	check(found,"physical discovery by autonomous survey")
+	check(returned and reloaded,"scout physically returns to original claim after F5/F9-equivalent restore")
+	check(social.person(12)["known_base"]==0 and social.migration_target(12)==0,"discovery not an invitation")
+	print("OZ_SURVEY_RESULT ",started," ",left," ",found," ",returned," PEAK ",peak)
+	
 func test_migration(scene: Node) -> void:
 	var sim: RefCounted=scene.simulation()
 	var actors: RefCounted=sim.registry
@@ -875,6 +956,11 @@ func _run() -> void:
 	if not scene.get("_living_world"):
 		push_error("Run with --oz-outbreak --oz-shelter --oz-living-world")
 		quit(1)
+		return
+	if "--oz-survey-only" in OS.get_cmdline_user_args():
+		test_survey(scene)
+		print("OZ_SURVEY_CHECKS ",checks," FAIL ",fails)
+		quit(0 if fails==0 else 1)
 		return
 	if "--oz-discovery-only" in OS.get_cmdline_user_args():
 		test_discovery(scene)
@@ -1037,6 +1123,12 @@ func _run() -> void:
 	freeze(discovery_scene)
 	test_discovery(discovery_scene)
 	discovery_scene.queue_free()
+	await process_frame
+	var survey_scene=Preview.instantiate()
+	root.add_child(survey_scene)
+	freeze(survey_scene)
+	test_survey(survey_scene)
+	survey_scene.queue_free()
 	await process_frame
 	var migration_scene=Preview.instantiate()
 	root.add_child(migration_scene)

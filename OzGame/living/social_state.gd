@@ -24,6 +24,14 @@ const DISCONTENT_LIMIT := 5
 const UNSUPPORTED_LEAVE := 3
 const MEMBERSHIP_COOLDOWN := 3*CONTACT_INTERVAL
 const MIGRATION_TIMEOUT := 6*CONTACT_INTERVAL
+const SURVEY_IDLE := 0
+const SURVEY_OUT := 1
+const SURVEY_WAIT := 2
+const SURVEY_RETURN := 3
+const SURVEY_SECTORS := 8
+const SURVEY_MAX_ACTIVE := 4
+const SURVEY_COOLDOWN := 1800
+const SURVEY_TIMEOUT := 1800
 const SKILLS := ["farming","repair","logistics","medicine"]
 const FIRST_NAMES := ["Rui","Lia","Davi","Nina","Caio","Vera","Ivo","Bia","Leo","Luna","Noel","Eva"]
 const SURNAMES := ["Azevedo","Matos","Lima","Moura","Freitas","Silva","Nunes","Rios"]
@@ -66,7 +74,7 @@ func _default(id: int) -> Dictionary:
 	for skill in range(SKILLS.size()):
 		xp.append(trait_value(id,skill+5)*2)
 	var day: int = _clock.day_index()
-	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0,"community_lead":0}
+	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0,"community_lead":0,"survey_phase":0,"survey_sector":0,"survey_tick":0}
 
 func _sync_people() -> void:
 	# Registry IDs only append within a live runtime; death/transformation
@@ -114,6 +122,7 @@ func person(id: int) -> Dictionary:
 	result["known_base"]=row["known_base"]
 	result["discovered_base"]=absi(row["community_lead"])
 	result["discovery_reported"]=row["community_lead"]<0
+	result["survey_phase"]=row["survey_phase"]
 	result["migration_target"]=abs(int(row["migration_target"]))
 	result["migration_returning"]=row["migration_target"]<0
 	# The fictional calendar, not wall-clock time, advances known age.
@@ -233,6 +242,7 @@ func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable
 		var fear_target := 100 if actor["state"]==Registry.State.FLEE else 0
 		row["fear"]=_approach(row["fear"],fear_target,5)
 		row["stress"]=_approach(row["stress"],maxi(distress,100-int(actor["health"])),3)
+	_prune_surveys()
 	_elect()
 	if safe.is_valid():
 		_observe_communities(observer,safe)
@@ -278,7 +288,7 @@ static func household_id(a: int,b: int) -> int:
 	return 2+mini(a,b)*Registry.MAX_ENTITIES+maxi(a,b)
 
 func _form_household(a: int,b: int) -> void:
-	if migration_target(a)!=0 or migration_target(b)!=0 or _people[a]["household"]!=0 or _people[b]["household"]!=0 or trust(a,b)<HOUSEHOLD_TRUST or trust(b,a)<HOUSEHOLD_TRUST:
+	if migration_target(a)!=0 or migration_target(b)!=0 or survey_phase(a)!=SURVEY_IDLE or survey_phase(b)!=SURVEY_IDLE or _people[a]["household"]!=0 or _people[b]["household"]!=0 or trust(a,b)<HOUSEHOLD_TRUST or trust(b,a)<HOUSEHOLD_TRUST:
 		return
 	var household:=household_id(a,b)
 	_people[a]["household"]=household
@@ -321,6 +331,69 @@ func _group(id: int) -> Array:
 # A single bounded lead: positive = firsthand contact, negative = trusted
 # report. Neither grants admission or authorizes entering foreign territory.
 # Reports are one hop only; no global broadcasts or remote rumor chains.
+# Social surveying stores only a local sector index, a phase and time.
+# No foreign community ID or coordinates are selected as navigation goals.
+func survey_phase(id: int) -> int:
+	return int(_people.get(id,{}).get("survey_phase",SURVEY_IDLE))
+
+func survey_sector(id: int) -> int:
+	return int(_people.get(id,{}).get("survey_sector",0))
+
+func survey_elapsed(id: int) -> int:
+	return _now()-int(_people.get(id,{}).get("survey_tick",0))
+
+func start_survey(id: int,observer: RefCounted,safe: Callable,free_actor: Callable,maintenance: RefCounted) -> bool:
+	if not _people.has(id) or not _alive(id) or survey_phase(id)!=SURVEY_IDLE or migration_target(id)!=0:
+		return false
+	var base: int=_board.member_base(id)
+	var row: Dictionary=_people[id]
+	if not _bases.is_independent(base) or not maintenance.scout_enabled(base) or leader(base)==id or _bases.founding_actor(base)==id or row["household"]!=0 or row["community_lead"]>0 or row["known_base"]!=0 or not _bases.worker_inside(base,id):
+		return false
+	if not _membership_ready(id,observer,safe,free_actor) or (row["survey_tick"]!=0 and survey_elapsed(id)<SURVEY_COOLDOWN):
+		return false
+	var members: Array=_board.members_at(base)
+	if members.size()<3 or not _reserves(maintenance.stock_view(base),members.size()):
+		return false
+	var active:=0
+	for peer in _people:
+		if survey_phase(peer)!=SURVEY_IDLE:
+			if _board.member_base(peer)==base:
+				return false
+			active+=1
+	if active>=SURVEY_MAX_ACTIVE:
+		return false
+	row["survey_phase"]=SURVEY_OUT
+	row["survey_tick"]=_now()
+	return true
+
+func survey_wait(id: int) -> void:
+	if survey_phase(id)==SURVEY_OUT:
+		_people[id]["survey_phase"]=SURVEY_WAIT
+		_people[id]["survey_tick"]=_now()
+
+func survey_return(id: int) -> void:
+	if survey_phase(id) in [SURVEY_OUT,SURVEY_WAIT]:
+		_people[id]["survey_phase"]=SURVEY_RETURN
+		_people[id]["survey_tick"]=_now()
+
+func survey_finish(id: int) -> void:
+	if survey_phase(id)==SURVEY_IDLE:
+		return
+	_people[id]["survey_phase"]=SURVEY_IDLE
+	_people[id]["survey_sector"]=(survey_sector(id)+1)%SURVEY_SECTORS
+	_people[id]["survey_tick"]=_now()
+
+func _prune_surveys() -> void:
+	for id in _people:
+		if survey_phase(id)==SURVEY_IDLE:
+			continue
+		if not _alive(id) or not _bases.is_independent(_board.member_base(id)):
+			survey_finish(id)
+		elif survey_phase(id)==SURVEY_OUT and (survey_elapsed(id)>=SURVEY_TIMEOUT or _people[id]["community_lead"]>0):
+			survey_return(id)
+		elif survey_phase(id)==SURVEY_WAIT and survey_elapsed(id)>=CONTACT_INTERVAL:
+			survey_return(id)
+
 func _share_community_lead(a: int,b: int) -> void:
 	var active: Array = _actors.active_ids()
 	if a not in active or b not in active or not _contact(a,b) or trust(a,b)<LESSON_TRUST or trust(b,a)<LESSON_TRUST:
@@ -561,7 +634,7 @@ func checkpoint() -> Dictionary:
 	return {"tick":_last_tick,"people":people,"links":links,"leaders":leaders}
 
 # Staging only: the caller discards this fresh model on any invalid field.
-func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false,prior_migration: bool = false) -> bool:
+func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false,prior_migration: bool = false,prior_discovery: bool = false) -> bool:
 	if data.size()!=4 or typeof(data.get("tick"))!=TYPE_INT or data["tick"]<0 or data["tick"]>_now() or typeof(data.get("people"))!=TYPE_ARRAY or typeof(data.get("links"))!=TYPE_ARRAY or typeof(data.get("leaders"))!=TYPE_ARRAY:
 		return false
 	var ids: Array = _actors.all_ids()
@@ -570,9 +643,10 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 		return false
 	var people := {}
 	var households := {}
+	var surveying := {}
 	for i in range(ids.size()):
 		var row: Variant = data["people"][i]
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else (13 if prior_migration else 14)))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else (13 if prior_migration else (14 if prior_discovery else 17))))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
 			return false
 		for xp in row["xp"]:
 			if typeof(xp)!=TYPE_INT or xp<0 or xp>MAX_XP:
@@ -617,6 +691,20 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 			people[ids[i]]["community_lead"]=people[ids[i]]["known_base"]
 		elif typeof(row.get("community_lead"))!=TYPE_INT or row["community_lead"] < -2147483647 or row["community_lead"] > 2147483647 or (row["community_lead"]!=0 and not _bases.is_independent(absi(row["community_lead"]))):
 			return false
+		if legacy or prior_directional or prior_membership or prior_migration or prior_discovery:
+			people[ids[i]]["survey_phase"]=0
+			people[ids[i]]["survey_sector"]=0
+			people[ids[i]]["survey_tick"]=0
+		else:
+			if typeof(row.get("survey_phase"))!=TYPE_INT or row["survey_phase"] not in [SURVEY_IDLE,SURVEY_OUT,SURVEY_WAIT,SURVEY_RETURN] or typeof(row.get("survey_sector"))!=TYPE_INT or row["survey_sector"]<0 or row["survey_sector"]>=SURVEY_SECTORS or typeof(row.get("survey_tick"))!=TYPE_INT or row["survey_tick"]<0 or row["survey_tick"]>_now():
+				return false
+			if row["survey_phase"]!=SURVEY_IDLE:
+				var base: int=_board.member_base(ids[i])
+				if not _bases.is_independent(base) or surveying.has(base) or row["migration_target"]!=0 or row["survey_tick"]<=0:
+					return false
+				surveying[base]=true
+				if surveying.size()>SURVEY_MAX_ACTIVE:
+					return false
 		var household: int=people[ids[i]]["household"]
 		if household!=0:
 			var members: Array=households.get(household,[])

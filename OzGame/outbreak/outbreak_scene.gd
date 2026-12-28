@@ -1263,6 +1263,8 @@ func _talk_text() -> String:
 			lines.append("Vínculo familiar: %s • Insatisfação %d/%d" % [str(person["family"]) if person["family"]!=0 else "nenhum",person["discontent"],Social.DISCONTENT_LIMIT])
 			if person["discovered_base"]!=0 and person["discovered_base"]!=base:
 				lines.append("Comunidade conhecida: %d (%s)" % [person["discovered_base"],"relato" if person["discovery_reported"] else "contato direto"])
+			if person["survey_phase"]!=Social.SURVEY_IDLE:
+				lines.append("Expedição social • %s" % ("Retorno" if person["survey_phase"]==Social.SURVEY_RETURN else ("Observação" if person["survey_phase"]==Social.SURVEY_WAIT else "Exploração")))
 			if person["migration_target"]!=0:
 				if person["migration_returning"]:
 					lines.append("Migração • Retorno à comunidade %d" % base)

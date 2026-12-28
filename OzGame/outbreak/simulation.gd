@@ -134,6 +134,8 @@ func _civilian_cycle() -> void:
 				best = distance
 				nearest = other
 		registry.set_threat(id, nearest != 0)
+		if social!=null and social.survey_phase(id) in [Social.SURVEY_OUT,Social.SURVEY_WAIT] and (nearest!=0 or not _npc_expedition_reserve(id,false) or not _maintenance.scout_enabled(_agriculture.planting_orders().member_base(id))):
+			social.survey_return(id)
 		if _maintenance!=null and _agriculture!=null and _agriculture.has_community_board():
 			var member: int=_agriculture.planting_orders().member_base(id)
 			if _maintenance.expedition_phase(member,id)==Maintenance.EXP_OUT and (nearest!=0 or _npc_forage_base(id)==0 or not _npc_expedition_reserve(id,false)):
@@ -157,11 +159,18 @@ func _civilian_cycle() -> void:
 			if social!=null and social.migration_target(id)!=0:
 				_npc_migration_step(id)
 				continue
+			if social!=null and social.survey_phase(id)!=Social.SURVEY_IDLE:
+				if _agriculture.planting_orders().busy(id):
+					social.survey_return(id)
+				_npc_social_survey_step(id)
+				continue
 			if _npc_seek_supply(id,true):
 				continue
 			if _npc_continue_expedition(id):
 				continue
 			if _npc_seek_repair_job(id):
+				continue
+			if _npc_start_social_survey(id):
 				continue
 			if _npc_seek_optional_work(id):
 				continue
@@ -835,11 +844,13 @@ func _social_safe(id: int) -> bool:
 
 # Membership changes may not interrupt a player conversation/escort,
 # delegated task, injury/rest, cargo or a live expedition.
-func _social_membership_free(id: int) -> bool:
+func _social_membership_free(id: int,include_survey: bool = true) -> bool:
 	if _maintenance==null or _agriculture==null or registry.outside_active_region(id):
 		return false
 	var board: RefCounted=_agriculture.planting_orders()
 	if board.busy(id) or (escort!=null and (escort.members.has(id) or escort.contact==id)):
+		return false
+	if include_survey and social!=null and social.survey_phase(id)!=Social.SURVEY_IDLE:
 		return false
 	if not _maintenance.supply_cargo(id).is_empty() or _maintenance.expedition_phase(board.member_base(id),id)!=Maintenance.EXP_IDLE:
 		return false
@@ -886,10 +897,10 @@ func _remote_work_cycle() -> void:
 		if consumed:
 			continue
 		if not categories.is_empty():
-			if social==null or social.migration_target(id)==0:
+			if social==null or (social.migration_target(id)==0 and social.survey_phase(id)==Social.SURVEY_IDLE):
 				_remote_step(id,_maintenance.remote_home_route(base,id))
 			continue
-		if social!=null and social.migration_target(id)!=0:
+		if social!=null and (social.migration_target(id)!=0 or social.survey_phase(id)!=Social.SURVEY_IDLE):
 			continue
 		if not _npc_farm_ready(id):
 			continue
@@ -1157,6 +1168,39 @@ func _npc_expedition_reserve(id: int,departure: bool) -> bool:
 	if departure:
 		return actor["health"]>=90 and v.x<maximum*50/100 and v.y<maximum*50/100 and v.z>=maximum*70/100 and v.w>=maximum*60/100
 	return actor["health"]>80 and v.x<maximum*75/100 and v.y<maximum*75/100 and v.z>maximum*55/100 and v.w>maximum*40/100
+
+# Social exploration is a sampled optional work choice. Urgent repairs,
+# survival, explicit orders, cargo and existing expeditions precede departure.
+func _npc_start_social_survey(id: int) -> bool:
+	if social==null or _maintenance==null or _npc_observer==null or clock.tick_of_day()%Social.CONTACT_INTERVAL!=0 or not _npc_expedition_reserve(id,true):
+		return false
+	if not social.start_survey(id,_npc_observer,_social_safe,_social_membership_free,_maintenance):
+		return false
+	_npc_social_survey_step(id)
+	return true
+
+func _npc_social_survey_step(id: int) -> void:
+	if not _social_membership_free(id,false) or not _social_safe(id):
+		return
+	var phase: int=social.survey_phase(id)
+	if phase==Social.SURVEY_WAIT:
+		_npc_scouting[id]="social_observe"
+		return
+	var base:=_npc_forage_base(id)
+	var returning:=phase==Social.SURVEY_RETURN
+	var route: Dictionary=_maintenance.social_survey_route(base,id,social.survey_sector(id),returning)
+	if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
+		_npc_scouting[id]="social_return" if returning else "social_survey"
+		return
+	if route.get("status")=="access":
+		if returning:
+			social.survey_finish(id)
+		else:
+			social.survey_wait(id)
+		return
+	# Blocked outward paths never force entry. Return or wait for a legal path.
+	if not returning:
+		social.survey_return(id)
 
 func _npc_start_expedition(id: int) -> bool:
 	if _maintenance==null or _npc_observer==null:

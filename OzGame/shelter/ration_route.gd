@@ -45,7 +45,7 @@ static func _migration_path(parent: Dictionary,origin: Vector2i,point: Vector2i,
 			path.append(start+step*j)
 	return {"status":"walking","delta":path[0]-origin,"path":path} if not path.is_empty() else {}
 
-static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,origin: Vector2i,target: Vector2i,inside: bool,reach: int = ACCESS,outside: bool = false,margin: int = FORAGE_MARGIN,region: Rect2i = Rect2i(),other_base: int = 0,travel_limit: Rect2i = Rect2i()) -> Dictionary:
+static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Rect2i,origin: Vector2i,target: Vector2i,inside: bool,reach: int = ACCESS,outside: bool = false,margin: int = FORAGE_MARGIN,region: Rect2i = Rect2i(),other_base: int = 0,travel_limit: Rect2i = Rect2i(),long_range: bool = false) -> Dictionary:
 	var claim := bounds_pixels(territory)
 	if margin not in [FORAGE_MARGIN,EXPEDITION_MARGIN,RETURN_MARGIN]:
 		return {}
@@ -73,8 +73,9 @@ static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Re
 	var closed: Dictionary = {}
 	var nearest := origin
 	var near_h := _heuristic(origin,target,reach)
-	var stride:=Movement.MAX_STEP*4 if other_base!=0 else Movement.MAX_STEP
-	for i in range(MIGRATION_EXPANSIONS if other_base!=0 else MAX_EXPANSIONS):
+	var coarse:=other_base!=0 or long_range
+	var stride:=Movement.MAX_STEP*4 if coarse else Movement.MAX_STEP
+	for i in range(MIGRATION_EXPANSIONS if coarse else MAX_EXPANSIONS):
 		if open.is_empty():
 			break
 		var best: int = 0
@@ -90,11 +91,11 @@ static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Re
 		var point: Vector2i = open[best]
 		open.remove_at(best)
 		closed[point] = true
-		if other_base!=0 and best_h<near_h:
+		if coarse and best_h<near_h:
 			near_h=best_h
 			nearest=point
 		if _goal(site,point,target,claim,inside,reach,outside):
-			if other_base!=0:
+			if coarse:
 				return _migration_path(parent,origin,point,stride)
 			while parent[point] != origin:
 				point = parent[point]
@@ -105,7 +106,7 @@ static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Re
 			var next_cost: int = cost[point]+stride
 			if closed.has(neighbor) or not _allowed(neighbor,limit,bases,base,other_base) or next_cost >= cost.get(neighbor,2147483647):
 				continue
-			if other_base==0:
+			if not coarse:
 				if not site.can_step(point,delta,0):
 					continue
 			else:
@@ -124,6 +125,6 @@ static func next_step(site: RefCounted,bases: RefCounted,base: int,territory: Re
 			parent[neighbor] = point
 	# A distant route may exceed the bounded search. Advance only along
 	# an explored legal path which reduces remaining distance; otherwise wait.
-	if other_base!=0 and nearest!=origin:
+	if coarse and nearest!=origin:
 		return _migration_path(parent,origin,nearest,stride)
 	return {}

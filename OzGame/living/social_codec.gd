@@ -1,13 +1,14 @@
 extends RefCounted
-## Schema 36 adds a bounded firsthand/reported community lead.
-## Previous Living World schemas 29/30/31/32/33/34/35 remain read-only.
+## Schema 37 adds persistent autonomous social surveys.
+## Previous Living World schemas 29/30/31/32/33/34/35/36 remain read-only.
 const Previous = preload("res://living/living_codec.gd")
 const Legacy = preload("res://outbreak/checkpoint_codec.gd")
 const Social = preload("res://living/social_state.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Bases = preload("res://shelter/base_registry.gd")
 const MAGIC := Previous.MAGIC
-const SCHEMA := 36
+const SCHEMA := 37
+const LEGACY_DISCOVERY := 36
 const LEGACY_MIGRATION := 35
 const LEGACY_MEMBERSHIP := 34
 const LEGACY_REPORTS := 33
@@ -16,7 +17,8 @@ const LEGACY_SOCIAL := 30
 const DIRECTORY := Previous.DIRECTORY
 const DIGEST_SIZE := Previous.DIGEST_SIZE
 const HEADER := 36
-const PERSON_BYTES := 76
+const PERSON_BYTES := 92
+const DISCOVERY_PERSON_BYTES := 76
 const MIGRATION_PERSON_BYTES := 72
 const MEMBERSHIP_PERSON_BYTES := 56
 const DIRECTIONAL_PERSON_BYTES := 40
@@ -25,7 +27,7 @@ const LEADER_BYTES := 8
 const MAX_BYTES := HEADER+Previous.MAX_BYTES+Registry.MAX_ENTITIES*PERSON_BYTES+Social.MAX_LINKS*LINK_BYTES+Bases.MAX_BASES*LEADER_BYTES+DIGEST_SIZE
 
 static func _legacy(state: Dictionary) -> Dictionary:
-	return {"schema":Previous.SCHEMA if state.get("schema") in [SCHEMA,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS] else Previous.LEGACY_LIVING,"world":state.get("world"),"independent":state.get("independent")}
+	return {"schema":Previous.SCHEMA if state.get("schema") in [SCHEMA,LEGACY_DISCOVERY,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS] else Previous.LEGACY_LIVING,"world":state.get("world"),"independent":state.get("independent")}
 
 static func wrap(payload: Dictionary,bases: RefCounted,social: RefCounted) -> Dictionary:
 	var state:=Previous.wrap(payload,bases)
@@ -39,13 +41,13 @@ static func restore(state: Dictionary) -> Dictionary:
 	if typeof(state.get("schema"))!=TYPE_INT:
 		return {}
 	var old: bool = state.get("schema") in [Previous.SCHEMA,Previous.LEGACY_LIVING] and state.size()==3
-	if not old and (state.get("schema") not in [SCHEMA,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS,LEGACY_DIRECTIONAL,LEGACY_SOCIAL] or state.size()!=4 or typeof(state.get("social"))!=TYPE_DICTIONARY):
+	if not old and (state.get("schema") not in [SCHEMA,LEGACY_DISCOVERY,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS,LEGACY_DIRECTIONAL,LEGACY_SOCIAL] or state.size()!=4 or typeof(state.get("social"))!=TYPE_DICTIONARY):
 		return {}
 	var session := Previous.restore(state if old else _legacy(state))
 	if session.is_empty():
 		return {}
 	var social := Social.new()
-	if not social.configure(session["clock"],session["registry"],session["bases"],session["agriculture"].planting_orders()) or (not old and not social.restore(state["social"],state["schema"]==LEGACY_SOCIAL,state["schema"] in [LEGACY_DIRECTIONAL,LEGACY_REPORTS],state["schema"]==LEGACY_MEMBERSHIP,state["schema"]==LEGACY_MIGRATION)):
+	if not social.configure(session["clock"],session["registry"],session["bases"],session["agriculture"].planting_orders()) or (not old and not social.restore(state["social"],state["schema"]==LEGACY_SOCIAL,state["schema"] in [LEGACY_DIRECTIONAL,LEGACY_REPORTS],state["schema"]==LEGACY_MEMBERSHIP,state["schema"]==LEGACY_MIGRATION,state["schema"]==LEGACY_DISCOVERY)):
 		return {}
 	if not session["simulation"].attach_social(social):
 		return {}
@@ -78,7 +80,10 @@ static func encode(state: Dictionary,generation: int) -> PackedByteArray:
 		body.encode_s32(offset+12,row["migration_target"])
 		body.encode_s64(offset+16,row["migration_tick"])
 		body.encode_s32(offset+24,row["community_lead"])
-		offset+=28
+		body.encode_s32(offset+28,row["survey_phase"])
+		body.encode_s32(offset+32,row["survey_sector"])
+		body.encode_s64(offset+36,row["survey_tick"])
+		offset+=44
 	for row in s["links"]:
 		for n in [row["a"],row["b"],row["trust"],row["reverse"]]:
 			body.encode_s32(offset,n)
@@ -101,7 +106,7 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	var schema:=body.decode_s32(4)
 	if schema in [Previous.SCHEMA,Previous.LEGACY_LIVING]:
 		return Previous.decode(record,generation)
-	if schema not in [SCHEMA,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS,LEGACY_DIRECTIONAL,LEGACY_SOCIAL]:
+	if schema not in [SCHEMA,LEGACY_DISCOVERY,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS,LEGACY_DIRECTIONAL,LEGACY_SOCIAL]:
 		return {"status":"incompatible"}
 	if body.size()<HEADER:
 		return bad
@@ -111,7 +116,7 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	var leaders:=body.decode_s32(24)
 	if length<12+DIGEST_SIZE or length>Previous.MAX_BYTES or persons<0 or persons>Registry.MAX_ENTITIES or links<0 or links>Social.MAX_LINKS or leaders<0 or leaders>Bases.MAX_BASES:
 		return bad
-	var person_bytes := 28 if schema==LEGACY_SOCIAL else (PERSON_BYTES if schema==SCHEMA else (MIGRATION_PERSON_BYTES if schema==LEGACY_MIGRATION else (MEMBERSHIP_PERSON_BYTES if schema==LEGACY_MEMBERSHIP else DIRECTIONAL_PERSON_BYTES)))
+	var person_bytes := 28 if schema==LEGACY_SOCIAL else (PERSON_BYTES if schema==SCHEMA else (DISCOVERY_PERSON_BYTES if schema==LEGACY_DISCOVERY else (MIGRATION_PERSON_BYTES if schema==LEGACY_MIGRATION else (MEMBERSHIP_PERSON_BYTES if schema==LEGACY_MEMBERSHIP else DIRECTIONAL_PERSON_BYTES))))
 	var link_bytes := 12 if schema==LEGACY_SOCIAL else LINK_BYTES
 	if body.size()!=HEADER+persons*person_bytes+links*link_bytes+leaders*LEADER_BYTES+length:
 		return bad
@@ -126,16 +131,20 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 			social["people"][-1]["player_trust"]=body.decode_s32(offset+28)
 			social["people"][-1]["age_origin_day"]=body.decode_s32(offset+32)
 			social["people"][-1]["age_last_day"]=body.decode_s32(offset+36)
-		if schema in [SCHEMA,LEGACY_MIGRATION,LEGACY_MEMBERSHIP]:
+		if schema in [SCHEMA,LEGACY_DISCOVERY,LEGACY_MIGRATION,LEGACY_MEMBERSHIP]:
 			social["people"][-1]["household"]=body.decode_s32(offset+40)
 			social["people"][-1]["discontent"]=body.decode_s32(offset+44)
 			social["people"][-1]["membership_tick"]=body.decode_s64(offset+48)
-		if schema in [SCHEMA,LEGACY_MIGRATION]:
+		if schema in [SCHEMA,LEGACY_DISCOVERY,LEGACY_MIGRATION]:
 			social["people"][-1]["known_base"]=body.decode_s32(offset+56)
 			social["people"][-1]["migration_target"]=body.decode_s32(offset+60)
 			social["people"][-1]["migration_tick"]=body.decode_s64(offset+64)
-		if schema==SCHEMA:
+		if schema in [SCHEMA,LEGACY_DISCOVERY]:
 			social["people"][-1]["community_lead"]=body.decode_s32(offset+72)
+		if schema==SCHEMA:
+			social["people"][-1]["survey_phase"]=body.decode_s32(offset+76)
+			social["people"][-1]["survey_sector"]=body.decode_s32(offset+80)
+			social["people"][-1]["survey_tick"]=body.decode_s64(offset+84)
 		offset+=person_bytes
 	for i in range(links):
 		social["links"].append({"a":body.decode_s32(offset),"b":body.decode_s32(offset+4),"trust":body.decode_s32(offset+8)})
@@ -146,7 +155,7 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 		social["leaders"].append({"base":body.decode_s32(offset),"leader":body.decode_s32(offset+4)})
 		offset+=LEADER_BYTES
 	var nested:=Previous.decode(body.slice(offset),generation)
-	if nested.get("status")!="ok" or nested["state"].get("schema")!=(Previous.SCHEMA if schema in [SCHEMA,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS] else Previous.LEGACY_LIVING):
+	if nested.get("status")!="ok" or nested["state"].get("schema")!=(Previous.SCHEMA if schema in [SCHEMA,LEGACY_DISCOVERY,LEGACY_MIGRATION,LEGACY_MEMBERSHIP,LEGACY_REPORTS] else Previous.LEGACY_LIVING):
 		return bad
 	var state: Dictionary = nested["state"]
 	state["schema"]=schema

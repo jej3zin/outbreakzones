@@ -64,3 +64,5 @@ A PR draft #139 originalmente sobre a candidata Shelter (#138) contém L01 e L02
 **27/12/2026 — L03c2a:** [migração física de moradores/famílias para comunidades conhecidas](docs/LIVING_WORLD_L03C2.md): convite presencial, ida/retorno automático, aceitação conjunta por contato e reservas, schema 35 com leitura 29–34, teste de mobilidade integrada. Prospecção social de longo alcance, fundadores, migração offscreen, deliberação coletiva e diplomacia permanecem pendentes. CI e homologação física exigidos antes de integração.
 
 **28/12/2026 — L03c2b1:** [descoberta social e relatos confiáveis](docs/LIVING_WORLD_L03C2B1.md): contato físico amostrado, procedência, transmissão limitada e schema 36; 300 verificações locais aprovadas. Prospecção social autônoma de longa distância permanece pendente (L03c2b2). CI e homologação física antes da integração.
+
+**28/12/2026 — L03c2b2:** [expedições sociais autônomas](docs/LIVING_WORLD_L03C2B2.md): setores derivados da origem, deslocamento público real, observação e retorno, schema 37 e 316 testes locais aprovados. CI e homologação física pendentes; visitas dirigidas por relatos e exploração offscreen não implementadas.
