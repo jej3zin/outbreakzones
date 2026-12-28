@@ -1,6 +1,10 @@
 name: OZ Dependency license inventory
 on:
   workflow_call:
+    outputs:
+      inventory_artifact:
+        description: Exact successful license inventory artifact name
+        value: ${{ jobs.inventory.outputs.inventory_artifact }}
   push:
     branches: [main, "foundation/package-audit-r5", "foundation/rc1", "foundation/rc1-license-scope", "foundation/rc1-license-provenance", "foundation/rc2"]
     paths:
@@ -21,6 +25,8 @@ jobs:
   inventory:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+    outputs:
+      inventory_artifact: ${{ steps.inventory_name.outputs.name }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
@@ -66,11 +72,16 @@ jobs:
         run: python3 -m unittest discover -s OzLauncher/scripts -p test_prepare_distribution_review.py -v
       - name: Prepare notice and corresponding source review archives
         run: python3 OzLauncher/scripts/prepare_distribution_review.py --evidence-root "$RUNNER_TEMP" --lock OzLauncher/src-tauri/Cargo.lock --output "$RUNNER_TEMP/oz-distribution-review"
+      - name: Identify inventory artifact for this attempt
+        id: inventory_name
+        if: always()
+        shell: bash
+        run: echo "name=OZ-R5-license-inventory-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" >> "$GITHUB_OUTPUT"
       - name: Upload inventory for review
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: OZ-R5-license-inventory
+          name: ${{ steps.inventory_name.outputs.name }}
           path: |
             ${{ runner.temp }}/oz-license-inventory.json
             ${{ runner.temp }}/oz-license-target-*/
