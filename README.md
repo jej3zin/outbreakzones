@@ -1,7 +1,7 @@
 # Outbreak Zones (OZ)
 
 **Documentação de fundação — revisão 1.0 — 07/12/2026**  
-Estado (21/12/2026, candidata): Foundation, World, Outbreak, Survival e Shelter H01–H07b integradas à main; [Survival v0.4.0 DEV publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter 0.5.0 DEV em preparação [H07c/H07d](docs/SHELTER_RC_0_5_0.md), ainda sem release. Consulte [estado atualizado](docs/PROJECT_STATUS.md).
+Estado (26/12/2026, candidata): Foundation, World, Outbreak, Survival e Shelter H01–H07b integradas à main; [Survival v0.4.0 DEV publicada](https://github.com/jej3zin/outbreakzones/releases/tag/v0.4.0). Shelter R7d integrada à main; Shelter 0.5.0 DEV reconciliada em preparação [H07c/H07d](docs/SHELTER_RC_0_5_0.md), ainda sem release. Consulte [estado atualizado](docs/PROJECT_STATUS.md).
 Idioma de referência: português do Brasil.
 
 Outbreak Zones é um jogo de sobrevivência, exploração, RPG e terror em um mundo pré e pós-apocalíptico zumbi. O jogador pode acompanhar o surgimento da infecção, o colapso da sociedade e a reconstrução de comunidades independentes. A apresentação é 2D com profundidade, em top-down 3/4 e pixel art de 64 × 64 pixels. O mundo é persistente e evolui independentemente do jogador.

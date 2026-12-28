@@ -48,8 +48,8 @@ class PackageTests(unittest.TestCase):
             names = sorted([exe, "OzGame.pck", "DEV-REVISION.txt", "LEIA-ME.txt"])
             (folder / "SHA256SUMS.txt").write_text("".join(f"{package.digest(folder / name)}  {name}\n" for name in names), encoding="ascii")
 
-    def run_pack(self, revision=REV, world=False, outbreak=False, survival=False, shelter=False):
-        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else []) + (["--outbreak"] if outbreak else []) + (["--survival"] if survival else []) + (["--shelter"] if shelter else [])):
+    def run_pack(self, revision=REV, world=False, outbreak=False, survival=False, shelter=False, notice_dir=None):
+        with patch.object(sys, "argv", ["package_release", str(self.inputs), str(self.out), revision] + (["--world"] if world else []) + (["--outbreak"] if outbreak else []) + (["--survival"] if survival else []) + (["--shelter"] if shelter else []) + (["--notice-dir", str(notice_dir)] if notice_dir else [])):
             package.main()
 
     def test_four_archives_and_checksums(self):
@@ -199,6 +199,47 @@ class PackageTests(unittest.TestCase):
         for line in (self.out / "SHA256SUMS.txt").read_text().splitlines():
             sha, name = line.split("  ", 1)
             self.assertEqual(package.digest(self.out / name), sha)
+
+    def test_standalone_notice_archives_and_acceptance(self):
+        self.shelter_inputs()
+        evidence = self.root / "notices"
+        evidence.mkdir()
+        for name in package.NOTICE_BY_PLATFORM.values():
+            with zipfile.ZipFile(evidence / name, "w") as z:
+                for item in ("rust/packages.json", "npm-godot/report.json",
+                             "npm-godot/Godot-LICENSE.txt", "npm-godot/Godot-COPYRIGHT.txt"):
+                    z.writestr(item, "fixture")
+        with zipfile.ZipFile(evidence / package.MPL_SOURCE, "w") as z:
+            z.writestr("SOURCE-INDEX.json", "fixture")
+            z.writestr("selectors-0.41.0.crate", "fixture")
+        self.run_pack(shelter=True, notice_dir=evidence)
+        for platform, extension in (("linux", ".tar.gz"), ("windows", ".zip")):
+            for app in ("OzGame", "OzLauncher"):
+                p = self.out / f"{app}-{platform}-x86_64{extension}"
+                with (tarfile.open(p) if platform == "linux" else zipfile.ZipFile(p)) as z:
+                    read = (lambda n: z.extractfile(n).read()) if platform == "linux" else z.read
+                    for name in (package.NOTICE_BY_PLATFORM[platform], package.MPL_SOURCE):
+                        self.assertEqual(read(name), (evidence / name).read_bytes())
+                    self.assertIn(b"Mozilla", read(package.NOTICE_README).replace(b"mozilla", b"Mozilla"))
+                    self.assertIn(package.NOTICE_README.encode(), read("INSTALL.txt"))
+        for p in evidence.iterdir():
+            (self.out / p.name).write_bytes(p.read_bytes())
+        root = self.root / "with-notices"
+        root.mkdir()
+        accept.verify_and_stage(self.out, root, REV)
+        (self.out / package.MPL_SOURCE).write_bytes(b"mismatch")
+        root = self.root / "bad-notices"
+        root.mkdir()
+        with self.assertRaisesRegex(ValueError, "Embedded notice mismatch"):
+            accept.verify_and_stage(self.out, root, REV)
+
+    def test_missing_notice_file_fails_before_output(self):
+        self.shelter_inputs()
+        evidence = self.root / "missing-notices"
+        evidence.mkdir()
+        with self.assertRaises((ValueError, FileNotFoundError)):
+            self.run_pack(shelter=True, notice_dir=evidence)
+        self.assertFalse(self.out.exists())
 
     def test_shelter_acceptance_stages_five_independent_slots(self):
         self.shelter_inputs()

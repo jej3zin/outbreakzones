@@ -1,14 +1,14 @@
 extends RefCounted
-## Schema 31: extends schema 30 social rows with directional trust and
-## per-NPC trust toward the player and calendar age anchors. Both previous binary formats remain readable.
-## Only a new immutable generation writes schema 31.
+## Schema 33 preserves directional trust and age anchors over Shelter R7d.
+## Living World schemas 29, 30 and 31 remain read-only; new generations write 33.
 const Previous = preload("res://living/living_codec.gd")
 const Legacy = preload("res://outbreak/checkpoint_codec.gd")
 const Social = preload("res://living/social_state.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Bases = preload("res://shelter/base_registry.gd")
 const MAGIC := Previous.MAGIC
-const SCHEMA := 31
+const SCHEMA := 33
+const LEGACY_DIRECTIONAL := 31
 const LEGACY_SOCIAL := 30
 const DIRECTORY := Previous.DIRECTORY
 const DIGEST_SIZE := Previous.DIGEST_SIZE
@@ -19,7 +19,7 @@ const LEADER_BYTES := 8
 const MAX_BYTES := HEADER+Previous.MAX_BYTES+Registry.MAX_ENTITIES*PERSON_BYTES+Social.MAX_LINKS*LINK_BYTES+Bases.MAX_BASES*LEADER_BYTES+DIGEST_SIZE
 
 static func _legacy(state: Dictionary) -> Dictionary:
-	return {"schema":Previous.SCHEMA,"world":state.get("world"),"independent":state.get("independent")}
+	return {"schema":Previous.SCHEMA if state.get("schema")==SCHEMA else Previous.LEGACY_LIVING,"world":state.get("world"),"independent":state.get("independent")}
 
 static func wrap(payload: Dictionary,bases: RefCounted,social: RefCounted) -> Dictionary:
 	var state:=Previous.wrap(payload,bases)
@@ -32,8 +32,8 @@ static func wrap(payload: Dictionary,bases: RefCounted,social: RefCounted) -> Di
 static func restore(state: Dictionary) -> Dictionary:
 	if typeof(state.get("schema"))!=TYPE_INT:
 		return {}
-	var old: bool = state.get("schema")==Previous.SCHEMA and state.size()==3
-	if not old and (state.get("schema") not in [SCHEMA,LEGACY_SOCIAL] or state.size()!=4 or typeof(state.get("social"))!=TYPE_DICTIONARY):
+	var old: bool = state.get("schema") in [Previous.SCHEMA,Previous.LEGACY_LIVING] and state.size()==3
+	if not old and (state.get("schema") not in [SCHEMA,LEGACY_DIRECTIONAL,LEGACY_SOCIAL] or state.size()!=4 or typeof(state.get("social"))!=TYPE_DICTIONARY):
 		return {}
 	var session := Previous.restore(state if old else _legacy(state))
 	if session.is_empty():
@@ -87,9 +87,9 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	if body.decode_s32(0)!=MAGIC or body.decode_s32(8)!=generation or Legacy.digest(body)!=record.slice(body.size()):
 		return bad
 	var schema:=body.decode_s32(4)
-	if schema==Previous.SCHEMA:
+	if schema in [Previous.SCHEMA,Previous.LEGACY_LIVING]:
 		return Previous.decode(record,generation)
-	if schema not in [SCHEMA,LEGACY_SOCIAL]:
+	if schema not in [SCHEMA,LEGACY_DIRECTIONAL,LEGACY_SOCIAL]:
 		return {"status":"incompatible"}
 	if body.size()<HEADER:
 		return bad
@@ -110,21 +110,21 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 		for j in range(Social.SKILLS.size()):
 			xp.append(body.decode_s32(offset+12+j*4))
 		social["people"].append({"id":body.decode_s32(offset),"fear":body.decode_s32(offset+4),"stress":body.decode_s32(offset+8),"xp":xp})
-		if schema==SCHEMA:
+		if schema!=LEGACY_SOCIAL:
 			social["people"][-1]["player_trust"]=body.decode_s32(offset+28)
 			social["people"][-1]["age_origin_day"]=body.decode_s32(offset+32)
 			social["people"][-1]["age_last_day"]=body.decode_s32(offset+36)
 		offset+=person_bytes
 	for i in range(links):
 		social["links"].append({"a":body.decode_s32(offset),"b":body.decode_s32(offset+4),"trust":body.decode_s32(offset+8)})
-		if schema==SCHEMA:
+		if schema!=LEGACY_SOCIAL:
 			social["links"][-1]["reverse"]=body.decode_s32(offset+12)
 		offset+=link_bytes
 	for i in range(leaders):
 		social["leaders"].append({"base":body.decode_s32(offset),"leader":body.decode_s32(offset+4)})
 		offset+=LEADER_BYTES
 	var nested:=Previous.decode(body.slice(offset),generation)
-	if nested.get("status")!="ok":
+	if nested.get("status")!="ok" or nested["state"].get("schema")!=(Previous.SCHEMA if schema==SCHEMA else Previous.LEGACY_LIVING):
 		return bad
 	var state: Dictionary = nested["state"]
 	state["schema"]=schema

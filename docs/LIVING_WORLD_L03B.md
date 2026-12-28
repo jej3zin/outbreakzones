@@ -1,5 +1,7 @@
 # Living World 0.6.0 DEV — L03b, confiança, aprendizado e idade
 
+> **Atualização L03b-R (27/12/2026):** o contrato histórico abaixo antecede a 0.5.0 final. A [reconciliação](LIVING_WORLD_RECONCILIATION.md) usa 32/33 e lê os antigos 29/30/31 sem sobrescrever; preserva R7d e o diretório isolado.
+
 21/12/2026. Pai GitHub `ef0e21d84576af88bde5ba2e784f57668f3b5e9c`, árvore `9b64d0f3d5ab2727b4e19f06afb64db304aef0e8`, CI oficial 4.7.2 aprovada (run 50923137673). PR #139 draft, empilhada sobre Shelter #138 (`18616cea090b68970e09420d33b1d02ec69be234`). Este é um incremento DEV, não uma candidata de distribuição.
 
 ## Contrato funcional

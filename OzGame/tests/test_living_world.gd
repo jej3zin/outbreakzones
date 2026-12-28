@@ -5,6 +5,7 @@ const LegacyLiving = preload("res://living/living_codec.gd")
 const Social = preload("res://living/social_state.gd")
 const Digest = preload("res://outbreak/checkpoint_codec.gd")
 const Previous = preload("res://shelter/expedition_codec.gd")
+const Reports = preload("res://shelter/scout_report_codec.gd")
 const Store = preload("res://outbreak/checkpoint_store.gd")
 const Session = preload("res://survival/session.gd")
 const P = preload("res://survival/physiology.gd")
@@ -211,7 +212,7 @@ func test_social(scene: Node) -> void:
 	var social: RefCounted = sim.social
 	var board: RefCounted = scene.get("_agriculture").planting_orders()
 	var start: Dictionary = scene.capture_play_state()
-	check(start["schema"]==31 and start["social"]["people"].size()==14 and social.person(1).is_empty(),"one social record per NPC, no duplicate player")
+	check(start["schema"]==Codec.SCHEMA and start["social"]["people"].size()==14 and social.person(1).is_empty(),"one social record per NPC, no duplicate player")
 	check(social.person(10)["family"]==social.person(11)["family"] and social.person(10)["family"]!=social.person(13)["family"] and social.trust(10,11)==60 and social.trust(10,13)==0,"household history without global relationship")
 	check(social.person(10)["caution"]!=social.person(11)["caution"] and social.person(10)["age"]>=18 and social.person(10)["name"]!="","deterministic distinct identities")
 	check(social.leader(1)==10 and social.leader(2)==13,"founders initially lead")
@@ -227,7 +228,7 @@ func test_social(scene: Node) -> void:
 			"foreign_link": bad["social"]["links"][0]["a"]=1
 			"self_link": bad["social"]["links"][0]["a"]=bad["social"]["links"][0]["b"]
 			"foreign_leader": bad["social"]["leaders"][0]["leader"]=13
-			"bad_type": bad["schema"]=31.0
+			"bad_type": bad["schema"]=float(Codec.SCHEMA)
 			"reverse_limit": bad["social"]["links"][0]["reverse"]=101
 			"player_trust_limit": bad["social"]["people"][0]["player_trust"]=-1
 			"player_trust_type": bad["social"]["people"][0]["player_trust"]=0.0
@@ -239,7 +240,7 @@ func test_social(scene: Node) -> void:
 					bad["social"]["links"].append({"a":2,"b":id,"trust":1,"reverse":1})
 		check(Codec.encode(bad,1).is_empty() and not scene.restore_play_state(bad) and scene.capture_play_state()==start,"reject social "+kind+" atomically")
 	var legacy := {"schema":29,"world":start["world"],"independent":start["independent"]}
-	var raw := LegacyLiving.encode(legacy,1)
+	var raw := schema29_fixture(legacy,1)
 	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==legacy,"legacy 29 decoded without rewrite")
 	var new_raw:=Codec.encode(start,1)
 	check(LegacyLiving.decode(new_raw,1).get("status")=="incompatible","legacy reader cannot silently downgrade social state")
@@ -249,13 +250,17 @@ func test_social(scene: Node) -> void:
 	check(Codec.decode(oversized,1).get("status")=="corrupt","bounded binary link count despite valid digest")
 	var path := "user://living-social-migration-test"
 	var old_store := Store.new(path,LegacyLiving)
-	check(old_store.save(legacy).get("status")=="ok","legacy generation written")
+	DirAccess.make_dir_recursive_absolute(path)
+	var legacy_file := FileAccess.open(path+"/outbreak-00000001.ozsave",FileAccess.WRITE)
+	legacy_file.store_buffer(raw)
+	legacy_file.close()
+	check(old_store.load_latest().get("status")=="ok" and LegacyLiving.encode(legacy,1).is_empty(),"legacy generation readable but never written by new codec")
 	var before := FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))
 	var new_store := Store.new(path,Codec)
 	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
 	freeze(scene)
 	var migrated: Dictionary = scene.capture_play_state()
-	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema31 saves a new generation")
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema33 saves a new generation")
 	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
 	sim=scene.simulation()
 	social=sim.social
@@ -290,22 +295,44 @@ func test_social(scene: Node) -> void:
 	freeze(scene)
 	check(scene.simulation().social.leader(1)==leader and scene.capture_play_state()==saved,"exact continuation of successor and emotions")
 
-# Build an old fixed-row binary from a valid 31 fixture, independently of
-# the reader. The cross-version executable check also uses the real 30 writer.
-func schema30_fixture(state: Dictionary,generation: int) -> PackedByteArray:
-	var raw := Codec.encode(state,generation)
-	var body := raw.slice(0,Codec.HEADER)
-	body.encode_s32(4,30)
-	var offset := Codec.HEADER
-	for row in state["social"]["people"]:
-		body.append_array(raw.slice(offset,offset+28))
-		offset+=Codec.PERSON_BYTES
-	for row in state["social"]["links"]:
-		body.append_array(raw.slice(offset,offset+12))
-		offset+=Codec.LINK_BYTES
-	body.append_array(raw.slice(offset,raw.size()-Codec.DIGEST_SIZE))
+# Format fixtures independently build retired wrappers from the old layouts.
+func schema29_fixture(state: Dictionary,generation: int) -> PackedByteArray:
+	var payload := Previous.encode(state["world"],generation)
+	if payload.is_empty():
+		return PackedByteArray()
+	var body := PackedByteArray()
+	body.resize(20+8*state["independent"].size())
+	for i in range(5):
+		body.encode_s32(4*i,[Previous.MAGIC,29,generation,payload.size(),state["independent"].size()][i])
+	var offset := 20
+	for row in state["independent"]:
+		body.encode_s32(offset,row["base"])
+		body.encode_s32(offset+4,row["founder"])
+		offset+=8
+	body.append_array(payload)
 	body.append_array(Digest.digest(body))
 	return body
+
+func legacy_social_fixture(state: Dictionary,generation: int,schema: int) -> PackedByteArray:
+	var raw := Codec.encode(state,generation)
+	var nested := schema29_fixture(state,generation)
+	var body := raw.slice(0,Codec.HEADER)
+	body.encode_s32(4,schema)
+	body.encode_s32(12,nested.size())
+	var offset := Codec.HEADER
+	for row in state["social"]["people"]:
+		body.append_array(raw.slice(offset,offset+(28 if schema==30 else Codec.PERSON_BYTES)))
+		offset+=Codec.PERSON_BYTES
+	for row in state["social"]["links"]:
+		body.append_array(raw.slice(offset,offset+(12 if schema==30 else Codec.LINK_BYTES)))
+		offset+=Codec.LINK_BYTES
+	body.append_array(raw.slice(offset,offset+Codec.LEADER_BYTES*state["social"]["leaders"].size()))
+	body.append_array(nested)
+	body.append_array(Digest.digest(body))
+	return body
+
+func schema30_fixture(state: Dictionary,generation: int) -> PackedByteArray:
+	return legacy_social_fixture(state,generation,30)
 
 func row_xp(social: RefCounted,id: int,skill: int) -> int:
 	for row in social.checkpoint()["people"]:
@@ -318,6 +345,18 @@ func test_social_b(scene: Node) -> void:
 	var social: RefCounted = sim.social
 	var actors: RefCounted = sim.registry
 	var initial: Dictionary = scene.capture_play_state()
+	var directional := initial.duplicate(true)
+	directional["social"]["people"][0]["player_trust"]=37
+	directional["social"]["links"][0]["reverse"]=23
+	var raw31 := legacy_social_fixture(directional,1,31)
+	var expected31 := directional.duplicate(true)
+	expected31["schema"]=31
+	check(Codec.decode(raw31,1).get("state")==expected31 and Codec.encode(expected31,1).is_empty(),"legacy31 direction and player trust retained, read-only")
+	check(scene.restore_play_state(expected31),"legacy31 restored")
+	freeze(scene)
+	check(scene.capture_play_state()==directional,"legacy31 exact current state")
+	check(scene.restore_play_state(initial),"restore initial social fixture")
+	freeze(scene)
 	var old_bytes := schema30_fixture(initial,1)
 	var old: Dictionary = Codec.decode(old_bytes,1)
 	check(old.get("status")=="ok" and old["state"]["schema"]==30 and not old["state"]["social"]["people"][0].has("player_trust"),"read legacy30 layout without reinterpretation")
@@ -330,7 +369,7 @@ func test_social_b(scene: Node) -> void:
 	var store := Store.new(legacy_store,Codec)
 	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
 	freeze(scene)
-	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 31 generation")
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 33 generation")
 	sim=scene.simulation()
 	social=sim.social
 	actors=sim.registry
@@ -449,6 +488,40 @@ func test_specialization(scene: Node,remote: bool) -> void:
 	if not remote:
 		sim._npc_commit_farm_jobs()
 	check(available and not farm.plot_view(cell).is_empty() and upkeep.stock_view(2)["counts"]["seed"]==stock["seed"]-1 and upkeep.stock_view(2)["counts"]["water"]==stock["water"]-1,"cultivation skill changes real work choice with unchanged paid recipe")
+
+func test_report_reconciliation(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var actors: RefCounted=sim.registry
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var witness: Vector2i=actors.actor_view(10)["pixel"]
+	var enemy: int=actors.spawn_at(witness+Vector2i(8,0))
+	if enemy==0:
+		enemy=actors.spawn_at(witness+Vector2i(0,8))
+	check(enemy>0 and actors.expose(enemy) and actors.advance_ticks(480),"real threat in independent claim")
+	upkeep.scout_observe_danger(1,10,enemy)
+	check(actors.mark_dead(enemy),"remove fixture threat")
+	check(upkeep.scout_exchange(1,10,11)>0,"R7d direct local exchange inside independent community")
+	var reports: Array=upkeep.scout_report_checkpoint()
+	check(not reports.is_empty() and upkeep.scout_report_summary(11)["danger"]>0,"listener stores distinct secondhand knowledge")
+	if reports.is_empty():
+		return
+	check(upkeep.scout_exchange(1,11,10)==0 and upkeep.scout_report_checkpoint()==reports,"reported danger cannot circulate as direct observation")
+	var state: Dictionary=scene.capture_play_state()
+	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema33 nests R7d reports")
+	var raw:=Codec.encode(state,5)
+	check(not raw.is_empty() and Codec.decode(raw,5).get("state")==state,"claims, social data and reports round-trip together")
+	var shelter_raw:=Reports.encode(state["world"],5)
+	check(not shelter_raw.is_empty() and Reports.decode(shelter_raw,5).get("state")==state["world"],"Shelter 29 retains its own binary format")
+	check(Codec.decode(shelter_raw,5).get("status")!="ok" and Reports.decode(raw,5).get("status")!="ok","neither profile misreads another wrapper")
+	check(scene.restore_play_state(Codec.decode(raw,5).get("state",{})),"restore nested R7d state")
+	freeze(scene)
+	check(scene.capture_play_state()==state and scene.get("_maintenance").scout_report_checkpoint()==reports,"exact restored reports with source and timestamps")
+	var invalid:=state.duplicate(true)
+	invalid["world"]["reports"][0]["sender"]=invalid["world"]["reports"][0]["worker"]
+	check(Codec.encode(invalid,6).is_empty() and not scene.restore_play_state(invalid) and scene.capture_play_state()==state,"invalid nested report rejected atomically")
+	var legacy:=state.duplicate(true)
+	legacy["schema"]=31
+	check(Codec.restore(legacy).is_empty(),"legacy31 must not reinterpret nested R7d schema29")
 
 func _run() -> void:
 	var scene = Preview.instantiate()
@@ -586,6 +659,12 @@ func _run() -> void:
 		test_specialization(specialty_scene,remote)
 		specialty_scene.queue_free()
 		await process_frame
+	var report_scene=Preview.instantiate()
+	root.add_child(report_scene)
+	freeze(report_scene)
+	test_report_reconciliation(report_scene)
+	report_scene.queue_free()
+	await process_frame
 	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
 	if fails == 0:
 		print("OZ_LIVING_WORLD_PASS")

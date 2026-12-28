@@ -1,5 +1,7 @@
 # 0.6.0 Living World — L01, comunidades independentes (DEV)
 
+> **Atualização L03b-R (27/12/2026):** o contrato histórico abaixo antecede a 0.5.0 final. A [reconciliação](LIVING_WORLD_RECONCILIATION.md) usa 32/33 e lê os antigos 29/30/31 sem sobrescrever; preserva R7d e o diretório isolado.
+
 **Estado:** L01, L02a–c e L03a–b parcial (comunidades, trabalho pago e núcleo social) funcionais; não candidata de distribuição. Desenvolvida sobre a candidata Shelter 0.5.0 (PR #138, revisão `18616cea090b68970e09420d33b1d02ec69be234`), sem merge ou mudança de versão. A arte, o mapa, os estoques iniciais e os controles continuam provisórios.
 
 ## Executar

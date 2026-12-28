@@ -48,3 +48,7 @@ A [v0.4.0 Survival DEV](https://github.com/jej3zin/outbreakzones/releases/tag/v0
 ## Próximo marco
 
 0.6.0 Living World continua sendo o próximo marco conceitual: comunidades independentes, NPCs, facções, economia, eventos, logística e diplomacia. Iniciar sua implementação depois de fechar ou delimitar explicitamente a candidata Shelter DEV e seus critérios pendentes. Nenhuma regra canônica ou critério de saída foi alterado.
+
+## Adendo — OzLauncher na release conjunta (26/12/2026)
+
+O proprietário aprovou a interface R3 e determinou que OzLauncher seja disponibilizado na mesma release que OzGame. A candidata v0.5.0 deve preservar os quatro pacotes portáteis Linux/Windows, com a nova identidade visual do Launcher, mesma revisão, checksums e inventário assinado. A distribuição Windows segue experimental (OZ-D22). O workflow atual possui empacotamento conjunto, mas sua publicação protegida ainda é específica da v0.4.0; a adaptação à candidata Shelter permanece em H07c. Não publicar parcialmente nem reaproveitar a liberação de licenças ou assinatura anterior.

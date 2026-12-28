@@ -1,12 +1,14 @@
 extends RefCounted
-## Schema 29 is deliberately not backward-loadable by Shelter. The nested
-## payload uses its existing bounded codecs; only claim ownership is new.
-const Previous = preload("res://shelter/expedition_codec.gd")
+## Schema 32 wraps Shelter through R7d. Legacy Living World 29 is read-only.
+## Its claim rows are distinct from Shelter 29 report rows.
+const Previous = preload("res://shelter/scout_report_codec.gd")
+const LegacyShelter = preload("res://shelter/expedition_codec.gd")
 const Legacy = preload("res://outbreak/checkpoint_codec.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
 const Bases = preload("res://shelter/base_registry.gd")
 const MAGIC := Previous.MAGIC
-const SCHEMA := 29
+const SCHEMA := 32
+const LEGACY_LIVING := 29
 const HEADER := 20
 const ROW_BYTES := 8
 const DIGEST_SIZE := Previous.DIGEST_SIZE
@@ -22,14 +24,15 @@ static func wrap(payload: Dictionary,bases: RefCounted) -> Dictionary:
 	return {"schema":SCHEMA,"world":payload,"independent":bases.independent_checkpoint()}
 
 static func restore(state: Dictionary) -> Dictionary:
-	if typeof(state.get("schema")) != TYPE_INT or state["schema"] != SCHEMA or state.size() != 3 or typeof(state.get("world")) != TYPE_DICTIONARY or typeof(state.get("independent")) != TYPE_ARRAY:
+	if typeof(state.get("schema")) != TYPE_INT or state["schema"] not in [SCHEMA,LEGACY_LIVING] or state.size() != 3 or typeof(state.get("world")) != TYPE_DICTIONARY or typeof(state.get("independent")) != TYPE_ARRAY:
 		return {}
 	if state["independent"] != FOUNDERS:
 		return {}
 	var schema: Variant = state["world"].get("schema")
-	if typeof(schema) != TYPE_INT or schema < 17 or schema > Previous.SCHEMA:
+	var old: bool = state["schema"] == LEGACY_LIVING
+	if typeof(schema) != TYPE_INT or schema < 17 or schema > (LegacyShelter.SCHEMA if old else Previous.SCHEMA):
 		return {}
-	var session := Previous.restore(state["world"])
+	var session: Dictionary = LegacyShelter.restore(state["world"]) if old else Previous.restore(state["world"])
 	if session.is_empty() or not session["agriculture"].has_community_board() or not session["bases"].restore_independent(state["independent"]):
 		return {}
 	var board: RefCounted = session["agriculture"].planting_orders()
@@ -50,7 +53,7 @@ static func restore(state: Dictionary) -> Dictionary:
 	return session
 
 static func encode(state: Dictionary,generation: int) -> PackedByteArray:
-	if generation < 1 or generation > Legacy.MAX_GENERATION or restore(state).is_empty():
+	if generation < 1 or generation > Legacy.MAX_GENERATION or state.get("schema") != SCHEMA or restore(state).is_empty():
 		return PackedByteArray()
 	var payload := Previous.encode(state["world"],generation)
 	if payload.is_empty():
@@ -79,7 +82,8 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	var body := record.slice(0,record.size()-DIGEST_SIZE)
 	if body.decode_s32(0) != MAGIC or body.decode_s32(8) != generation or Legacy.digest(body) != record.slice(body.size()):
 		return bad
-	if body.decode_s32(4) != SCHEMA:
+	var schema := body.decode_s32(4)
+	if schema not in [SCHEMA,LEGACY_LIVING]:
 		return {"status":"incompatible"}
 	if body.size() < HEADER:
 		return bad
@@ -92,8 +96,8 @@ static func decode(record: PackedByteArray,generation: int) -> Dictionary:
 	for i in range(count):
 		rows.append({"base":body.decode_s32(offset),"founder":body.decode_s32(offset+4)})
 		offset += ROW_BYTES
-	var payload := Previous.decode(body.slice(offset),generation)
+	var payload: Dictionary = LegacyShelter.decode(body.slice(offset),generation) if schema == LEGACY_LIVING else Previous.decode(body.slice(offset),generation)
 	if payload.get("status") != "ok":
 		return bad
-	var state := {"schema":SCHEMA,"world":payload["state"],"independent":rows}
+	var state := {"schema":schema,"world":payload["state"],"independent":rows}
 	return bad if restore(state).is_empty() else {"status":"ok","generation":generation,"state":state}

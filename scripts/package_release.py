@@ -58,12 +58,36 @@ def verify_world(folder, exe, revision):
         raise ValueError("Incomplete World inventory")
     return sorted(expected | {"SHA256SUMS.txt"})
 
+NOTICE_BY_PLATFORM = {
+    "linux": "NOTICE-REVIEW-x86_64-unknown-linux-gnu.zip",
+    "windows": "NOTICE-REVIEW-x86_64-pc-windows-msvc.zip",
+}
+MPL_SOURCE = "MPL-SOURCE-REVIEW.zip"
+NOTICE_README = "THIRD-PARTY-NOTICES.txt"
+
+def notice_files(folder, platform):
+    files = []
+    for name, required in (
+        (NOTICE_BY_PLATFORM[platform], {"rust/packages.json", "npm-godot/report.json",
+                                       "npm-godot/Godot-LICENSE.txt", "npm-godot/Godot-COPYRIGHT.txt"}),
+        (MPL_SOURCE, {"SOURCE-INDEX.json", "selectors-0.41.0.crate"}),
+    ):
+        path = folder / name
+        regular(path)
+        with zipfile.ZipFile(path) as archive:
+            names = archive.namelist()
+            if len(names) != len(set(names)) or not required <= set(names) or archive.testzip() is not None:
+                raise ValueError(f"Invalid third-party evidence: {name}")
+        files.append((path, name))
+    return files
+
 def main():
     import argparse
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("root", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("revision")
+    parser.add_argument("--notice-dir", type=Path, help="Same-run notice and MPL source archives for standalone distribution")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--world", action="store_true")
     mode.add_argument("--outbreak", action="store_true")
@@ -71,6 +95,9 @@ def main():
     mode.add_argument("--shelter", action="store_true")
     args = parser.parse_args()
     root, out, revision = args.root, args.out, args.revision
+    if args.notice_dir is not None and not args.shelter:
+        parser.error("--notice-dir requires --shelter")
+    notices = {platform: notice_files(args.notice_dir, platform) for platform in NOTICE_BY_PLATFORM} if args.notice_dir is not None else {}
     if not re.fullmatch("[0-9a-f]{40}", revision):
         raise ValueError("Invalid revision")
     source = Path(__file__).resolve().parents[1]
@@ -161,6 +188,24 @@ def main():
                    "Back up all saves; Shelter may write schema 28. Rollback requires a compatible older backup. "
                    "No automatic updater or installer.\n"
                    if args.shelter else ""), encoding="utf-8")
+            if notices:
+                with readme.open("a", encoding="utf-8") as stream:
+                    stream.write("Third-party notices and MPL source: see THIRD-PARTY-NOTICES.txt in this archive. Keep these files with the distribution.\n")
+                notice = tmp / NOTICE_README
+                notice.write_text(
+                    f"Outbreak Zones 0.5.0 | {platform} x86_64 | {revision}\n"
+                    "The project LICENSE concerns original project code, not third-party components.\n"
+                    f"Third-party copyright and license texts: {NOTICE_BY_PLATFORM[platform]} "
+                    "(including Godot MIT license and Godot third-party copyrights, npm and Rust candidates).\n"
+                    "The dependency list is conservative and may include build-only or unused components.\n"
+                    f"MPL-2.0 corresponding registry source archives: {MPL_SOURCE}, with SOURCE-INDEX.json. "
+                    "The enclosed MPL source is under MPL-2.0; source and license notices are preserved. "
+                    "See https://mozilla.org/MPL/2.0/. Keep the source bundle available to recipients.\n"
+                    "System-provided GTK/WebKitGTK on Linux and WebView2 on Windows are not bundled installers.\n"
+                    "These evidence files do not constitute independent legal approval.\n"
+                    "Do not copy these outer documentation files into strict game slots or launcher manifest inventories.\n",
+                    encoding="utf-8")
+                files += notices[platform] + [(notice, NOTICE_README)]
             files += [(readme, readme.name), (source / "LICENSE", "LICENSE")]
             provenance = tmp / "REVISION.txt"
             provenance.write_text(revision + "\n", encoding="ascii")
