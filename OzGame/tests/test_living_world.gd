@@ -216,7 +216,7 @@ func test_social(scene: Node) -> void:
 	check(social.person(10)["family"]==social.person(11)["family"] and social.person(10)["family"]!=social.person(13)["family"] and social.trust(10,11)==60 and social.trust(10,13)==0,"household history without global relationship")
 	check(social.person(10)["caution"]!=social.person(11)["caution"] and social.person(10)["age"]>=18 and social.person(10)["name"]!="","deterministic distinct identities")
 	check(social.leader(1)==10 and social.leader(2)==13,"founders initially lead")
-	for kind in ["duplicate_person","foreign_person","fear_limit","xp_limit","future_tick","duplicate_link","foreign_link","self_link","foreign_leader","bad_type","degree_limit","reverse_limit","player_trust_limit","player_trust_type","age_future","age_origin"]:
+	for kind in ["duplicate_person","foreign_person","fear_limit","xp_limit","future_tick","duplicate_link","foreign_link","self_link","foreign_leader","bad_type","degree_limit","reverse_limit","player_trust_limit","player_trust_type","age_future","age_origin","invalid_household","invalid_discontent","future_membership","changed_founder_household"]:
 		var bad := start.duplicate(true)
 		match kind:
 			"duplicate_person": bad["social"]["people"][1]=bad["social"]["people"][0].duplicate(true)
@@ -234,6 +234,10 @@ func test_social(scene: Node) -> void:
 			"player_trust_type": bad["social"]["people"][0]["player_trust"]=0.0
 			"age_future": bad["social"]["people"][0]["age_last_day"]=99999999
 			"age_origin": bad["social"]["people"][0]["age_origin_day"]=-1
+			"invalid_household": bad["social"]["people"][0]["household"]=Social.household_id(2,3)
+			"invalid_discontent": bad["social"]["people"][0]["discontent"]=Social.DISCONTENT_LIMIT+1
+			"future_membership": bad["social"]["people"][0]["membership_tick"]=bad["social"]["tick"]+1
+			"changed_founder_household": bad["social"]["people"][8]["household"]=0
 			"degree_limit":
 				bad["social"]["links"]=[]
 				for id in range(3,12):
@@ -260,7 +264,7 @@ func test_social(scene: Node) -> void:
 	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
 	freeze(scene)
 	var migrated: Dictionary = scene.capture_play_state()
-	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema33 saves a new generation")
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema34 saves a new generation")
 	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
 	sim=scene.simulation()
 	social=sim.social
@@ -315,13 +319,13 @@ func schema29_fixture(state: Dictionary,generation: int) -> PackedByteArray:
 
 func legacy_social_fixture(state: Dictionary,generation: int,schema: int) -> PackedByteArray:
 	var raw := Codec.encode(state,generation)
-	var nested := schema29_fixture(state,generation)
+	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema==33 else schema29_fixture(state,generation)
 	var body := raw.slice(0,Codec.HEADER)
 	body.encode_s32(4,schema)
 	body.encode_s32(12,nested.size())
 	var offset := Codec.HEADER
 	for row in state["social"]["people"]:
-		body.append_array(raw.slice(offset,offset+(28 if schema==30 else Codec.PERSON_BYTES)))
+		body.append_array(raw.slice(offset,offset+(28 if schema==30 else Codec.DIRECTIONAL_PERSON_BYTES)))
 		offset+=Codec.PERSON_BYTES
 	for row in state["social"]["links"]:
 		body.append_array(raw.slice(offset,offset+(12 if schema==30 else Codec.LINK_BYTES)))
@@ -351,10 +355,20 @@ func test_social_b(scene: Node) -> void:
 	var raw31 := legacy_social_fixture(directional,1,31)
 	var expected31 := directional.duplicate(true)
 	expected31["schema"]=31
+	for row in expected31["social"]["people"]:
+		for field in ["household","discontent","membership_tick"]:
+			row.erase(field)
 	check(Codec.decode(raw31,1).get("state")==expected31 and Codec.encode(expected31,1).is_empty(),"legacy31 direction and player trust retained, read-only")
 	check(scene.restore_play_state(expected31),"legacy31 restored")
 	freeze(scene)
 	check(scene.capture_play_state()==directional,"legacy31 exact current state")
+	var raw33:=legacy_social_fixture(directional,1,33)
+	var expected33:=expected31.duplicate(true)
+	expected33["schema"]=33
+	check(Codec.decode(raw33,1).get("state")==expected33 and Codec.encode(expected33,1).is_empty(),"legacy33 directional state read-only")
+	check(scene.restore_play_state(expected33),"legacy33 migrates current state")
+	freeze(scene)
+	check(scene.capture_play_state()==directional,"legacy33 exact current state")
 	check(scene.restore_play_state(initial),"restore initial social fixture")
 	freeze(scene)
 	var old_bytes := schema30_fixture(initial,1)
@@ -369,7 +383,7 @@ func test_social_b(scene: Node) -> void:
 	var store := Store.new(legacy_store,Codec)
 	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
 	freeze(scene)
-	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 33 generation")
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 34 generation")
 	sim=scene.simulation()
 	social=sim.social
 	actors=sim.registry
@@ -507,7 +521,7 @@ func test_report_reconciliation(scene: Node) -> void:
 		return
 	check(upkeep.scout_exchange(1,11,10)==0 and upkeep.scout_report_checkpoint()==reports,"reported danger cannot circulate as direct observation")
 	var state: Dictionary=scene.capture_play_state()
-	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema33 nests R7d reports")
+	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema34 nests R7d reports")
 	var raw:=Codec.encode(state,5)
 	check(not raw.is_empty() and Codec.decode(raw,5).get("state")==state,"claims, social data and reports round-trip together")
 	var shelter_raw:=Reports.encode(state["world"],5)
@@ -522,6 +536,137 @@ func test_report_reconciliation(scene: Node) -> void:
 	var legacy:=state.duplicate(true)
 	legacy["schema"]=31
 	check(Codec.restore(legacy).is_empty(),"legacy31 must not reinterpret nested R7d schema29")
+
+# Keep the actual player/clock, power, observer, wound and registry
+# settlement aligned while isolating social decisions from unrelated AI
+# movement and stock transactions. A separate test below enters via tick_survival.
+func membership_phase(scene: Node) -> bool:
+	var sim: RefCounted=scene.simulation()
+	var survival: RefCounted=scene.get("_survival")
+	var power: RefCounted=scene.get("_power")
+	var count: int=Social.CONTACT_INTERVAL-sim.clock.tick_of_day()%Social.CONTACT_INTERVAL
+	for i in range(count):
+		if not survival.step_world(Session.Activity.REST,1,true,false,false):
+			return false
+		if not power.synchronized_with_clock() and not power.process_slot():
+			return false
+	var observer: RefCounted=sim.get("_npc_observer")
+	return sim.registry.advance_ticks(count) and sim.get("_npc_wounds").advance() and observer.observe(sim.clock,sim.registry) and sim.social.sample(observer,0,sim._social_safe,scene.get("_maintenance"),sim._social_membership_free)
+
+func test_membership(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var social: RefCounted=sim.social
+	var actors: RefCounted=sim.registry
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var board: RefCounted=scene.get("_agriculture").planting_orders()
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	var visitor: int=actors.spawn_at(Vector2i(184,48))
+	check(visitor>0 and actors.sync_active(Vector2i.ZERO) and scene.get("_bases").worker_inside(1,visitor),"visitor physically inside independent base")
+	check(social._set_link(visitor,10,59,0) and membership_phase(scene) and board.member_base(visitor)==0,"unilateral trust cannot recruit")
+	check(social.trust(visitor,10)==61 and social.trust(10,visitor)==2,"real contact builds directional trust equally without granting membership")
+	check(social._set_link(visitor,10,80,80),"bilateral trust fixture")
+	var party: RefCounted=scene.get("_escort")
+	party.contact=visitor
+	check(membership_phase(scene) and board.member_base(visitor)==0 and social.trust(visitor,10)==80,"player conversation blocks admission")
+	party.contact=0
+	check(actors.set_threat(visitor,true) and membership_phase(scene) and board.member_base(visitor)==0,"fleeing visitor cannot consent")
+	check(actors.set_threat(visitor,false),"visitor returns to routine")
+	check(actors.sync_active(Vector2i(-4,-4)) and not sim._social_membership_free(visitor) and membership_phase(scene) and board.member_base(visitor)==0,"offscreen contact cannot change membership")
+	check(actors.sync_active(Vector2i.ZERO),"physical contact restored")
+	var stock: RefCounted=upkeep._stocks[1]
+	check(stock.apply({"water":-10}) and membership_phase(scene) and board.member_base(visitor)==0,"leader declines new member while ration reserve is insufficient")
+	check(stock.apply({"water":10}),"controlled reserve restored")
+	var before: Dictionary=upkeep.stock_view(1)
+	var position: Vector2i=actors.actor_view(visitor)["pixel"]
+	var pack: Dictionary=scene.get("_survival").status_view()["pack"]
+	check(membership_phase(scene) and board.member_base(visitor)==1 and board.members_at(1)==[10,11,12,visitor],"free NPC joins automatically through sole membership board")
+	check(upkeep.stock_view(1)["counts"]==before["counts"] and scene.get("_survival").status_view()["pack"]["counts"]==pack["counts"] and actors.actor_view(visitor)["pixel"]==position,"admission no material creation, player debit or teleport")
+	check(not board.enroll_independent(2,visitor) and not scene.get("_bases").can_access_stock(1),"unique affiliation and private stock preserved")
+	var joined: Dictionary=scene.capture_play_state()
+	check(not Codec.encode(joined,1).is_empty() and Codec.decode(Codec.encode(joined,1),1).get("state")==joined,"membership plus cooldown roundtrip")
+	# Test-only cargo/mission gate fixtures; no transaction is claimed here.
+	upkeep._supply_cargo[12]={"worker":12,"base":1,"source":1,"item":"water"}
+	check(not sim._social_membership_free(12),"carrier cannot abandon paid cargo")
+	upkeep._supply_cargo.erase(12)
+	upkeep._expeditions[1]={"base":1,"worker":12,"phase":upkeep.EXP_OUT,"target":Vector2i(320,48),"tick":sim.clock.tick_of_day()}
+	check(not sim._social_membership_free(12),"active expedition prevents exit")
+	upkeep._expeditions.erase(1)
+	check(stock.apply({"water":-10}),"scarcity fixture")
+	# Restore affinity before departure assertions so member 12 has no
+	# reciprocal support while the admitted visitor retains their host tie.
+	for peer in [10,11,visitor]:
+		social._set_link(12,peer,0,0)
+	for i in range(Social.UNSUPPORTED_LEAVE-1):
+		check(membership_phase(scene) and board.member_base(12)==1,"scarcity evaluated without abrupt departure")
+	var leave_stock: Dictionary=upkeep.stock_view(1)
+	var leave_pos: Vector2i=actors.actor_view(12)["pixel"]
+	check(membership_phase(scene) and board.member_base(12)==0 and board.member_base(10)==1 and board.member_base(11)==1,"unpaired resident voluntarily exits, founder and existing household preserved")
+	check(upkeep.stock_view(1)["counts"]==leave_stock["counts"] and actors.actor_view(12)["pixel"]==leave_pos,"departure does not duplicate stock or teleport")
+	check(stock.apply({"water":10}) and social._set_link(12,10,100,100),"reserve and affinity restored")
+	var departed: Dictionary=scene.capture_play_state()
+	var store:=Store.new("user://living-membership-test",Codec)
+	check(store.save(departed).get("status")=="ok" and scene.restore_play_state(store.load_latest().get("state",{})),"F5/F9-equivalent departed membership restored")
+	freeze(scene)
+	sim=scene.simulation()
+	social=sim.social
+	board=scene.get("_agriculture").planting_orders()
+	check(scene.capture_play_state()==departed and board.member_base(12)==0,"departure and cooldown persistent")
+	for _i in range(2):
+		check(membership_phase(scene) and board.member_base(12)==0,"cooldown prevents immediate oscillation")
+	check(membership_phase(scene) and board.member_base(12)==1,"voluntary readmission after cooldown")
+	# Formation of a chosen household is bilateral, not an automatic family
+	# assignment at recruitment. Contact candidates rotate over peers.
+	check(social._set_link(12,visitor,79,1) and membership_phase(scene) and social.person(12)["family"]==0 and social.person(visitor)["family"]==0,"unilateral affinity does not form household")
+	check(social._set_link(12,visitor,80,80),"mutual household preference")
+	for _i in range(5):
+		if social.person(12)["family"]!=0:
+			break
+		check(membership_phase(scene),"actual bounded peer contact phase")
+	var household: int=social.person(12)["family"]
+	check(household==Social.household_id(12,visitor) and social.person(visitor)["family"]==household and social.person(10)["family"]==1,"new chosen household, initial family unchanged")
+	var formed: Dictionary=scene.capture_play_state()
+	check(Codec.decode(Codec.encode(formed,2),2).get("state")==formed and scene.restore_play_state(formed),"family and membership saved together")
+	freeze(scene)
+	check(scene.capture_play_state()==formed and scene.simulation().social.person(visitor)["family"]==household,"family preserved across load")
+	var invalid:=formed.duplicate(true)
+	for row in invalid["social"]["people"]:
+		if row["id"]==visitor:
+			row["household"]=0
+	check(Codec.encode(invalid,3).is_empty() and not scene.restore_play_state(invalid) and scene.capture_play_state()==formed,"orphaned household rejected atomically")
+	var no_link:=formed.duplicate(true)
+	for i in range(no_link["social"]["links"].size()-1,-1,-1):
+		var link: Dictionary=no_link["social"]["links"][i]
+		if link["a"]==12 and link["b"]==visitor:
+			no_link["social"]["links"].remove_at(i)
+	check(Codec.encode(no_link,3).is_empty() and not scene.restore_play_state(no_link) and scene.capture_play_state()==formed,"fabricated family without bilateral link rejected")
+
+func test_membership_scheduler(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var actors: RefCounted=sim.registry
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var survival: RefCounted=scene.get("_survival")
+	var board: RefCounted=scene.get("_agriculture").planting_orders()
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	# Pause other autonomous work only in this fixture to make the
+	# resident's routine remain in the settlement before the contact phase.
+	upkeep._set_autonomy(1,false)
+	var count: int=Social.CONTACT_INTERVAL-sim.clock.tick_of_day()%Social.CONTACT_INTERVAL-1
+	check(coarse_ticks(sim,survival,Vector2i.ZERO,count),"runtime reaches next contact boundary")
+	var host: Vector2i=actors.actor_view(10)["pixel"]
+	var outsider: int=actors.spawn_at(host)
+	check(outsider>0 and scene.get("_bases").worker_inside(1,outsider) and sim.social._set_link(outsider,10,58,58),"contact-ready outsider fixture")
+	check(coarse_ticks(sim,survival,Vector2i.ZERO,1) and board.member_base(outsider)==1,"actual tick_survival automatically admits consenting visitor")
+	check(upkeep._stocks[1].apply({"water":-10}) and coarse_ticks(sim,survival,Vector2i.ZERO,Social.CONTACT_INTERVAL-1),"runtime scarcity before departure boundary")
+	var state: Dictionary=sim.social.checkpoint()
+	for row in state["people"]:
+		if row["id"]==12:
+			row["discontent"]=Social.UNSUPPORTED_LEAVE-1
+	check(sim.social.restore(state) and scene.get("_bases").worker_inside(1,12),"resident reaches last patience threshold")
+	check(coarse_ticks(sim,survival,Vector2i.ZERO,1) and board.member_base(12)==0,"actual tick_survival automatically releases discontented NPC")
 
 func _run() -> void:
 	var scene = Preview.instantiate()
@@ -665,6 +810,16 @@ func _run() -> void:
 	test_report_reconciliation(report_scene)
 	report_scene.queue_free()
 	await process_frame
+	for model in [true,false]:
+		var member_scene=Preview.instantiate()
+		root.add_child(member_scene)
+		freeze(member_scene)
+		if model:
+			test_membership(member_scene)
+		else:
+			test_membership_scheduler(member_scene)
+		member_scene.queue_free()
+		await process_frame
 	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
 	if fails == 0:
 		print("OZ_LIVING_WORLD_PASS")

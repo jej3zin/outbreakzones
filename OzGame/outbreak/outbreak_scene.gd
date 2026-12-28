@@ -1260,6 +1260,7 @@ func _talk_text() -> String:
 			lines[0]="%s (%d anos) • #%d   Tab trocar   E fechar" % [person["name"],person["age"],_escort.contact]
 			var leader_text := " • Líder" if _simulation.social.leader(base)==_escort.contact else ""
 			lines.append("Comunidade %d%s • Medo %d • Estresse %d" % [base,leader_text,person["fear"],person["stress"]])
+			lines.append("Vínculo familiar: %s • Insatisfação %d/%d" % [str(person["family"]) if person["family"]!=0 else "nenhum",person["discontent"],Social.DISCONTENT_LIMIT])
 			var skills: Dictionary = person["skills"]
 			lines.append("Cultivo %d | Reparo %d | Logística %d | Medicina %d" % [skills["farming"],skills["repair"],skills["logistics"],skills["medicine"]])
 			lines.append("Confiança em você: %d • Preferência: %s" % [person["player_trust"],"logística" if _simulation.social.prefers_logistics(_escort.contact) else "cultivo"])

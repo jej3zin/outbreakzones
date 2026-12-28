@@ -16,6 +16,8 @@ R7d permanece físico: relatórios de outros NPCs não viram observações próp
 - Reconstrução exata da árvore OzGame histórica: 294/294 blobs Git verificados. O escritor histórico 29/31 gerou saves reais, restaurados no novo leitor, com nova geração 33, preservando o original; confiança direcional e no jogador mantidas em 31. SHA-256 dos arquivos de teste: 29 `31d84497e9afc0ed84577c50393953b885f551d5d371b1147b4c1afb2066d543`, 31 `15bfba550b74571ee9e9809f8d78ea6b6a7271b8cdf28f0059022de967a9974d`. Schema 30 testado com fixture direta do layout legado no teste permanente.
 - CI oficial Godot 4.7.2 e homologação física Linux ainda exigidas; não há novo resultado de FPS, release nem homologação presumida.
 
-## Próxima etapa
+## Próxima etapa (histórico)
 
 L03c: vínculo e adesão/saída voluntários, formação de famílias e evolução de comunidades sob regras sociais verificáveis. Permanecem os demais requisitos L03, auditoria L02 de equivalência temporal e carga, e L04–L06. Não autoriza integrar a PR à main nem publicar a 0.6.0.
+
+L03b-R: CI oficial 4.7.2 aprovada, [run 52195822189](https://github.com/jej3zin/outbreakzones/actions/runs/52195822189), 82/82 etapas. L03c1 é descrita em [seu próprio contrato](LIVING_WORLD_L03C1.md), com schema 34.

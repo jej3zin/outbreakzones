@@ -354,7 +354,7 @@ func _after_clock_tick(center: Vector2i) -> bool:
 		_npc_ration_cycle()
 		if phase % REGION_INTERVAL == 0 and _maintenance != null and _maintenance.has_independent() and _agriculture.has_community_board():
 			_remote_work_cycle()
-		if social!=null and phase%Social.SAMPLE_INTERVAL==0 and not social.sample(_npc_observer,escort.contact if escort!=null else 0,_social_safe):
+		if social!=null and phase%Social.SAMPLE_INTERVAL==0 and not social.sample(_npc_observer,escort.contact if escort!=null else 0,_social_safe,_maintenance,_social_membership_free):
 			return false
 	return true
 
@@ -818,6 +818,18 @@ func _social_safe(id: int) -> bool:
 	if not _npc_resource_safe(id):
 		return false
 	return not registry.outside_active_region(id) or regions.region(registry.actor_view(id)["chunk"]).get("transformed",1)==0
+
+# Membership changes may not interrupt a player conversation/escort,
+# delegated task, injury/rest, cargo or a live expedition.
+func _social_membership_free(id: int) -> bool:
+	if _maintenance==null or _agriculture==null or registry.outside_active_region(id):
+		return false
+	var board: RefCounted=_agriculture.planting_orders()
+	if board.busy(id) or (escort!=null and (escort.members.has(id) or escort.contact==id)):
+		return false
+	if not _maintenance.supply_cargo(id).is_empty() or _maintenance.expedition_phase(board.member_base(id),id)!=Maintenance.EXP_IDLE:
+		return false
+	return not _npc_resting.has(id) and not _npc_medical_involved.has(id) and (_npc_wounds==null or _npc_wounds.bleeding(id)==0)
 
 func _remote_optional_work(base: int,id: int,cells: Dictionary,sources: Dictionary) -> bool:
 	if social!=null and social.prefers_logistics(id):

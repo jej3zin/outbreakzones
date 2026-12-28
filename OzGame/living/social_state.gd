@@ -5,6 +5,8 @@ const Registry = preload("res://outbreak/civilian_registry.gd")
 const Clock = preload("res://core/world_clock.gd")
 const Calendar = preload("res://world/calendar.gd")
 const P = preload("res://survival/physiology.gd")
+const Terrain = preload("res://world/terrain.gd")
+const Foods = preload("res://survival/food_catalog.gd")
 const MAX_NEIGHBORS := 8
 const MAX_LINKS := Registry.MAX_ENTITIES*MAX_NEIGHBORS/2
 const MAX_XP := 1000
@@ -14,6 +16,13 @@ const CONTACT_RANGE := 64
 const LESSON_XP := 2
 const LESSON_GAP := 100
 const LESSON_TRUST := 60
+# Provisional, deterministic consent/reserve policy, sampled (not per frame).
+const HOUSEHOLD_TRUST := 80
+const ADMISSION_TRUST := 60
+const SUPPORT_TRUST := 40
+const DISCONTENT_LIMIT := 5
+const UNSUPPORTED_LEAVE := 3
+const MEMBERSHIP_COOLDOWN := 3*CONTACT_INTERVAL
 const SKILLS := ["farming","repair","logistics","medicine"]
 const FIRST_NAMES := ["Rui","Lia","Davi","Nina","Caio","Vera","Ivo","Bia","Leo","Luna","Noel","Eva"]
 const SURNAMES := ["Azevedo","Matos","Lima","Moura","Freitas","Silva","Nunes","Rios"]
@@ -56,7 +65,7 @@ func _default(id: int) -> Dictionary:
 	for skill in range(SKILLS.size()):
 		xp.append(trait_value(id,skill+5)*2)
 	var day: int = _clock.day_index()
-	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day}
+	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0}
 
 func _sync_people() -> void:
 	# Registry IDs only append within a live runtime; death/transformation
@@ -98,6 +107,9 @@ func person(id: int) -> Dictionary:
 	result["fear"]=row["fear"]
 	result["stress"]=row["stress"]
 	result["player_trust"]=row["player_trust"]
+	result["family"]=row["household"]
+	result["community"]=_board.member_base(id)
+	result["discontent"]=row["discontent"]
 	# The fictional calendar, not wall-clock time, advances known age.
 	# Historical ages freeze on the last living observation after death.
 	var day: int = _clock.day_index() if _alive(id) else row["age_last_day"]
@@ -195,7 +207,7 @@ func _contact(a: int,b: int) -> bool:
 
 # One sample per global phase; both near and remote residents use identical
 # physical contact and own-needs predicates. No all-pairs scan each AI tick.
-func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable()) -> bool:
+func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable(),maintenance: RefCounted = null,free_actor: Callable = Callable()) -> bool:
 	var now := _now()
 	if now<_last_tick:
 		return false
@@ -234,11 +246,14 @@ func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable
 				seen[key]=true
 				if _contact(a,b):
 					_set_link(a,b,mini(100,trust(a,b)+1),mini(100,trust(b,a)+1))
-					# One informal lesson per participant per contact phase;
-					# never a paid job, inventory credit or remote omniscience.
-					if trust(a,b)>=LESSON_TRUST and trust(b,a)>=LESSON_TRUST and not participated.has(a) and not participated.has(b) and safe.is_valid() and _calm(a,observer) and _calm(b,observer) and safe.call(a) and safe.call(b):
-						_lesson(a,b,participated)
-						_lesson(b,a,participated)
+					if trust(a,b)>=LESSON_TRUST and trust(b,a)>=LESSON_TRUST and safe.is_valid() and _calm(a,observer) and _calm(b,observer) and safe.call(a) and safe.call(b):
+						_form_household(a,b)
+						# One informal lesson per participant per contact phase.
+						if not participated.has(a) and not participated.has(b):
+							_lesson(a,b,participated)
+							_lesson(b,a,participated)
+		if maintenance!=null and free_actor.is_valid() and safe.is_valid():
+			_membership_cycle(observer,safe,maintenance,free_actor)
 		if _alive(conversation) and _calm(conversation,observer) and safe.is_valid() and safe.call(conversation):
 			var player: Dictionary = _actors.actor_view(_actors.player_id())
 			var npc: Dictionary = _actors.actor_view(conversation)
@@ -246,6 +261,89 @@ func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable
 				var row: Dictionary = _people[conversation]
 				row["player_trust"]=mini(100,int(row["player_trust"])+1)
 	return true
+
+# Chosen household: both people must be unpaired, mutually trusting,
+# calm and in physical contact. This is not marriage, reproduction or a
+# replacement for the existing families. Each pair has a stable unique ID.
+static func household_id(a: int,b: int) -> int:
+	return 2+mini(a,b)*Registry.MAX_ENTITIES+maxi(a,b)
+
+func _form_household(a: int,b: int) -> void:
+	if _people[a]["household"]!=0 or _people[b]["household"]!=0 or trust(a,b)<HOUSEHOLD_TRUST or trust(b,a)<HOUSEHOLD_TRUST:
+		return
+	var household:=household_id(a,b)
+	_people[a]["household"]=household
+	_people[b]["household"]=household
+
+func _supported(id: int,base: int) -> bool:
+	# Existing households and reciprocal friendships discourage separation.
+	for other in _neighbors.get(id,{}):
+		if _eligible(base,other) and (trust(id,other)>=SUPPORT_TRUST and trust(other,id)>=SUPPORT_TRUST):
+			return true
+	return false
+
+func _reserves(stock: Dictionary,people: int) -> bool:
+	var counts: Dictionary=stock.get("counts",{})
+	var food:=0
+	for item in Foods.RELIEF:
+		food+=int(counts.get(item,0))
+	# One unit per resident plus the existing final-unit reserve.
+	return int(counts.get("water",0))>people and food>people
+
+func _membership_ready(id: int,observer: RefCounted,safe: Callable,free_actor: Callable) -> bool:
+	return _alive(id) and _people.has(id) and (_people[id]["membership_tick"]==0 or _now()-int(_people[id]["membership_tick"])>=MEMBERSHIP_COOLDOWN) and free_actor.call(id) and _calm(id,observer) and safe.call(id)
+
+func _membership_cycle(observer: RefCounted,safe: Callable,maintenance: RefCounted,free_actor: Callable) -> void:
+	# A single change per claim per contact phase. Existing board, cargo,
+	# order and expedition authorizations remain the only authorities.
+	var changed: Dictionary={}
+	var ids: Array=_actors.active_ids()
+	ids.sort()
+	for base in _bases.independent_ids():
+		var members: Array=_board.members_at(base)
+		var scarce:=not _reserves(maintenance.stock_view(base),members.size())
+		for id in members:
+			if not _alive(id) or not _people.has(id):
+				continue
+			var row: Dictionary=_people[id]
+			# The current two permanent founding claims require the living
+			# founder's membership; movable founding communities are later.
+			# A household is also kept together in this increment.
+			if id==_bases.founding_actor(base) or row["household"]!=0 or not scarce:
+				row["discontent"]=0
+				continue
+			if changed.has(base) or id not in ids or not _bases.worker_inside(base,id) or not _membership_ready(id,observer,safe,free_actor):
+				continue
+			row["discontent"]=mini(DISCONTENT_LIMIT,int(row["discontent"])+1)
+			var patience:=DISCONTENT_LIMIT if _supported(id,base) else UNSUPPORTED_LEAVE
+			if row["discontent"]>=patience and _board.leave(id):
+				row["discontent"]=0
+				row["membership_tick"]=_now()
+				changed[base]=true
+	_elect()
+	# Only a free, physically present outsider can build trust with a
+	# present leader; one candidate processed per base per phase.
+	for i in range(ids.size()):
+		# Rotate the active candidate order, so one visitor cannot
+		# monopolize a settlement's contact slot indefinitely.
+		var id: int=ids[posmod(i+int(_now()/CONTACT_INTERVAL),ids.size())]
+		if not _alive(id) or _board.member_base(id)!=0:
+			continue
+		var actor: Dictionary=_actors.actor_view(id)
+		var pixel: Vector2i=actor["pixel"]
+		var cell:=Vector3i(floori(float(pixel.x)/Terrain.TILE_SIZE),floori(float(pixel.y)/Terrain.TILE_SIZE),actor["floor"])
+		var base: int=_bases.base_at(cell)
+		if not _bases.is_independent(base) or changed.has(base) or not _bases.worker_inside(base,id) or not _membership_ready(id,observer,safe,free_actor):
+			continue
+		var host:=leader(base)
+		if host==0 or host not in ids or not _bases.worker_inside(base,host) or not _contact(id,host) or not _membership_ready(host,observer,safe,free_actor):
+			continue
+		changed[base]=true
+		_set_link(id,host,mini(100,trust(id,host)+2),mini(100,trust(host,id)+2))
+		if trust(id,host)>=ADMISSION_TRUST and trust(host,id)>=ADMISSION_TRUST and _reserves(maintenance.stock_view(base),_board.members_at(base).size()+1):
+			if _board.enroll_independent(base,id):
+				_people[id]["discontent"]=0
+				_people[id]["membership_tick"]=_now()
 
 func _calm(id: int,observer: RefCounted) -> bool:
 	var row: Dictionary = _people[id]
@@ -297,7 +395,7 @@ func checkpoint() -> Dictionary:
 	return {"tick":_last_tick,"people":people,"links":links,"leaders":leaders}
 
 # Staging only: the caller discards this fresh model on any invalid field.
-func restore(data: Dictionary,legacy: bool = false) -> bool:
+func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false) -> bool:
 	if data.size()!=4 or typeof(data.get("tick"))!=TYPE_INT or data["tick"]<0 or data["tick"]>_now() or typeof(data.get("people"))!=TYPE_ARRAY or typeof(data.get("links"))!=TYPE_ARRAY or typeof(data.get("leaders"))!=TYPE_ARRAY:
 		return false
 	var ids: Array = _actors.all_ids()
@@ -305,9 +403,10 @@ func restore(data: Dictionary,legacy: bool = false) -> bool:
 	if data["people"].size()!=ids.size() or data["links"].size()>MAX_LINKS or data["leaders"].size()!=_bases.independent_ids().size():
 		return false
 	var people := {}
+	var households := {}
 	for i in range(ids.size()):
 		var row: Variant = data["people"][i]
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else 7) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else 10)) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
 			return false
 		for xp in row["xp"]:
 			if typeof(xp)!=TYPE_INT or xp<0 or xp>MAX_XP:
@@ -323,6 +422,28 @@ func restore(data: Dictionary,legacy: bool = false) -> bool:
 			people[ids[i]]["player_trust"]=0
 			people[ids[i]]["age_origin_day"]=_clock.day_index()
 			people[ids[i]]["age_last_day"]=_clock.day_index()
+		if legacy or prior_directional:
+			people[ids[i]]["household"]=family(ids[i])
+			people[ids[i]]["discontent"]=0
+			people[ids[i]]["membership_tick"]=0
+		else:
+			if typeof(row.get("household"))!=TYPE_INT or row["household"]<0 or row["household"]>household_id(Registry.MAX_ENTITIES-1,Registry.MAX_ENTITIES) or typeof(row.get("discontent"))!=TYPE_INT or row["discontent"]<0 or row["discontent"]>DISCONTENT_LIMIT or typeof(row.get("membership_tick"))!=TYPE_INT or row["membership_tick"]<0 or row["membership_tick"]>data["tick"] or row["membership_tick"]%CONTACT_INTERVAL!=0:
+				return false
+			if family(ids[i])!=0 and row["household"]!=family(ids[i]):
+				return false
+		var household: int=people[ids[i]]["household"]
+		if household!=0:
+			var members: Array=households.get(household,[])
+			members.append(ids[i])
+			households[household]=members
+	# The scenario's existing households are immutable. New chosen
+	# households must contain precisely the two IDs from their stable key.
+	for h in households:
+		var pair: Array=households[h]
+		if pair.size()!=2:
+			return false
+		if h==1 and pair!=[10,11] or h==2 and pair!=[13,14] or h>2 and (family(pair[0])!=0 or family(pair[1])!=0 or h!=household_id(pair[0],pair[1])):
+			return false
 	_links.clear()
 	_neighbors.clear()
 	var prior := Vector2i.ZERO
@@ -334,6 +455,19 @@ func restore(data: Dictionary,legacy: bool = false) -> bool:
 		if row["a"]>=row["b"] or row["a"]<prior.x or (row["a"]==prior.x and row["b"]<=prior.y) or not _set_link(row["a"],row["b"],row["trust"],row["trust"] if legacy else row["reverse"]):
 			return false
 		prior=Vector2i(row["a"],row["b"])
+	for h in households:
+		if h<=2:
+			continue
+		var pair: Array=households[h]
+		if not _links.has(_key(pair[0],pair[1])):
+			return false
+		# A newly chosen living household is formed in one independent
+		# community and neither living partner may leave it in L03c1.
+		for id in pair:
+			if _alive(id) and not _bases.is_independent(_board.member_base(id)):
+				return false
+		if _alive(pair[0]) and _alive(pair[1]) and _board.member_base(pair[0])!=_board.member_base(pair[1]):
+			return false
 	var leaders := {}
 	var base_ids: Array = _bases.independent_ids()
 	for i in range(base_ids.size()):
