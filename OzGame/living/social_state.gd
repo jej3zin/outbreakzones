@@ -23,6 +23,7 @@ const SUPPORT_TRUST := 40
 const DISCONTENT_LIMIT := 5
 const UNSUPPORTED_LEAVE := 3
 const MEMBERSHIP_COOLDOWN := 3*CONTACT_INTERVAL
+const MIGRATION_TIMEOUT := 6*CONTACT_INTERVAL
 const SKILLS := ["farming","repair","logistics","medicine"]
 const FIRST_NAMES := ["Rui","Lia","Davi","Nina","Caio","Vera","Ivo","Bia","Leo","Luna","Noel","Eva"]
 const SURNAMES := ["Azevedo","Matos","Lima","Moura","Freitas","Silva","Nunes","Rios"]
@@ -65,7 +66,7 @@ func _default(id: int) -> Dictionary:
 	for skill in range(SKILLS.size()):
 		xp.append(trait_value(id,skill+5)*2)
 	var day: int = _clock.day_index()
-	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0}
+	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0}
 
 func _sync_people() -> void:
 	# Registry IDs only append within a live runtime; death/transformation
@@ -110,6 +111,9 @@ func person(id: int) -> Dictionary:
 	result["family"]=row["household"]
 	result["community"]=_board.member_base(id)
 	result["discontent"]=row["discontent"]
+	result["known_base"]=row["known_base"]
+	result["migration_target"]=abs(int(row["migration_target"]))
+	result["migration_returning"]=row["migration_target"]<0
 	# The fictional calendar, not wall-clock time, advances known age.
 	# Historical ages freeze on the last living observation after death.
 	var day: int = _clock.day_index() if _alive(id) else row["age_last_day"]
@@ -269,7 +273,7 @@ static func household_id(a: int,b: int) -> int:
 	return 2+mini(a,b)*Registry.MAX_ENTITIES+maxi(a,b)
 
 func _form_household(a: int,b: int) -> void:
-	if _people[a]["household"]!=0 or _people[b]["household"]!=0 or trust(a,b)<HOUSEHOLD_TRUST or trust(b,a)<HOUSEHOLD_TRUST:
+	if migration_target(a)!=0 or migration_target(b)!=0 or _people[a]["household"]!=0 or _people[b]["household"]!=0 or trust(a,b)<HOUSEHOLD_TRUST or trust(b,a)<HOUSEHOLD_TRUST:
 		return
 	var household:=household_id(a,b)
 	_people[a]["household"]=household
@@ -293,30 +297,155 @@ func _reserves(stock: Dictionary,people: int) -> bool:
 func _membership_ready(id: int,observer: RefCounted,safe: Callable,free_actor: Callable) -> bool:
 	return _alive(id) and _people.has(id) and (_people[id]["membership_tick"]==0 or _now()-int(_people[id]["membership_tick"])>=MEMBERSHIP_COOLDOWN) and free_actor.call(id) and _calm(id,observer) and safe.call(id)
 
+# One remembered invitation, learned from safe contact with a leader
+# physically at their claim. No remote inventory knowledge or free resources.
+func migration_target(id: int) -> int:
+	return int(_people.get(id,{}).get("migration_target",0))
+
+func _group(id: int) -> Array:
+	var h: int=_people[id]["household"]
+	if h==0:
+		return [id]
+	var group: Array=[]
+	for peer in _people:
+		if _people[peer]["household"]==h and _alive(peer):
+			group.append(peer)
+	group.sort()
+	return group
+
+func _learn_claims(ids: Array,observer: RefCounted,safe: Callable,maintenance: RefCounted,free_actor: Callable) -> void:
+	for base in _bases.independent_ids():
+		var host:=leader(base)
+		if host==0 or host not in ids or not _bases.worker_inside(base,host) or not _calm(host,observer) or not safe.call(host) or not free_actor.call(host):
+			continue
+		for i in range(ids.size()):
+			var id: int=ids[posmod(i+int(_now()/CONTACT_INTERVAL),ids.size())]
+			var origin: int=_board.member_base(id)
+			if not _bases.is_independent(origin) or origin==base or not _alive(id) or migration_target(id)!=0 or not _contact(id,host) or not _calm(id,observer) or not safe.call(id):
+				continue
+			_set_link(id,host,mini(100,trust(id,host)+2),mini(100,trust(host,id)+2))
+			# Invitation is only an observation of willingness at this
+			# meeting, not a permanent reservation or promise of supplies.
+			if trust(id,host)>=ADMISSION_TRUST and trust(host,id)>=ADMISSION_TRUST and _reserves(maintenance.stock_view(base),_board.members_at(base).size()+1):
+				_people[id]["known_base"]=base
+			break
+
+func _finish_migration(group: Array) -> void:
+	for id in group:
+		# A completed or refused trip consumes the remembered invitation.
+		# Subsequent migration requires a new firsthand contact.
+		if migration_target(id)!=0:
+			_people[id]["known_base"]=0
+		_people[id]["migration_target"]=0
+		_people[id]["migration_tick"]=0
+		_people[id]["membership_tick"]=_now()
+		_people[id]["discontent"]=0
+
+func _advance_migrations(observer: RefCounted,safe: Callable,maintenance: RefCounted,free_actor: Callable,changed: Dictionary) -> void:
+	var processed := {}
+	for id in _people:
+		var target:=migration_target(id)
+		if target==0 or processed.has(id):
+			continue
+		if not _alive(id):
+			_finish_migration([id])
+			continue
+		var group:=_group(id)
+		for peer in group:
+			processed[peer]=true
+		var origin: int=_board.member_base(id)
+		var destination:=absi(target)
+		var returning:=target<0
+		var host:=leader(destination)
+		var ready:=true
+		var arrived:=true
+		var consistent:=true
+		for peer in group:
+			if migration_target(peer)!=target or _board.member_base(peer)!=origin:
+				consistent=false
+			if not free_actor.call(peer) or not _calm(peer,observer) or not safe.call(peer):
+				ready=false
+			if not _bases.worker_inside(origin if returning else destination,peer):
+				arrived=false
+		if not consistent or not _bases.is_independent(origin):
+			_finish_migration(group)
+			continue
+		changed[origin]=true
+		if returning:
+			if arrived:
+				_finish_migration(group)
+			continue
+		# While travelling, no knowledge of the destination's current
+		# stock or host state. A timeout starts a physical return.
+		if _now()-int(_people[id]["migration_tick"])>=MIGRATION_TIMEOUT:
+			for peer in group:
+				_people[peer]["migration_target"]=-destination
+			continue
+		if not ready or not arrived or changed.has(destination) or host==0 or not _bases.worker_inside(destination,host) or not _membership_ready(host,observer,safe,free_actor):
+			continue
+		var contact:=true
+		for peer in group:
+			if not _contact(peer,host):
+				contact=false
+		if not contact:
+			continue
+		var accepted:=_reserves(maintenance.stock_view(destination),_board.members_at(destination).size()+group.size())
+		for peer in group:
+			if trust(peer,host)<ADMISSION_TRUST or trust(host,peer)<ADMISSION_TRUST:
+				accepted=false
+		if not accepted:
+			for peer in group:
+				_people[peer]["migration_target"]=-destination
+			continue
+		if _board.transfer_independent(origin,destination,group):
+			_finish_migration(group)
+			changed[destination]=true
+
+func _try_migration(id: int,origin: int,group: Array,observer: RefCounted,safe: Callable,free_actor: Callable,ids: Array) -> bool:
+	var destination: int=_people[id]["known_base"]
+	if destination==origin or not _bases.is_independent(destination):
+		return false
+	for peer in group:
+		if peer==_bases.founding_actor(origin) or peer not in ids or _board.member_base(peer)!=origin or migration_target(peer)!=0 or not _bases.worker_inside(origin,peer) or not _membership_ready(peer,observer,safe,free_actor) or _people[peer]["known_base"]!=destination:
+			return false
+	for peer in group:
+		_people[peer]["migration_target"]=destination
+		_people[peer]["migration_tick"]=_now()
+	return true
+
 func _membership_cycle(observer: RefCounted,safe: Callable,maintenance: RefCounted,free_actor: Callable) -> void:
-	# A single change per claim per contact phase. Existing board, cargo,
-	# order and expedition authorizations remain the only authorities.
 	var changed: Dictionary={}
 	var ids: Array=_actors.active_ids()
 	ids.sort()
+	_learn_claims(ids,observer,safe,maintenance,free_actor)
+	_advance_migrations(observer,safe,maintenance,free_actor,changed)
 	for base in _bases.independent_ids():
 		var members: Array=_board.members_at(base)
 		var scarce:=not _reserves(maintenance.stock_view(base),members.size())
 		for id in members:
-			if not _alive(id) or not _people.has(id):
+			if not _alive(id) or not _people.has(id) or migration_target(id)!=0:
 				continue
 			var row: Dictionary=_people[id]
-			# The current two permanent founding claims require the living
-			# founder's membership; movable founding communities are later.
-			# A household is also kept together in this increment.
-			if id==_bases.founding_actor(base) or row["household"]!=0 or not scarce:
+			# Founders and the two original family nuclei remain fixed.
+			if id==_bases.founding_actor(base) or row["household"] in [1,2] or not scarce:
 				row["discontent"]=0
 				continue
 			if changed.has(base) or id not in ids or not _bases.worker_inside(base,id) or not _membership_ready(id,observer,safe,free_actor):
 				continue
 			row["discontent"]=mini(DISCONTENT_LIMIT,int(row["discontent"])+1)
 			var patience:=DISCONTENT_LIMIT if _supported(id,base) else UNSUPPORTED_LEAVE
-			if row["discontent"]>=patience and _board.leave(id):
+			if row["discontent"]<patience:
+				continue
+			var group:=_group(id)
+			var willing:=true
+			for peer in group:
+				if _people[peer]["discontent"]<patience:
+					willing=false
+			if willing and _try_migration(id,base,group,observer,safe,free_actor,ids):
+				changed[base]=true
+			# Unknown/unpaired departure keeps L03c1; chosen households
+			# stay together and only travel with invitations for both.
+			elif row["household"]==0 and row["known_base"]==0 and _board.leave(id):
 				row["discontent"]=0
 				row["membership_tick"]=_now()
 				changed[base]=true
@@ -327,7 +456,7 @@ func _membership_cycle(observer: RefCounted,safe: Callable,maintenance: RefCount
 		# Rotate the active candidate order, so one visitor cannot
 		# monopolize a settlement's contact slot indefinitely.
 		var id: int=ids[posmod(i+int(_now()/CONTACT_INTERVAL),ids.size())]
-		if not _alive(id) or _board.member_base(id)!=0:
+		if not _alive(id) or _board.member_base(id)!=0 or migration_target(id)!=0:
 			continue
 		var actor: Dictionary=_actors.actor_view(id)
 		var pixel: Vector2i=actor["pixel"]
@@ -395,7 +524,7 @@ func checkpoint() -> Dictionary:
 	return {"tick":_last_tick,"people":people,"links":links,"leaders":leaders}
 
 # Staging only: the caller discards this fresh model on any invalid field.
-func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false) -> bool:
+func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false) -> bool:
 	if data.size()!=4 or typeof(data.get("tick"))!=TYPE_INT or data["tick"]<0 or data["tick"]>_now() or typeof(data.get("people"))!=TYPE_ARRAY or typeof(data.get("links"))!=TYPE_ARRAY or typeof(data.get("leaders"))!=TYPE_ARRAY:
 		return false
 	var ids: Array = _actors.all_ids()
@@ -406,7 +535,7 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 	var households := {}
 	for i in range(ids.size()):
 		var row: Variant = data["people"][i]
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else 10)) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else 13))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
 			return false
 		for xp in row["xp"]:
 			if typeof(xp)!=TYPE_INT or xp<0 or xp>MAX_XP:
@@ -430,6 +559,22 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 			if typeof(row.get("household"))!=TYPE_INT or row["household"]<0 or row["household"]>household_id(Registry.MAX_ENTITIES-1,Registry.MAX_ENTITIES) or typeof(row.get("discontent"))!=TYPE_INT or row["discontent"]<0 or row["discontent"]>DISCONTENT_LIMIT or typeof(row.get("membership_tick"))!=TYPE_INT or row["membership_tick"]<0 or row["membership_tick"]>data["tick"] or row["membership_tick"]%CONTACT_INTERVAL!=0:
 				return false
 			if family(ids[i])!=0 and row["household"]!=family(ids[i]):
+				return false
+		if legacy or prior_directional or prior_membership:
+			people[ids[i]]["known_base"]=0
+			people[ids[i]]["migration_target"]=0
+			people[ids[i]]["migration_tick"]=0
+		else:
+			if typeof(row.get("known_base"))!=TYPE_INT or (row["known_base"]!=0 and not _bases.is_independent(row["known_base"])) or typeof(row.get("migration_target"))!=TYPE_INT or typeof(row.get("migration_tick"))!=TYPE_INT:
+				return false
+			var target: int=row["migration_target"]
+			var started: int=row["migration_tick"]
+			if target==0:
+				if started!=0:
+					return false
+			elif absi(target)!=row["known_base"] or not _bases.is_independent(absi(target)) or started<=0 or started>data["tick"] or started%CONTACT_INTERVAL!=0 or row["household"] in [1,2]:
+				return false
+			elif _alive(ids[i]) and (not _bases.is_independent(_board.member_base(ids[i])) or _board.member_base(ids[i])==absi(target) or _bases.founding_actor(_board.member_base(ids[i]))==ids[i]):
 				return false
 		var household: int=people[ids[i]]["household"]
 		if household!=0:
@@ -467,6 +612,8 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 			if _alive(id) and not _bases.is_independent(_board.member_base(id)):
 				return false
 		if _alive(pair[0]) and _alive(pair[1]) and _board.member_base(pair[0])!=_board.member_base(pair[1]):
+			return false
+		if _alive(pair[0]) and _alive(pair[1]) and (people[pair[0]]["migration_target"]!=people[pair[1]]["migration_target"] or people[pair[0]]["migration_tick"]!=people[pair[1]]["migration_tick"]):
 			return false
 	var leaders := {}
 	var base_ids: Array = _bases.independent_ids()

@@ -393,6 +393,50 @@ func ration_route(base: int,worker: int,target: Dictionary,remote: bool = false)
 		return {}
 	return RationRoute.next_step(_site,_bases,base,_bases.base_view(base)["bounds"],_actors.actor_view(worker)["pixel"],target["pixel"],target["source"] == 0,RationRoute.ACCESS,false,_travel_margin(base,worker),_travel_region(base,worker,remote))
 
+# Runtime-only navigation hints. No authority or save state resides here;
+# every actual movement rechecks claim, active-region and site geometry.
+var _migration_routes: Dictionary={}
+
+# Migration is a walk through public ground and the two consenting claims.
+# It never grants stock access or crosses an inactive region/third territory.
+func migration_route(origin: int,destination: int,worker: int,returning: bool) -> Dictionary:
+	if origin==destination or not _bases.is_independent(origin) or not _bases.is_independent(destination) or not _repair_member(origin,worker) or _actors.outside_active_region(worker):
+		return {}
+	var actor: Dictionary=_actors.actor_view(worker)
+	if actor.get("state",-1)!=Registry.State.ROUTINE or actor["floor"]!=0:
+		return {}
+	var target_base:=origin if returning else destination
+	var other:=destination if returning else origin
+	var point:=ration_point(target_base)
+	if point.is_empty():
+		return {}
+	var target_claim: Rect2i=_bases.base_view(target_base)["bounds"]
+	var other_claim: Rect2i=_bases.base_view(other)["bounds"]
+	var limit:=RationRoute.bounds_pixels(target_claim.merge(other_claim)).grow(RationRoute.FORAGE_MARGIN)
+	var region:=_active_region()
+	var pixel: Vector2i=actor["pixel"]
+	# A consumed prefix is recognized from the actual current position;
+	# a failed move, injury detour, changed direction or load replans.
+	var cached: Dictionary=_migration_routes.get(worker,{})
+	if cached.get("base")==target_base and cached.get("other")==other and cached.get("target")==point["pixel"]:
+		var path: Array=cached["path"]
+		if not path.is_empty() and pixel==path[0]:
+			path.pop_front()
+			cached["origin"]=pixel
+		if pixel==cached["origin"] and not path.is_empty():
+			var next: Vector2i=path[0]
+			var delta: Vector2i=next-pixel
+			if region.has_point(next) and RationRoute._allowed(next,limit,_bases,target_base,other) and not _scout_memory.risky(worker,next,_scout_now()) and _site.can_step(pixel,delta,0):
+				return {"status":"walking","delta":delta}
+	_migration_routes.erase(worker)
+	var route:=RationRoute.next_step(_site,_bases,target_base,target_claim,pixel,point["pixel"],true,RationRoute.ACCESS,false,RationRoute.RETURN_MARGIN,region,other,limit)
+	if route.get("status")=="walking":
+		if _scout_memory.risky(worker,pixel+route["delta"],_scout_now()):
+			return {}
+		if route.has("path"):
+			_migration_routes[worker]={"base":target_base,"other":other,"target":point["pixel"],"origin":pixel,"path":route["path"]}
+	return route
+
 func consume_worker_ration(base: int,worker: int,item: String) -> bool:
 	if not _forage_actor(base,worker) or not _bases.worker_inside(base,worker):
 		return false

@@ -1,0 +1,30 @@
+# Living World — L03c2a: mobilidade voluntária de moradores e famílias (27/12/2026)
+
+## Contrato
+
+Incremento da PR draft #139, parent `6caaa7ea021c2eefc7e276ea6c38a24576613bf9`. Main 0.5.0, release, launcher e perfis Shelter não são modificados.
+
+- **Conhecimento e consentimento:** um morador que realmente encontra o líder na outra comunidade, ativo, seguro, em rotina e com contato visível de até 64 px, pode formar confiança bilateral (+2 por fase elegível). A partir de 60 nos dois sentidos e de reservas suficientes **nesse encontro**, guarda um único convite de origem conhecida. O convite é uma observação anterior, não reserva permanente nem acesso ao estoque. Não consulta estoques à distância para decidir iniciar ou continuar a viagem.
+- **Partida:** após escassez e insatisfação pelos limiares de L03c1, o residente sem família ou os integrantes vivos do núcleo escolhido podem iniciar migração se livres, calmos, no território inicial e com convite para o mesmo destino. A família só parte se todos estiverem dispostos. Um plano por comunidade de origem; núcleos iniciais 1/2 e fundadores vivos continuam fixos. Afiliação, inventário, cargo e propriedade não mudam ao partir.
+- **Movimento:** passos cardinais físicos de até 8 px, na região ativa, em terreno público e nos dois claims envolvidos. A geometria de cada passo é revalidada; não atravessa terceiro território nem risco local lembrado. Defesa/fuga, medicina, sono e ração permanecem prioritários; conversa, escolta, tarefa, sangramento, carga e expedição bloqueiam o início ou interrompem a marcha. Fora da região ativa não há migração nem trabalho remoto de deslocamento por esse plano. Necessidades continuam sendo processadas pelas autoridades existentes.
+- **Chegada/recusa:** o líder atual deve estar presente, livre, seguro e em contato físico com todos os integrantes. Confiança bilateral >=60 e reserva acima da população projetada são reavaliadas nesse instante. A board valida todos antes de transferir o vínculo de uma só vez; primeiro membro sozinho não é aceito. Sem estoque ou consentimento, todos retornam por passos reais com a afiliação original. Após seis ciclos sociais (3600 ticks), ausência de aceite inicia retorno, não teleporte. Caminho bloqueado é reavaliado e pode aguardar; não há garantia de alcançar destino arbitrário. Ao concluir ou retornar, consome-se o convite e aplica-se cooldown de três fases. Estoques e inventários não são transferidos nem criados.
+- **Projeção:** conversa E do perfil Living World indica destino da migração ou retorno à comunidade de origem. Abrir conversa pausa a marcha deste NPC; fechar libera a rotina.
+
+### Limites
+
+É o subincremento L03c2a (mobilidade para comunidade conhecida): não é busca autônoma de comunidades distantes. O cenário controlado usa visita física pela mesma rota e afinidades determinísticas de teste para adquirir o convite; a simulação padrão ainda não dispõe de exploração social de longo alcance que garanta o primeiro encontro entre os dois núcleos de origem. Não há mudança de fundadores, migração fora da região ativa, votação formal, negociação entre governos, dissolução familiar, reprodução, novos territórios, diplomacia ou comércio. Estes são trabalhos posteriores. As regras de convite e reserva são provisórias.
+
+## Persistência e desempenho
+
+Schema **35**: linha de 72 bytes (56 anteriores + known_base s32 + migration_target s32, negativo no retorno + migration_tick s64). Leitura 29–34 preservada; schema 34 inicializa os novos campos em zero. A geração antiga permanece imutável. O codec valida referências, datas faseadas, limites e coerência do plano para o par vivo; rejeita família com plano dividido. Não há duplicação da autoridade de composição da comunidade.
+
+Rota de migração limitada a 128 expansões A* com arestas de 32 px, cada uma validada em 4 passos de 8 px. Cache **somente em memória** de pontos concretos, descartado no load/alteração de objetivo/detour e conferido antes de cada passo, incluindo região, propriedade territorial, risco lembrado e geometria. O cache não autoriza ação nem integra save; reconstrução após F9 pode escolher um caminho legal diferente. Pico de busca permanece variável; não equivale a FPS.
+
+## Validação local
+
+- Godot 4.8 headless, XDG isolado: **278/278** verificações Living World na revisão final, incluindo **45/45** do cenário direcionado; 85 suítes anteriores e benchmark CPU (87 execuções incluindo Living World na regressão) sem falha após a otimização, com nova execução focada após o último ajuste de convite. Cenários: visita, convite, família, escassez, ameaça, primeira chegada, aceitação conjunta, recusa sem conhecimento remoto, retorno real, conservação, HUD, F5/F9-equivalente, rejeição de plano dividido. O ciclo integrado `tick_survival` chega ao destino conjuntamente em 1194 ticks (após o primeiro ciclo de marcha), sem passos manuais. Cenários de decisão isolados usam avanço alinhado do relógio, não uma alegação de física real de todas as etapas.
+- Comparação exploratória do custo de consulta da rota na mesma fixture: antes do cache 1.521 amostras, p95 29,554 ms, máximo 39,831 ms; depois 1.534 amostras, p95 0,036 ms, máximo 16,503 ms. Medição de uma chamada local headless, sem promessa de FPS no hardware do proprietário e sem equivalência de rotas exatas.
+- Migração real a partir da árvore histórica OzGame (300/300 blobs verificados no parent): geração 34 SHA-256 `29c112d17e617acf098953cbf8bfabd962afbf63a8333a2839c1b8f06b081246`, restore 35 com os campos anteriores iguais e novos campos zerados, geração 2 salva, bytes da geração 1 preservados.
+- Modo de verificação física opcional `--oz-migration-only --oz-migration-demo-save` produz uma geração de demonstração em `user://living-world-migration-demo/v1`, nunca no perfil normal. O verificador Linux pode copiar a fixture para um perfil temporário separado e iniciar o jogo para F9/F5.
+
+CI oficial Godot 4.7.2, teste físico Linux e demais critérios L03–L06 seguem obrigatórios. Sem homologação física, merge ou release neste incremento.

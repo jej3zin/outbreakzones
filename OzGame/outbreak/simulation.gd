@@ -154,6 +154,9 @@ func _civilian_cycle() -> void:
 				continue
 			if _npc_seek_ration(id):
 				continue
+			if social!=null and social.migration_target(id)!=0:
+				_npc_migration_step(id)
+				continue
 			if _npc_seek_supply(id,true):
 				continue
 			if _npc_continue_expedition(id):
@@ -720,6 +723,17 @@ func _npc_seek_ration(id: int) -> bool:
 				return true
 	return false
 
+# Survival and immediate threat responses run first; no concurrent
+# autonomous procurement or work while a migration plan is active.
+func _npc_migration_step(id: int) -> void:
+	if not _social_membership_free(id) or not _social_safe(id):
+		return
+	var target: int=social.migration_target(id)
+	var origin: int=_agriculture.planting_orders().member_base(id)
+	var route: Dictionary=_maintenance.migration_route(origin,absi(target),id,target<0)
+	if route.get("status")=="walking":
+		registry.move_step(id,route["delta"])
+
 func _npc_return_home(id: int) -> bool:
 	# Return after valid external procurement opportunities are evaluated.
 	var base := _npc_forage_base(id)
@@ -872,7 +886,10 @@ func _remote_work_cycle() -> void:
 		if consumed:
 			continue
 		if not categories.is_empty():
-			_remote_step(id,_maintenance.remote_home_route(base,id))
+			if social==null or social.migration_target(id)==0:
+				_remote_step(id,_maintenance.remote_home_route(base,id))
+			continue
+		if social!=null and social.migration_target(id)!=0:
 			continue
 		if not _npc_farm_ready(id):
 			continue

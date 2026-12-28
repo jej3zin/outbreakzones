@@ -18,6 +18,7 @@ const Calendar = preload("res://world/calendar.gd")
 const Clock = preload("res://core/world_clock.gd")
 var checks := 0
 var fails := 0
+var migration_samples: Array[int]=[]
 
 func check(ok: bool,label: String) -> void:
 	checks += 1
@@ -264,7 +265,7 @@ func test_social(scene: Node) -> void:
 	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
 	freeze(scene)
 	var migrated: Dictionary = scene.capture_play_state()
-	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema34 saves a new generation")
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema35 saves a new generation")
 	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
 	sim=scene.simulation()
 	social=sim.social
@@ -319,13 +320,13 @@ func schema29_fixture(state: Dictionary,generation: int) -> PackedByteArray:
 
 func legacy_social_fixture(state: Dictionary,generation: int,schema: int) -> PackedByteArray:
 	var raw := Codec.encode(state,generation)
-	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema==33 else schema29_fixture(state,generation)
+	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34] else schema29_fixture(state,generation)
 	var body := raw.slice(0,Codec.HEADER)
 	body.encode_s32(4,schema)
 	body.encode_s32(12,nested.size())
 	var offset := Codec.HEADER
 	for row in state["social"]["people"]:
-		body.append_array(raw.slice(offset,offset+(28 if schema==30 else Codec.DIRECTIONAL_PERSON_BYTES)))
+		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES))))
 		offset+=Codec.PERSON_BYTES
 	for row in state["social"]["links"]:
 		body.append_array(raw.slice(offset,offset+(12 if schema==30 else Codec.LINK_BYTES)))
@@ -356,7 +357,7 @@ func test_social_b(scene: Node) -> void:
 	var expected31 := directional.duplicate(true)
 	expected31["schema"]=31
 	for row in expected31["social"]["people"]:
-		for field in ["household","discontent","membership_tick"]:
+		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick"]:
 			row.erase(field)
 	check(Codec.decode(raw31,1).get("state")==expected31 and Codec.encode(expected31,1).is_empty(),"legacy31 direction and player trust retained, read-only")
 	check(scene.restore_play_state(expected31),"legacy31 restored")
@@ -369,6 +370,17 @@ func test_social_b(scene: Node) -> void:
 	check(scene.restore_play_state(expected33),"legacy33 migrates current state")
 	freeze(scene)
 	check(scene.capture_play_state()==directional,"legacy33 exact current state")
+	var raw34:=legacy_social_fixture(directional,1,34)
+	var expected34:=directional.duplicate(true)
+	expected34["schema"]=34
+	for row in expected34["social"]["people"]:
+		for field in ["known_base","migration_target","migration_tick"]:
+			row.erase(field)
+	check(Codec.decode(raw34,1).get("state")==expected34 and Codec.encode(expected34,1).is_empty(),"schema34 membership reads without new migration fields")
+	check(scene.restore_play_state(expected34),"schema34 migrates into new session")
+	freeze(scene)
+	check(scene.capture_play_state()==directional,"schema34 preserves prior social state exactly")
+
 	check(scene.restore_play_state(initial),"restore initial social fixture")
 	freeze(scene)
 	var old_bytes := schema30_fixture(initial,1)
@@ -383,7 +395,7 @@ func test_social_b(scene: Node) -> void:
 	var store := Store.new(legacy_store,Codec)
 	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
 	freeze(scene)
-	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 34 generation")
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 35 generation")
 	sim=scene.simulation()
 	social=sim.social
 	actors=sim.registry
@@ -521,7 +533,7 @@ func test_report_reconciliation(scene: Node) -> void:
 		return
 	check(upkeep.scout_exchange(1,11,10)==0 and upkeep.scout_report_checkpoint()==reports,"reported danger cannot circulate as direct observation")
 	var state: Dictionary=scene.capture_play_state()
-	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema34 nests R7d reports")
+	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema35 nests R7d reports")
 	var raw:=Codec.encode(state,5)
 	check(not raw.is_empty() and Codec.decode(raw,5).get("state")==state,"claims, social data and reports round-trip together")
 	var shelter_raw:=Reports.encode(state["world"],5)
@@ -668,6 +680,151 @@ func test_membership_scheduler(scene: Node) -> void:
 	check(sim.social.restore(state) and scene.get("_bases").worker_inside(1,12),"resident reaches last patience threshold")
 	check(coarse_ticks(sim,survival,Vector2i.ZERO,1) and board.member_base(12)==0,"actual tick_survival automatically releases discontented NPC")
 
+# Walk the real route with one bounded legal step per call. Fixture-only
+# outward reconnaissance establishes firsthand knowledge before scarcity.
+func migration_walk(sim: RefCounted,upkeep: RefCounted,id: int,returning: bool) -> bool:
+	for step in range(500):
+		var begin:=Time.get_ticks_usec()
+		var route: Dictionary=upkeep.migration_route(1,2,id,returning)
+		migration_samples.append(Time.get_ticks_usec()-begin)
+		if route.get("status")=="access":
+			return true
+		if route.get("status")!="walking" or not sim.registry.move_step(id,route["delta"]):
+			print("MIGRATION_ROUTE_STOP ",id," ",step," ",sim.registry.actor_view(id)["pixel"]," ",route)
+			return false
+	return false
+
+func test_migration(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var actors: RefCounted=sim.registry
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var board: RefCounted=scene.get("_agriculture").planting_orders()
+	var social: RefCounted=sim.social
+	var bases: RefCounted=scene.get("_bases")
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	var peer: int=actors.spawn_at(Vector2i(184,48))
+	check(peer>0 and actors.sync_active(Vector2i.ZERO) and board.enroll_independent(1,peer),"migration household fixture enrolled")
+	social._sync_people()
+	check(social._set_link(12,peer,80,80),"bilateral household tie")
+	social._form_household(12,peer)
+	check(social.person(12)["family"]==Social.household_id(12,peer),"chosen household formed")
+	check(social.person(12)["known_base"]==0 and social.person(peer)["known_base"]==0,"unknown claim excluded before direct contact")
+	for id in [12,peer]:
+		if not migration_walk(sim,upkeep,id,false):
+			check(false,"actual route to destination is traversable")
+			return
+		check(bases.worker_inside(2,id) and board.member_base(id)==1,"physical reconnaissance without enrollment")
+		check(social._set_link(id,13,80,80),"reciprocal affinity fixture")
+		check(membership_phase(scene) and social.person(id)["known_base"]==2,"knowledge learned from physical leader contact")
+		if not migration_walk(sim,upkeep,id,true):
+			check(false,"actual route home is traversable")
+			return
+		check(bases.worker_inside(1,id),"physical return from visit")
+	check(upkeep._stocks[1].apply({"water":-10}),"scarcity triggers household decision")
+	for _i in range(Social.DISCONTENT_LIMIT+1):
+		check(membership_phase(scene),"scarcity phase evaluated")
+	check(social.migration_target(12)==2 and social.migration_target(peer)==2 and board.member_base(12)==1 and board.member_base(peer)==1,"household starts coordinated plan, affiliation unchanged")
+	if social.migration_target(12)!=2:
+		return
+	var old_position: Vector2i=actors.actor_view(12)["pixel"]
+	sim._npc_migration_step(12)
+	var moved: Vector2i=actors.actor_view(12)["pixel"]
+	check(moved!=old_position and (moved-old_position).length()<=8,"scheduler walks bounded physical step")
+	var active: Dictionary=scene.capture_play_state()
+	# Optional physical acceptance fixture; a separate save directory
+	# prevents this synthetic scenario from touching the normal profile.
+	if "--oz-migration-only" in OS.get_cmdline_user_args() and "--oz-migration-demo-save" in OS.get_cmdline_user_args():
+		var demo:=Store.new("user://living-world-migration-demo/v1",Codec)
+		var saved: Dictionary=demo.save(active)
+		if saved.get("status")!="ok" or saved.get("generation")!=1:
+			check(false,"isolated physical fixture creation")
+		else:
+			print("OZ_MIGRATION_DEMO_READY")
+	var raw:=Codec.encode(active,1)
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==active and scene.restore_play_state(active),"in-flight plan and position roundtrip")
+	freeze(scene)
+	sim=scene.simulation()
+	actors=sim.registry
+	upkeep=scene.get("_maintenance")
+	board=scene.get("_agriculture").planting_orders()
+	social=sim.social
+	bases=scene.get("_bases")
+	scene.get("_escort").contact=12
+	check(scene._talk_text().contains("Migração • Destino: comunidade 2"),"outbound status shown in conversation")
+	scene.get("_escort").contact=0
+	var broken:=active.duplicate(true)
+	for row in broken["social"]["people"]:
+		if row["id"]==peer:
+			row["migration_target"]=0
+			row["migration_tick"]=0
+	check(Codec.encode(broken,1).is_empty() and not scene.restore_play_state(broken),"split household plan rejected")
+	check(not board.transfer_independent(1,2,[12,peer]),"board rejects transfer before both arrive")
+	var hold: Vector2i=actors.actor_view(12)["pixel"]
+	check(actors.set_threat(12,true),"threat interruption fixture")
+	sim._npc_migration_step(12)
+	check(actors.actor_view(12)["pixel"]==hold and social.migration_target(12)==2,"danger pauses migration without rewriting plan")
+	actors.set_threat(12,false)
+	# Test the real scheduler before restoring the deterministic decision fixture.
+	var survival: RefCounted=scene.get("_survival")
+	check(coarse_ticks(sim,survival,Vector2i.ZERO,sim.AI_INTERVAL) and actors.actor_view(12)["pixel"]!=hold,"live tick_survival runs migration movement")
+	# Exercise the same running scheduler continuously, without calling
+	# the route/membership helpers that isolate the other test scenarios.
+	var integrated:=true
+	var ticks:=0
+	for i in range(Social.MIGRATION_TIMEOUT):
+		if not sim.tick_survival(Vector2i.ZERO,survival,Session.Activity.REST,true,false,false) or board.member_base(12)!=board.member_base(peer):
+			integrated=false
+			break
+		ticks=i+1
+		if board.member_base(12)==2:
+			break
+	check(integrated and board.member_base(12)==2 and board.member_base(peer)==2,"continuous live scheduler completes joint migration without manual steps")
+	print("OZ_MIGRATION_LIVE_TICKS ",ticks," AFFILIATION ",board.member_base(12)," ",board.member_base(peer))
+	check(scene.restore_play_state(active),"restore the active decision fixture")
+	freeze(scene)
+	sim=scene.simulation()
+	actors=sim.registry
+	upkeep=scene.get("_maintenance")
+	board=scene.get("_agriculture").planting_orders()
+	social=sim.social
+	bases=scene.get("_bases")
+	# Stock at the destination may change after invitations were learned.
+	check(upkeep._stocks[2].apply({"water":-10}),"destination reserve withdrawn after departure")
+	check(membership_phase(scene) and social.migration_target(12)==2,"remote stock change not magically known to travellers")
+	check(migration_walk(sim,upkeep,12,false) and migration_walk(sim,upkeep,peer,false),"both arrive at changed destination")
+	check(membership_phase(scene) and social.migration_target(12)==-2 and social.migration_target(peer)==-2 and board.member_base(12)==1 and board.member_base(peer)==1,"host refuses without splitting family or granting affiliation")
+	scene.get("_escort").contact=12
+	check(scene._talk_text().contains("Migração • Retorno à comunidade 1"),"return status shown in conversation")
+	scene.get("_escort").contact=0
+	var returning: Dictionary=scene.capture_play_state()
+	check(Codec.decode(Codec.encode(returning,2),2).get("state")==returning,"returning plan checkpoint")
+	check(migration_walk(sim,upkeep,12,true) and migration_walk(sim,upkeep,peer,true),"refused family physically returns")
+	check(membership_phase(scene) and social.migration_target(12)==0 and social.migration_target(peer)==0,"real return terminates plan with cooldown")
+	# Rewind this isolated test scene only, not a user save.
+	check(scene.restore_play_state(active),"restore active plan for success branch")
+	freeze(scene)
+	sim=scene.simulation()
+	actors=sim.registry
+	upkeep=scene.get("_maintenance")
+	board=scene.get("_agriculture").planting_orders()
+	social=sim.social
+	bases=scene.get("_bases")
+
+	var before1: Dictionary=upkeep.stock_view(1)["counts"]
+	var before2: Dictionary=upkeep.stock_view(2)["counts"]
+	check(migration_walk(sim,upkeep,12,false) and membership_phase(scene) and board.member_base(12)==1,"first arrival cannot split family")
+	check(migration_walk(sim,upkeep,peer,false),"second household member walks to destination")
+	check(membership_phase(scene) and board.member_base(12)==2 and board.member_base(peer)==2,"host accepts entire household atomically")
+	check(upkeep.stock_view(1)["counts"]==before1 and upkeep.stock_view(2)["counts"]==before2,"relocation creates no stock or transfer credit")
+	check(social.person(12)["family"]==Social.household_id(12,peer) and social.migration_target(12)==0 and social.migration_target(peer)==0 and social.person(12)["known_base"]==0 and social.person(peer)["known_base"]==0,"family identity preserved and consumed invitations cleared")
+	check(not Codec.encode(scene.capture_play_state(),2).is_empty(),"arrived household save valid")
+	if not migration_samples.is_empty():
+		migration_samples.sort()
+		print("OZ_MIGRATION_ROUTE_SAMPLES ",migration_samples.size()," P95_US ",migration_samples[mini(migration_samples.size()-1,ceili(migration_samples.size()*0.95)-1)]," MAX_US ",migration_samples[-1])
+
+
 func _run() -> void:
 	var scene = Preview.instantiate()
 	root.add_child(scene)
@@ -675,6 +832,13 @@ func _run() -> void:
 	if not scene.get("_living_world"):
 		push_error("Run with --oz-outbreak --oz-shelter --oz-living-world")
 		quit(1)
+		return
+	if "--oz-migration-only" in OS.get_cmdline_user_args():
+		test_migration(scene)
+		print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
+		if fails==0:
+			print("OZ_LIVING_WORLD_PASS")
+		quit(0 if fails==0 else 1)
 		return
 	var sim: RefCounted = scene.simulation()
 	var bases: RefCounted = scene.get("_bases")
@@ -820,6 +984,12 @@ func _run() -> void:
 			test_membership_scheduler(member_scene)
 		member_scene.queue_free()
 		await process_frame
+	var migration_scene=Preview.instantiate()
+	root.add_child(migration_scene)
+	freeze(migration_scene)
+	test_migration(migration_scene)
+	migration_scene.queue_free()
+	await process_frame
 	print("OZ_LIVING_WORLD_CHECKS ",checks," FAIL ",fails)
 	if fails == 0:
 		print("OZ_LIVING_WORLD_PASS")

@@ -67,6 +67,20 @@ func enroll_independent(base: int,worker: int) -> bool:
 	_members[worker] = base
 	return true
 
+# Atomic independent transfer: no intermediate outsider, no partial family.
+# The social planner owns consent; the board rechecks physical authorization.
+func transfer_independent(origin: int,destination: int,workers: Array) -> bool:
+	if origin==destination or not _bases.is_independent(origin) or not _bases.is_independent(destination) or workers.size()<1 or workers.size()>2:
+		return false
+	var seen := {}
+	for id in workers:
+		if seen.has(id) or member_base(id)!=origin or id==_bases.founding_actor(origin) or busy(id) or id not in _actors.active_ids() or not _bases.worker_inside(destination,id):
+			return false
+		seen[id]=true
+	for id in workers:
+		_members[id]=destination
+	return true
+
 func leave(worker: int) -> bool:
 	if not _members.erase(worker):
 		return false
