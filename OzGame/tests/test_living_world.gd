@@ -265,7 +265,7 @@ func test_social(scene: Node) -> void:
 	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
 	freeze(scene)
 	var migrated: Dictionary = scene.capture_play_state()
-	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema37 saves a new generation")
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema38 saves a new generation")
 	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
 	sim=scene.simulation()
 	social=sim.social
@@ -320,13 +320,13 @@ func schema29_fixture(state: Dictionary,generation: int) -> PackedByteArray:
 
 func legacy_social_fixture(state: Dictionary,generation: int,schema: int) -> PackedByteArray:
 	var raw := Codec.encode(state,generation)
-	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34,35,36] else schema29_fixture(state,generation)
+	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34,35,36,37] else schema29_fixture(state,generation)
 	var body := raw.slice(0,Codec.HEADER)
 	body.encode_s32(4,schema)
 	body.encode_s32(12,nested.size())
 	var offset := Codec.HEADER
 	for row in state["social"]["people"]:
-		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.DISCOVERY_PERSON_BYTES if schema==36 else (Codec.MIGRATION_PERSON_BYTES if schema==35 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES))))))
+		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.SURVEY_PERSON_BYTES if schema==37 else (Codec.DISCOVERY_PERSON_BYTES if schema==36 else (Codec.MIGRATION_PERSON_BYTES if schema==35 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES)))))))
 		offset+=Codec.PERSON_BYTES
 	for row in state["social"]["links"]:
 		body.append_array(raw.slice(offset,offset+(12 if schema==30 else Codec.LINK_BYTES)))
@@ -357,7 +357,7 @@ func test_social_b(scene: Node) -> void:
 	var expected31 := directional.duplicate(true)
 	expected31["schema"]=31
 	for row in expected31["social"]["people"]:
-		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick","community_lead","survey_phase","survey_sector","survey_tick"]:
+		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick","community_lead","survey_phase","survey_sector","survey_tick","lead_pixel","lead_tick","visit_base","visit_pixel"]:
 			row.erase(field)
 	check(Codec.decode(raw31,1).get("state")==expected31 and Codec.encode(expected31,1).is_empty(),"legacy31 direction and player trust retained, read-only")
 	check(scene.restore_play_state(expected31),"legacy31 restored")
@@ -374,7 +374,7 @@ func test_social_b(scene: Node) -> void:
 	var expected34:=directional.duplicate(true)
 	expected34["schema"]=34
 	for row in expected34["social"]["people"]:
-		for field in ["known_base","migration_target","migration_tick","community_lead","survey_phase","survey_sector","survey_tick"]:
+		for field in ["known_base","migration_target","migration_tick","community_lead","survey_phase","survey_sector","survey_tick","lead_pixel","lead_tick","visit_base","visit_pixel"]:
 			row.erase(field)
 	check(Codec.decode(raw34,1).get("state")==expected34 and Codec.encode(expected34,1).is_empty(),"schema34 membership reads without new migration fields")
 	check(scene.restore_play_state(expected34),"schema34 migrates into new session")
@@ -395,7 +395,7 @@ func test_social_b(scene: Node) -> void:
 	var store := Store.new(legacy_store,Codec)
 	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
 	freeze(scene)
-	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 37 generation")
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 38 generation")
 	sim=scene.simulation()
 	social=sim.social
 	actors=sim.registry
@@ -533,7 +533,7 @@ func test_report_reconciliation(scene: Node) -> void:
 		return
 	check(upkeep.scout_exchange(1,11,10)==0 and upkeep.scout_report_checkpoint()==reports,"reported danger cannot circulate as direct observation")
 	var state: Dictionary=scene.capture_play_state()
-	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema37 nests R7d reports")
+	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema38 nests R7d reports")
 	var raw:=Codec.encode(state,5)
 	check(not raw.is_empty() and Codec.decode(raw,5).get("state")==state,"claims, social data and reports round-trip together")
 	var shelter_raw:=Reports.encode(state["world"],5)
@@ -719,7 +719,7 @@ func test_discovery(scene: Node) -> void:
 	check(social.person(11)["discovered_base"]==0,"reported lead cannot be retransmitted as firsthand")
 	var state: Dictionary=scene.capture_play_state()
 	var raw:=Codec.encode(state,1)
-	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==state,"schema37 preserves provenance")
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==state,"schema38 preserves provenance")
 	var legacy:=legacy_social_fixture(state,1,35)
 	var decoded:=Codec.decode(legacy,1)
 	check(decoded.get("status")=="ok","schema35 byte fixture is readable")
@@ -815,6 +815,93 @@ func test_survey(scene: Node) -> void:
 	check(social.person(12)["known_base"]==0 and social.migration_target(12)==0,"discovery not an invitation")
 	print("OZ_SURVEY_RESULT ",started," ",left," ",found," ",returned," PEAK ",peak)
 	
+# Continuation of the live autonomous survey. A new local resident
+# learns the exact public encounter from the scout through trusted contact.
+func test_reported_visit(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var social: RefCounted=sim.social
+	var actors: RefCounted=sim.registry
+	var survival: RefCounted=scene.get("_survival")
+	var bases: RefCounted=scene.get("_bases")
+	var board: RefCounted=scene.get("_agriculture").planting_orders()
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var source: Dictionary=social._people[12]
+	var reported: Vector2i=source["lead_pixel"]
+	check(source["community_lead"]==2 and source["lead_tick"]>0 and bases.base_at(Vector3i(floori(float(reported.x)/32),floori(float(reported.y)/32),0))==0,"scout remembers its actual public encounter")
+	if source["lead_tick"]==0:
+		return
+	var resident: int=actors.spawn_at(actors.actor_view(12)["pixel"])
+	check(resident>0 and actors.sync_active(Vector2i.ZERO) and board.enroll_independent(1,resident),"local unpaired resident fixture")
+	social._sync_people()
+	check(social.person(resident)["discovered_base"]==0 and not social.person(resident)["lead_located"],"new resident has no distant coordinates")
+	check(social._set_link(12,resident,65,65),"trusted but unpaired peers")
+	for i in range(4):
+		if social.person(resident)["discovery_reported"]:
+			break
+		check(membership_phase(scene),"physical trusted report phase")
+	check(social.person(resident)["discovery_reported"] and social._people[resident]["lead_pixel"]==reported and social._people[resident]["lead_tick"]==source["lead_tick"],"report copies encounter point and original observation time")
+	check(social.person(resident)["known_base"]==0 and board.member_base(resident)==1,"report is not consent or membership")
+	if not social.person(resident)["discovery_reported"]:
+		return
+	var report_state: Dictionary=scene.capture_play_state()
+	var old37:=Codec.decode(legacy_social_fixture(report_state,1,37),1)
+	var restored37:=Codec.restore(old37.get("state",{}))
+	check(not restored37.is_empty() and restored37["simulation"].social.person(resident)["discovery_reported"] and not restored37["simulation"].social.person(resident)["lead_located"],"legacy37 preserves ID-only report without inventing a location")
+	var started:=false
+	var direct:=false
+	var returned:=false
+	var legal:=true
+	var reloaded:=false
+	for i in range(7000):
+		var before: Vector2i=actors.actor_view(resident)["pixel"]
+		if not sim.tick_survival(Vector2i.ZERO,survival,Session.Activity.REST,true,false,false):
+			check(false,"live visit tick")
+			break
+		var phase: int=social.survey_phase(resident)
+		var after: Vector2i=actors.actor_view(resident)["pixel"]
+		if social.visit_base(resident)!=0:
+			started=true
+			if social.visit_pixel(resident)!=reported or (after-before).length()>8 or bases.base_at(Vector3i(floori(float(after.x)/32),floori(float(after.y)/32),0)) not in [0,1]:
+				legal=false
+			if not reloaded and phase==Social.SURVEY_OUT and (after-before).length()>0 and not bases.worker_inside(1,resident):
+				var active: Dictionary=scene.capture_play_state()
+				var raw:=Codec.encode(active,1)
+				check(not raw.is_empty() and Codec.decode(raw,1).get("state")==active,"directed visit persisted with frozen reported target")
+				for field in ["lead_tick","visit_base","visit_pixel"]:
+					var bad:=active.duplicate(true)
+					for row in bad["social"]["people"]:
+						if row["id"]==resident:
+							row[field]=Vector2i(99999,99999) if field=="visit_pixel" else 999999999999
+					check(Codec.encode(bad,1).is_empty(),"reject malformed "+field)
+				check(upkeep.social_survey_route(1,resident,0,false,true,Vector2i(880,624)).is_empty(),"foreign claim point cannot authorize entry")
+				if "--oz-visit-demo-save" in OS.get_cmdline_user_args():
+					var demo:=Store.new("user://living-world-visit-demo/v1",Codec)
+					check(demo.save(active).get("status")=="ok","isolated directed visit demo")
+				check(scene.restore_play_state(active),"reload active visit")
+				freeze(scene)
+				sim=scene.simulation()
+				social=sim.social
+				actors=sim.registry
+				survival=scene.get("_survival")
+				bases=scene.get("_bases")
+				board=scene.get("_agriculture").planting_orders()
+				upkeep=scene.get("_maintenance")
+				check(social.visit_base(resident)==2 and social.visit_pixel(resident)==reported and actors.actor_view(resident)["pixel"]==after,"exact saved destination and position")
+				reloaded=true
+		if social.person(resident)["discovered_base"]==2 and not social.person(resident)["discovery_reported"]:
+			direct=true
+		if started and phase==Social.SURVEY_IDLE and bases.worker_inside(1,resident):
+			returned=true
+			break
+		if i%600==0:
+			print("OZ_VISIT_TRACE ",i," id ",resident," phase ",phase," dest ",social.visit_base(resident)," pixel ",after)
+	check(started and reloaded,"live scheduler selects reported visit and resumes")
+	check(legal and board.member_base(resident)==1,"public walking only and original affiliation")
+	check(direct,"recipient confirms report through own physical contact")
+	check(returned,"recipient returns physically")
+	check(social.person(resident)["known_base"]==0 and social.migration_target(resident)==0,"confirmation still does not create invitation")
+	print("OZ_VISIT_RESULT ",resident," ",started," ",direct," ",returned," target ",reported)
+
 func test_migration(scene: Node) -> void:
 	var sim: RefCounted=scene.simulation()
 	var actors: RefCounted=sim.registry
@@ -956,6 +1043,12 @@ func _run() -> void:
 	if not scene.get("_living_world"):
 		push_error("Run with --oz-outbreak --oz-shelter --oz-living-world")
 		quit(1)
+		return
+	if "--oz-visit-only" in OS.get_cmdline_user_args():
+		test_survey(scene)
+		test_reported_visit(scene)
+		print("OZ_VISIT_CHECKS ",checks," FAIL ",fails)
+		quit(0 if fails==0 else 1)
 		return
 	if "--oz-survey-only" in OS.get_cmdline_user_args():
 		test_survey(scene)
@@ -1128,6 +1221,7 @@ func _run() -> void:
 	root.add_child(survey_scene)
 	freeze(survey_scene)
 	test_survey(survey_scene)
+	test_reported_visit(survey_scene)
 	survey_scene.queue_free()
 	await process_frame
 	var migration_scene=Preview.instantiate()

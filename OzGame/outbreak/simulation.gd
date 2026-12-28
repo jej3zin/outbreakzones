@@ -1188,7 +1188,7 @@ func _npc_social_survey_step(id: int) -> void:
 		return
 	var base:=_npc_forage_base(id)
 	var returning:=phase==Social.SURVEY_RETURN
-	var route: Dictionary=_maintenance.social_survey_route(base,id,social.survey_sector(id),returning)
+	var route: Dictionary=_maintenance.social_survey_route(base,id,social.survey_sector(id),returning,social.visit_base(id)!=0,social.visit_pixel(id))
 	if route.get("status")=="walking" and registry.move_step(id,route["delta"]):
 		_npc_scouting[id]="social_return" if returning else "social_survey"
 		return

@@ -66,3 +66,5 @@ A PR draft #139 originalmente sobre a candidata Shelter (#138) contém L01 e L02
 **28/12/2026 — L03c2b1:** [descoberta social e relatos confiáveis](docs/LIVING_WORLD_L03C2B1.md): contato físico amostrado, procedência, transmissão limitada e schema 36; 300 verificações locais aprovadas. Prospecção social autônoma de longa distância permanece pendente (L03c2b2). CI e homologação física antes da integração.
 
 **28/12/2026 — L03c2b2:** [expedições sociais autônomas](docs/LIVING_WORLD_L03C2B2.md): setores derivados da origem, deslocamento público real, observação e retorno, schema 37 e 316 testes locais aprovados. CI e homologação física pendentes; visitas dirigidas por relatos e exploração offscreen não implementadas.
+
+**28/12/2026 — L03c2b3:** [visitas autônomas a partir de relatos](docs/LIVING_WORLD_L03C2B3.md): memória do ponto público observado, visita persistente sem acesso territorial ou convite automático, schema 38 e 337 verificações locais aprovadas. CI e homologação visual pendentes; exploração offscreen e relações intercomunitárias permanecem posteriores.

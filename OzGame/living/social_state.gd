@@ -32,6 +32,8 @@ const SURVEY_SECTORS := 8
 const SURVEY_MAX_ACTIVE := 4
 const SURVEY_COOLDOWN := 1800
 const SURVEY_TIMEOUT := 1800
+const LEAD_MAX_AGE := Clock.TICKS_PER_DAY
+const VISIT_MARGIN := 896
 const SKILLS := ["farming","repair","logistics","medicine"]
 const FIRST_NAMES := ["Rui","Lia","Davi","Nina","Caio","Vera","Ivo","Bia","Leo","Luna","Noel","Eva"]
 const SURNAMES := ["Azevedo","Matos","Lima","Moura","Freitas","Silva","Nunes","Rios"]
@@ -74,7 +76,7 @@ func _default(id: int) -> Dictionary:
 	for skill in range(SKILLS.size()):
 		xp.append(trait_value(id,skill+5)*2)
 	var day: int = _clock.day_index()
-	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0,"community_lead":0,"survey_phase":0,"survey_sector":0,"survey_tick":0}
+	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0,"community_lead":0,"survey_phase":0,"survey_sector":0,"survey_tick":0,"lead_pixel":Vector2i.ZERO,"lead_tick":0,"visit_base":0,"visit_pixel":Vector2i.ZERO}
 
 func _sync_people() -> void:
 	# Registry IDs only append within a live runtime; death/transformation
@@ -123,6 +125,8 @@ func person(id: int) -> Dictionary:
 	result["discovered_base"]=absi(row["community_lead"])
 	result["discovery_reported"]=row["community_lead"]<0
 	result["survey_phase"]=row["survey_phase"]
+	result["lead_located"]=row["lead_tick"]>0
+	result["visit_base"]=row["visit_base"]
 	result["migration_target"]=abs(int(row["migration_target"]))
 	result["migration_returning"]=row["migration_target"]<0
 	# The fictional calendar, not wall-clock time, advances known age.
@@ -331,8 +335,8 @@ func _group(id: int) -> Array:
 # A single bounded lead: positive = firsthand contact, negative = trusted
 # report. Neither grants admission or authorizes entering foreign territory.
 # Reports are one hop only; no global broadcasts or remote rumor chains.
-# Social surveying stores only a local sector index, a phase and time.
-# No foreign community ID or coordinates are selected as navigation goals.
+# Frontier surveys use own-origin sectors. A directed visit instead uses
+# the reported public encounter point, never the foreign claim center.
 func survey_phase(id: int) -> int:
 	return int(_people.get(id,{}).get("survey_phase",SURVEY_IDLE))
 
@@ -341,6 +345,36 @@ func survey_sector(id: int) -> int:
 
 func survey_elapsed(id: int) -> int:
 	return _now()-int(_people.get(id,{}).get("survey_tick",0))
+
+func visit_base(id: int) -> int:
+	return int(_people.get(id,{}).get("visit_base",0))
+
+func visit_pixel(id: int) -> Vector2i:
+	return _people.get(id,{}).get("visit_pixel",Vector2i.ZERO)
+
+static func _world_pixel(pixel: Vector2i) -> bool:
+	return pixel.x>=Terrain.MIN_PIXEL and pixel.y>=Terrain.MIN_PIXEL and pixel.x<Terrain.MAX_PIXEL and pixel.y<Terrain.MAX_PIXEL
+
+static func _pixel_cell(pixel: Vector2i) -> Vector3i:
+	return Vector3i(floori(float(pixel.x)/Terrain.TILE_SIZE),floori(float(pixel.y)/Terrain.TILE_SIZE),0)
+
+func _visit_in_range(base: int,pixel: Vector2i) -> bool:
+	var claim: Rect2i=_bases.base_view(base).get("bounds",Rect2i())
+	return claim.has_area() and Rect2i(claim.position*Terrain.TILE_SIZE,claim.size*Terrain.TILE_SIZE).grow(VISIT_MARGIN).has_point(pixel)
+
+# Coordinates are the visitor's own sensed public position, never inferred
+# from the host claim or transmitted from a second-hand source.
+func _remember_contact(id: int,base: int) -> void:
+	var row: Dictionary=_people[id]
+	if row["community_lead"]!=base:
+		row["lead_pixel"]=Vector2i.ZERO
+		row["lead_tick"]=0
+	row["community_lead"]=base
+	var actor: Dictionary=_actors.actor_view(id)
+	var point: Vector2i=actor["pixel"]
+	if actor["floor"]==0 and _bases.base_at(_pixel_cell(point))==0:
+		row["lead_pixel"]=point
+		row["lead_tick"]=_now()
 
 func start_survey(id: int,observer: RefCounted,safe: Callable,free_actor: Callable,maintenance: RefCounted) -> bool:
 	if not _people.has(id) or not _alive(id) or survey_phase(id)!=SURVEY_IDLE or migration_target(id)!=0:
@@ -364,6 +398,11 @@ func start_survey(id: int,observer: RefCounted,safe: Callable,free_actor: Callab
 		return false
 	row["survey_phase"]=SURVEY_OUT
 	row["survey_tick"]=_now()
+	# An old ID-only report is not a coordinate. The generic frontier
+	# survey remains available instead of guessing a destination.
+	if row["community_lead"]<0 and absi(row["community_lead"])!=base and row["lead_tick"]>0 and _now()-int(row["lead_tick"])<=LEAD_MAX_AGE and _visit_in_range(base,row["lead_pixel"]):
+		row["visit_base"]=absi(row["community_lead"])
+		row["visit_pixel"]=row["lead_pixel"]
 	return true
 
 func survey_wait(id: int) -> void:
@@ -380,7 +419,10 @@ func survey_finish(id: int) -> void:
 	if survey_phase(id)==SURVEY_IDLE:
 		return
 	_people[id]["survey_phase"]=SURVEY_IDLE
-	_people[id]["survey_sector"]=(survey_sector(id)+1)%SURVEY_SECTORS
+	if visit_base(id)==0:
+		_people[id]["survey_sector"]=(survey_sector(id)+1)%SURVEY_SECTORS
+	_people[id]["visit_base"]=0
+	_people[id]["visit_pixel"]=Vector2i.ZERO
 	_people[id]["survey_tick"]=_now()
 
 func _prune_surveys() -> void:
@@ -389,7 +431,7 @@ func _prune_surveys() -> void:
 			continue
 		if not _alive(id) or not _bases.is_independent(_board.member_base(id)):
 			survey_finish(id)
-		elif survey_phase(id)==SURVEY_OUT and (survey_elapsed(id)>=SURVEY_TIMEOUT or _people[id]["community_lead"]>0):
+		elif survey_phase(id)==SURVEY_OUT and (survey_elapsed(id)>=SURVEY_TIMEOUT or (_people[id]["community_lead"]>0 and (visit_base(id)==0 or _people[id]["community_lead"]==visit_base(id)))):
 			survey_return(id)
 		elif survey_phase(id)==SURVEY_WAIT and survey_elapsed(id)>=CONTACT_INTERVAL:
 			survey_return(id)
@@ -403,8 +445,12 @@ func _share_community_lead(a: int,b: int) -> void:
 		return
 	for pair in [[a,b],[b,a]]:
 		var lead: int=_people[pair[0]]["community_lead"]
-		if lead>0 and lead!=base and _people[pair[1]]["community_lead"]==0:
-			_people[pair[1]]["community_lead"]=-lead
+		var receiver: Dictionary=_people[pair[1]]
+		var source: Dictionary=_people[pair[0]]
+		if lead>0 and lead!=base and (receiver["community_lead"]==0 or (receiver["community_lead"]==-lead and source["lead_tick"]>receiver["lead_tick"])):
+			receiver["community_lead"]=-lead
+			receiver["lead_pixel"]=source["lead_pixel"]
+			receiver["lead_tick"]=source["lead_tick"]
 
 # Sample actual encounters while the existing scout/expedition/work
 # scheduler moves actors. The host's territory and stock are never used as
@@ -420,7 +466,7 @@ func _observe_communities(observer: RefCounted,safe: Callable) -> void:
 			var origin: int=_board.member_base(id)
 			if not _bases.is_independent(origin) or origin==base or not _alive(id) or not _contact(id,host) or not _calm(id,observer) or not safe.call(id):
 				continue
-			_people[id]["community_lead"]=base
+			_remember_contact(id,base)
 
 func _learn_claims(ids: Array,observer: RefCounted,safe: Callable,maintenance: RefCounted,free_actor: Callable) -> void:
 	for base in _bases.independent_ids():
@@ -432,7 +478,7 @@ func _learn_claims(ids: Array,observer: RefCounted,safe: Callable,maintenance: R
 			var origin: int=_board.member_base(id)
 			if not _bases.is_independent(origin) or origin==base or not _alive(id) or migration_target(id)!=0 or not _contact(id,host) or not _calm(id,observer) or not safe.call(id):
 				continue
-			_people[id]["community_lead"]=base
+			_remember_contact(id,base)
 			_set_link(id,host,mini(100,trust(id,host)+2),mini(100,trust(host,id)+2))
 			# Invitation is only an observation of willingness at this
 			# meeting, not a permanent reservation or promise of supplies.
@@ -634,7 +680,7 @@ func checkpoint() -> Dictionary:
 	return {"tick":_last_tick,"people":people,"links":links,"leaders":leaders}
 
 # Staging only: the caller discards this fresh model on any invalid field.
-func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false,prior_migration: bool = false,prior_discovery: bool = false) -> bool:
+func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false,prior_migration: bool = false,prior_discovery: bool = false,prior_survey: bool = false) -> bool:
 	if data.size()!=4 or typeof(data.get("tick"))!=TYPE_INT or data["tick"]<0 or data["tick"]>_now() or typeof(data.get("people"))!=TYPE_ARRAY or typeof(data.get("links"))!=TYPE_ARRAY or typeof(data.get("leaders"))!=TYPE_ARRAY:
 		return false
 	var ids: Array = _actors.all_ids()
@@ -646,7 +692,7 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 	var surveying := {}
 	for i in range(ids.size()):
 		var row: Variant = data["people"][i]
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else (13 if prior_migration else (14 if prior_discovery else 17))))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else (13 if prior_migration else (14 if prior_discovery else (17 if prior_survey else 21)))))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
 			return false
 		for xp in row["xp"]:
 			if typeof(xp)!=TYPE_INT or xp<0 or xp>MAX_XP:
@@ -704,6 +750,26 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 					return false
 				surveying[base]=true
 				if surveying.size()>SURVEY_MAX_ACTIVE:
+					return false
+		if legacy or prior_directional or prior_membership or prior_migration or prior_discovery or prior_survey:
+			people[ids[i]]["lead_pixel"]=Vector2i.ZERO
+			people[ids[i]]["lead_tick"]=0
+			people[ids[i]]["visit_base"]=0
+			people[ids[i]]["visit_pixel"]=Vector2i.ZERO
+		else:
+			if typeof(row.get("lead_pixel"))!=TYPE_VECTOR2I or typeof(row.get("lead_tick"))!=TYPE_INT or row["lead_tick"]<0 or row["lead_tick"]>data["tick"] or typeof(row.get("visit_base"))!=TYPE_INT or typeof(row.get("visit_pixel"))!=TYPE_VECTOR2I:
+				return false
+			if row["lead_tick"]==0:
+				if row["lead_pixel"]!=Vector2i.ZERO:
+					return false
+			elif row["community_lead"]==0 or not _world_pixel(row["lead_pixel"]) or row["lead_tick"]%SAMPLE_INTERVAL!=0:
+				return false
+			if row["visit_base"]==0:
+				if row["visit_pixel"]!=Vector2i.ZERO:
+					return false
+			else:
+				var origin: int=_board.member_base(ids[i])
+				if row["survey_phase"]==SURVEY_IDLE or row["visit_base"]==origin or not _bases.is_independent(row["visit_base"]) or not _world_pixel(row["visit_pixel"]) or not _visit_in_range(origin,row["visit_pixel"]):
 					return false
 		var household: int=people[ids[i]]["household"]
 		if household!=0:

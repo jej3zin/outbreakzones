@@ -443,7 +443,7 @@ const SOCIAL_SURVEY_MARGIN := 896
 const SOCIAL_SECTOR_OFFSETS := [Vector2i(640,544),Vector2i(768,0),Vector2i(640,-544),Vector2i(0,-768),Vector2i(-640,-544),Vector2i(-768,0),Vector2i(-640,544),Vector2i(0,768)]
 var _survey_routes: Dictionary={}
 
-func social_survey_route(base: int,worker: int,sector: int,returning: bool) -> Dictionary:
+func social_survey_route(base: int,worker: int,sector: int,returning: bool,directed: bool = false,reported: Vector2i = Vector2i.ZERO) -> Dictionary:
 	if not _bases.is_independent(base) or not _repair_member(base,worker) or worker not in _actors.active_ids() or sector<0 or sector>=SOCIAL_SECTOR_OFFSETS.size():
 		return {}
 	var actor: Dictionary=_actors.actor_view(worker)
@@ -451,8 +451,8 @@ func social_survey_route(base: int,worker: int,sector: int,returning: bool) -> D
 		return {}
 	var territory: Rect2i=_bases.base_view(base)["bounds"]
 	var claim:=RationRoute.bounds_pixels(territory)
-	var target: Vector2i=claim.get_center()+SOCIAL_SECTOR_OFFSETS[sector]
-	if not returning:
+	var target: Vector2i=reported if directed else claim.get_center()+SOCIAL_SECTOR_OFFSETS[sector]
+	if not returning and not directed:
 		# Small deterministic adjustment around a generic frontier marker;
 		# a blocked marker never requires stepping into a foreign claim.
 		var marker:=target
