@@ -6,6 +6,10 @@ var _clock = WorldClock.new()
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
+	if "--oz-living-world" in args and ("--oz-shelter" not in args or "--oz-outbreak" not in args or "--oz-shelter-perf" in args):
+		push_error("Living World requires Shelter and Outbreak without benchmarks")
+		get_tree().quit(1)
+		return
 	if "--oz-shelter-perf" in args and ("--oz-shelter" not in args or DisplayServer.get_name() == "headless"):
 		push_error("Shelter performance requires the graphical Shelter profile")
 		get_tree().quit(1)

@@ -114,6 +114,13 @@ func active_ids() -> Array[int]:
 		_active_dirty = false
 	return _active_cache.duplicate()
 
+# Capacity-limited actors inside the streamed area are NOT remote.
+func outside_active_region(id: int) -> bool:
+	if not _has_center or not _records.has(id):
+		return false
+	var offset: Vector2i = _records[id]["chunk"]-_center
+	return absi(offset.x) > Terrain.ACTIVE_RADIUS or absi(offset.y) > Terrain.ACTIVE_RADIUS
+
 func set_threat(id: int, threatened: bool) -> bool:
 	if id == _player_id or not _records.has(id):
 		return false

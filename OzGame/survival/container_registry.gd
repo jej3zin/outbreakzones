@@ -4,6 +4,7 @@ extends RefCounted
 const Foods = preload("res://survival/food_catalog.gd")
 const Inventory = preload("res://survival/inventory.gd")
 const Registry = preload("res://outbreak/civilian_registry.gd")
+const Terrain = preload("res://world/terrain.gd")
 const Sense = preload("res://outbreak/infected_perception.gd")
 const MAX_CONTAINERS: int = 64
 const ACCESS_RANGE: int = 32
@@ -322,9 +323,12 @@ const COMMUNITY_ITEMS: Array[String] = ["water","food","bandage","wood","stone",
 func npc_supply_source_exists(source: int) -> bool:
 	return _sealed and _containers.has(source) and _containers[source]["floor"]==0
 
-func npc_supply_sources(worker: int,items: Array[String]) -> Array[Dictionary]:
+func _supply_worker_streamed(worker: int,remote: bool) -> bool:
+	return _registry.outside_active_region(worker) if remote else worker in _registry.active_ids()
+
+func npc_supply_sources(worker: int,items: Array[String],remote: bool = false) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
-	if not _sealed or worker == _owner or worker not in _registry.active_ids() or items.is_empty():
+	if not _sealed or worker == _owner or not _supply_worker_streamed(worker,remote) or items.is_empty():
 		return result
 	var actor: Dictionary = _registry.actor_view(worker)
 	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0:
@@ -332,7 +336,7 @@ func npc_supply_sources(worker: int,items: Array[String]) -> Array[Dictionary]:
 	var origin: Vector2i = actor["pixel"]
 	for id in _containers:
 		var row: Dictionary = _containers[id]
-		if row["floor"] != 0 or origin.distance_squared_to(row["pixel"]) > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE or not _registry.can_sense(origin,0,row["pixel"],0,NPC_DISCOVERY_RANGE):
+		if (remote and Terrain.chunk_at(Vector2(row["pixel"])) != actor["chunk"]) or row["floor"] != 0 or origin.distance_squared_to(row["pixel"]) > NPC_DISCOVERY_RANGE*NPC_DISCOVERY_RANGE or not _registry.can_sense(origin,0,row["pixel"],0,NPC_DISCOVERY_RANGE):
 			continue
 		var counts: Dictionary = row["inventory"].snapshot()["counts"]
 		for item in items:
@@ -350,12 +354,12 @@ func npc_supply_sources(worker: int,items: Array[String]) -> Array[Dictionary]:
 
 # Internal authority, after maintenance verifies the resident, policy,
 # territorial permission, single cargo slot and destination capacity.
-func take_npc_supply(worker: int, source: int, item: String) -> bool:
-	if not npc_supply_source_exists(source) or item not in COMMUNITY_ITEMS or worker == _owner or worker not in _registry.active_ids():
+func take_npc_supply(worker: int, source: int, item: String,remote: bool = false) -> bool:
+	if not npc_supply_source_exists(source) or item not in COMMUNITY_ITEMS or worker == _owner or not _supply_worker_streamed(worker,remote):
 		return false
 	var actor: Dictionary = _registry.actor_view(worker)
 	var row: Dictionary = _containers[source]
-	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or not _registry.can_sense(actor["pixel"],0,row["pixel"],0,ACCESS_RANGE):
+	if actor.is_empty() or actor["state"] != Registry.State.ROUTINE or actor["floor"] != 0 or (remote and Terrain.chunk_at(Vector2(row["pixel"])) != actor["chunk"]) or not _registry.can_sense(actor["pixel"],0,row["pixel"],0,ACCESS_RANGE):
 		return false
 	return row["inventory"].apply({item:-1})
 

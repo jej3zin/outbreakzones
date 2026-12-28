@@ -53,3 +53,18 @@ C02b e R7a–R7b integrados; R7c homologada fisicamente na PR #137 e incluída n
 
 
 **26/12/2026:** R7d (#140) integrada e homologada fisicamente; candidata #138 reconciliada com main sem Living World (#139). Os gates de pacote, CI, homologação física final e distribuição continuam obrigatórios.
+## Living World 0.6.0 — desenvolvimento empilhado (21/12/2026)
+
+A PR draft #139 originalmente sobre a candidata Shelter (#138) contém L01 e L02a–c: comunidades independentes, produção, manutenção e logística paga no mesmo chunk remoto, com uma só identidade, território, estoque e carga. Consulte [contrato, testes e limitações](docs/LIVING_WORLD_L01.md). L03a introduz [identidade, prática, medo/estresse, confiança, família inicial e sucessão](docs/LIVING_WORLD_L03.md); [L03b parcial](docs/LIVING_WORLD_L03B.md) introduz confiança direcionada e no jogador, aprendizado informal, idade e preferência de trabalho. Encerrar L03 (famílias dinâmicas, adesão/saída, políticas e demais critérios sociais) e auditorias L02 antes de L04/L05, que permanecem pendentes. Não constitui integração, distribuição nem aceite físico de nenhuma versão.
+
+**27/12/2026:** Shelter 0.5.0 publicada. A [reconciliação L03b-R](docs/LIVING_WORLD_RECONCILIATION.md) do Living World com a versão final preserva R7d e elimina a colisão de schema 29; a nova geração de save é 33. CI oficial e homologação física seguem exigidas; L03c e etapas posteriores pendentes.
+
+**27/12/2026 — L03c1:** [famílias escolhidas e adesão/saída voluntária](docs/LIVING_WORLD_L03C1.md) com confiança bilateral, contatos físicos, reserva e cooldown. Schema 34 mantém leitura dos anteriores e R7d. Fundadores/núcleos familiares continuam fixos neste incremento; sem migração geográfica. CI e homologação física ainda obrigatórias, assim como os critérios L03/L02 remanescentes e L04–L06.
+
+**27/12/2026 — L03c2a:** [migração física de moradores/famílias para comunidades conhecidas](docs/LIVING_WORLD_L03C2.md): convite presencial, ida/retorno automático, aceitação conjunta por contato e reservas, schema 35 com leitura 29–34, teste de mobilidade integrada. Prospecção social de longo alcance, fundadores, migração offscreen, deliberação coletiva e diplomacia permanecem pendentes. CI e homologação física exigidos antes de integração.
+
+**28/12/2026 — L03c2b1:** [descoberta social e relatos confiáveis](docs/LIVING_WORLD_L03C2B1.md): contato físico amostrado, procedência, transmissão limitada e schema 36; 300 verificações locais aprovadas. Prospecção social autônoma de longa distância permanece pendente (L03c2b2). CI e homologação física antes da integração.
+
+**28/12/2026 — L03c2b2:** [expedições sociais autônomas](docs/LIVING_WORLD_L03C2B2.md): setores derivados da origem, deslocamento público real, observação e retorno, schema 37 e 316 testes locais aprovados. CI e homologação física pendentes; visitas dirigidas por relatos e exploração offscreen não implementadas.
+
+**28/12/2026 — L03c2b3:** [visitas autônomas a partir de relatos](docs/LIVING_WORLD_L03C2B3.md): memória do ponto público observado, visita persistente sem acesso territorial ou convite automático, schema 38 e 337 verificações locais aprovadas. CI e homologação visual pendentes; exploração offscreen e relações intercomunitárias permanecem posteriores.

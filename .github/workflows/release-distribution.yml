@@ -83,9 +83,16 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p test_stage_shelter_preview.py -v
       - run: python3 -m unittest discover -s scripts -p test_shelter_version.py -v
       - run: python3 scripts/verify_shelter_version.py
+      - name: Require exact license inventory identity
+        env:
+          INVENTORY_ARTIFACT: ${{ needs.licenses.outputs.inventory_artifact }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$INVENTORY_ARTIFACT" =~ ^OZ-R5-license-inventory-${GITHUB_RUN_ID}-[1-9][0-9]*$ ]]
       - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
         with:
-          name: OZ-R5-license-inventory
+          name: ${{ needs.licenses.outputs.inventory_artifact }}
           path: license-evidence
       - name: Verify source archive excludes unapproved legacy assets
         shell: bash

@@ -88,6 +88,8 @@ func command(key: int, actors: RefCounted, bases: RefCounted, farm: RefCounted) 
 	var actor: Dictionary = actors.actor_view(contact)
 	var board: RefCounted = farm.planting_orders() if farm.has_community_board() else null
 	var home: int = board.member_base(contact) if board != null else 0
+	if home != 0 and bases.is_independent(home):
+		return _refuse("Tenho compromisso com minha comunidade.")
 	if key == KEY_5 and worker == contact:
 		set_order(0,Mode.FREE)
 		notice = "Acompanhamento encerrado. Vínculo com a base preservado."
