@@ -265,7 +265,7 @@ func test_social(scene: Node) -> void:
 	check(scene.restore_play_state(new_store.load_latest()["state"]),"migrate legacy in memory")
 	freeze(scene)
 	var migrated: Dictionary = scene.capture_play_state()
-	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema35 saves a new generation")
+	check(migrated==start and new_store.save(migrated).get("generation")==2,"schema36 saves a new generation")
 	check(FileAccess.get_file_as_bytes(ProjectSettings.globalize_path(path+"/outbreak-00000001.ozsave"))==before and old_store.load_latest().get("status")=="incompatible","old bytes preserved and rollback blocked safely")
 	sim=scene.simulation()
 	social=sim.social
@@ -320,13 +320,13 @@ func schema29_fixture(state: Dictionary,generation: int) -> PackedByteArray:
 
 func legacy_social_fixture(state: Dictionary,generation: int,schema: int) -> PackedByteArray:
 	var raw := Codec.encode(state,generation)
-	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34] else schema29_fixture(state,generation)
+	var nested := LegacyLiving.encode({"schema":LegacyLiving.SCHEMA,"world":state["world"],"independent":state["independent"]},generation) if schema in [33,34,35] else schema29_fixture(state,generation)
 	var body := raw.slice(0,Codec.HEADER)
 	body.encode_s32(4,schema)
 	body.encode_s32(12,nested.size())
 	var offset := Codec.HEADER
 	for row in state["social"]["people"]:
-		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES))))
+		body.append_array(raw.slice(offset,offset+(28 if schema==30 else (Codec.MIGRATION_PERSON_BYTES if schema==35 else (Codec.MEMBERSHIP_PERSON_BYTES if schema==34 else Codec.DIRECTIONAL_PERSON_BYTES)))))
 		offset+=Codec.PERSON_BYTES
 	for row in state["social"]["links"]:
 		body.append_array(raw.slice(offset,offset+(12 if schema==30 else Codec.LINK_BYTES)))
@@ -357,7 +357,7 @@ func test_social_b(scene: Node) -> void:
 	var expected31 := directional.duplicate(true)
 	expected31["schema"]=31
 	for row in expected31["social"]["people"]:
-		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick"]:
+		for field in ["household","discontent","membership_tick","known_base","migration_target","migration_tick","community_lead"]:
 			row.erase(field)
 	check(Codec.decode(raw31,1).get("state")==expected31 and Codec.encode(expected31,1).is_empty(),"legacy31 direction and player trust retained, read-only")
 	check(scene.restore_play_state(expected31),"legacy31 restored")
@@ -374,7 +374,7 @@ func test_social_b(scene: Node) -> void:
 	var expected34:=directional.duplicate(true)
 	expected34["schema"]=34
 	for row in expected34["social"]["people"]:
-		for field in ["known_base","migration_target","migration_tick"]:
+		for field in ["known_base","migration_target","migration_tick","community_lead"]:
 			row.erase(field)
 	check(Codec.decode(raw34,1).get("state")==expected34 and Codec.encode(expected34,1).is_empty(),"schema34 membership reads without new migration fields")
 	check(scene.restore_play_state(expected34),"schema34 migrates into new session")
@@ -395,7 +395,7 @@ func test_social_b(scene: Node) -> void:
 	var store := Store.new(legacy_store,Codec)
 	check(scene.restore_play_state(store.load_latest().get("state",{})),"legacy30 migrates in memory")
 	freeze(scene)
-	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 35 generation")
+	check(scene.capture_play_state()==initial and store.save(initial).get("generation")==2 and FileAccess.get_file_as_bytes(old_path)==old_bytes,"legacy30 original bytes retained; new 36 generation")
 	sim=scene.simulation()
 	social=sim.social
 	actors=sim.registry
@@ -533,7 +533,7 @@ func test_report_reconciliation(scene: Node) -> void:
 		return
 	check(upkeep.scout_exchange(1,11,10)==0 and upkeep.scout_report_checkpoint()==reports,"reported danger cannot circulate as direct observation")
 	var state: Dictionary=scene.capture_play_state()
-	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema35 nests R7d reports")
+	check(state.get("schema")==Codec.SCHEMA and state["world"].get("schema")==Reports.SCHEMA and state["world"]["reports"]==reports,"schema36 nests R7d reports")
 	var raw:=Codec.encode(state,5)
 	check(not raw.is_empty() and Codec.decode(raw,5).get("state")==state,"claims, social data and reports round-trip together")
 	var shelter_raw:=Reports.encode(state["world"],5)
@@ -694,6 +694,46 @@ func migration_walk(sim: RefCounted,upkeep: RefCounted,id: int,returning: bool) 
 			return false
 	return false
 
+func test_discovery(scene: Node) -> void:
+	var sim: RefCounted=scene.simulation()
+	var social: RefCounted=sim.social
+	var actors: RefCounted=sim.registry
+	var upkeep: RefCounted=scene.get("_maintenance")
+	var board: RefCounted=scene.get("_agriculture").planting_orders()
+	for id in range(2,10):
+		actors.mark_dead(id)
+	sim.regions.refresh()
+	check(social.person(12)["discovered_base"]==0 and membership_phase(scene) and social.person(12)["discovered_base"]==0,"no remote discovery")
+	check(migration_walk(sim,upkeep,12,false),"discovery fixture walks physically")
+	check(membership_phase(scene) and social.person(12)["discovered_base"]==2 and not social.person(12)["discovery_reported"] and social.person(12)["known_base"]==0,"firsthand encounter is not an invitation")
+	check(board.member_base(12)==1 and social.migration_target(12)==0,"discovery grants no membership or migration")
+	check(social.person(10)["discovered_base"]==0,"no remote broadcast home")
+	check(migration_walk(sim,upkeep,12,true),"discoverer physically returns")
+	check(social._set_link(10,12,80,80),"trusted peer fixture")
+	for i in range(3):
+		check(membership_phase(scene),"real rotating social contact phase")
+	check(social.person(10)["discovered_base"]==2 and social.person(10)["discovery_reported"] and social.person(10)["known_base"]==0,"direct report through trusted peer contact without invitation")
+	check(social.person(11)["discovered_base"]==0,"no untrusted report")
+	check(social._set_link(10,11,90,90),"trusted second-hop fixture")
+	social._share_community_lead(10,11)
+	check(social.person(11)["discovered_base"]==0,"reported lead cannot be retransmitted as firsthand")
+	var state: Dictionary=scene.capture_play_state()
+	var raw:=Codec.encode(state,1)
+	check(not raw.is_empty() and Codec.decode(raw,1).get("state")==state,"schema36 preserves provenance")
+	var legacy:=legacy_social_fixture(state,1,35)
+	var decoded:=Codec.decode(legacy,1)
+	check(decoded.get("status")=="ok","schema35 byte fixture is readable")
+	var staged:=Codec.restore(decoded.get("state",{}))
+	check(not staged.is_empty() and staged["simulation"].social.person(12)["discovered_base"]==0,"legacy migration initializes unknown leads")
+	var bad:=state.duplicate(true)
+	bad["social"]["people"][0]["community_lead"]=999
+	check(Codec.encode(bad,1).is_empty() and not scene.restore_play_state(bad),"reject nonexistent community lead")
+	check(scene.restore_play_state(state),"reload social discovery")
+	freeze(scene)
+	check(scene.simulation().social.person(10)["discovery_reported"],"report provenance survives reload")
+	scene.get("_escort").contact=10
+	check(scene._talk_text().contains("Comunidade conhecida: 2 (relato)"),"conversation displays report provenance")
+
 func test_migration(scene: Node) -> void:
 	var sim: RefCounted=scene.simulation()
 	var actors: RefCounted=sim.registry
@@ -733,6 +773,9 @@ func test_migration(scene: Node) -> void:
 	var moved: Vector2i=actors.actor_view(12)["pixel"]
 	check(moved!=old_position and (moved-old_position).length()<=8,"scheduler walks bounded physical step")
 	var active: Dictionary=scene.capture_play_state()
+	var old35:=Codec.decode(legacy_social_fixture(active,1,35),1)
+	var migrated35:=Codec.restore(old35.get("state",{}))
+	check(not migrated35.is_empty() and migrated35["simulation"].social.migration_target(12)==2 and migrated35["simulation"].social.person(12)["discovered_base"]==2,"legacy35 retains migration and derives firsthand lead from invitation")
 	# Optional physical acceptance fixture; a separate save directory
 	# prevents this synthetic scenario from touching the normal profile.
 	if "--oz-migration-only" in OS.get_cmdline_user_args() and "--oz-migration-demo-save" in OS.get_cmdline_user_args():
@@ -832,6 +875,11 @@ func _run() -> void:
 	if not scene.get("_living_world"):
 		push_error("Run with --oz-outbreak --oz-shelter --oz-living-world")
 		quit(1)
+		return
+	if "--oz-discovery-only" in OS.get_cmdline_user_args():
+		test_discovery(scene)
+		print("OZ_DISCOVERY_CHECKS ",checks," FAIL ",fails)
+		quit(0 if fails==0 else 1)
 		return
 	if "--oz-migration-only" in OS.get_cmdline_user_args():
 		test_migration(scene)
@@ -984,6 +1032,12 @@ func _run() -> void:
 			test_membership_scheduler(member_scene)
 		member_scene.queue_free()
 		await process_frame
+	var discovery_scene=Preview.instantiate()
+	root.add_child(discovery_scene)
+	freeze(discovery_scene)
+	test_discovery(discovery_scene)
+	discovery_scene.queue_free()
+	await process_frame
 	var migration_scene=Preview.instantiate()
 	root.add_child(migration_scene)
 	freeze(migration_scene)

@@ -66,7 +66,7 @@ func _default(id: int) -> Dictionary:
 	for skill in range(SKILLS.size()):
 		xp.append(trait_value(id,skill+5)*2)
 	var day: int = _clock.day_index()
-	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0}
+	return {"id":id,"fear":0,"stress":0,"xp":xp,"player_trust":0,"age_origin_day":day,"age_last_day":day,"household":family(id),"discontent":0,"membership_tick":0,"known_base":0,"migration_target":0,"migration_tick":0,"community_lead":0}
 
 func _sync_people() -> void:
 	# Registry IDs only append within a live runtime; death/transformation
@@ -112,6 +112,8 @@ func person(id: int) -> Dictionary:
 	result["community"]=_board.member_base(id)
 	result["discontent"]=row["discontent"]
 	result["known_base"]=row["known_base"]
+	result["discovered_base"]=absi(row["community_lead"])
+	result["discovery_reported"]=row["community_lead"]<0
 	result["migration_target"]=abs(int(row["migration_target"]))
 	result["migration_returning"]=row["migration_target"]<0
 	# The fictional calendar, not wall-clock time, advances known age.
@@ -232,6 +234,8 @@ func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable
 		row["fear"]=_approach(row["fear"],fear_target,5)
 		row["stress"]=_approach(row["stress"],maxi(distress,100-int(actor["health"])),3)
 	_elect()
+	if safe.is_valid():
+		_observe_communities(observer,safe)
 	if now%CONTACT_INTERVAL==0:
 		var seen := {}
 		var participated := {}
@@ -252,6 +256,7 @@ func sample(observer: RefCounted,conversation: int = 0,safe: Callable = Callable
 					_set_link(a,b,mini(100,trust(a,b)+1),mini(100,trust(b,a)+1))
 					if trust(a,b)>=LESSON_TRUST and trust(b,a)>=LESSON_TRUST and safe.is_valid() and _calm(a,observer) and _calm(b,observer) and safe.call(a) and safe.call(b):
 						_form_household(a,b)
+						_share_community_lead(a,b)
 						# One informal lesson per participant per contact phase.
 						if not participated.has(a) and not participated.has(b):
 							_lesson(a,b,participated)
@@ -313,6 +318,37 @@ func _group(id: int) -> Array:
 	group.sort()
 	return group
 
+# A single bounded lead: positive = firsthand contact, negative = trusted
+# report. Neither grants admission or authorizes entering foreign territory.
+# Reports are one hop only; no global broadcasts or remote rumor chains.
+func _share_community_lead(a: int,b: int) -> void:
+	var active: Array = _actors.active_ids()
+	if a not in active or b not in active or not _contact(a,b) or trust(a,b)<LESSON_TRUST or trust(b,a)<LESSON_TRUST:
+		return
+	var base: int=_board.member_base(a)
+	if not _bases.is_independent(base) or _board.member_base(b)!=base:
+		return
+	for pair in [[a,b],[b,a]]:
+		var lead: int=_people[pair[0]]["community_lead"]
+		if lead>0 and lead!=base and _people[pair[1]]["community_lead"]==0:
+			_people[pair[1]]["community_lead"]=-lead
+
+# Sample actual encounters while the existing scout/expedition/work
+# scheduler moves actors. The host's territory and stock are never used as
+# an undiscovered navigation target. Only active, visible, calm encounters
+# count; this uses the same contact boundary as invitation handling.
+func _observe_communities(observer: RefCounted,safe: Callable) -> void:
+	var active: Array = _actors.active_ids()
+	for base in _bases.independent_ids():
+		var host:=leader(base)
+		if host==0 or host not in active or not _bases.worker_inside(base,host) or not _calm(host,observer) or not safe.call(host):
+			continue
+		for id in active:
+			var origin: int=_board.member_base(id)
+			if not _bases.is_independent(origin) or origin==base or not _alive(id) or not _contact(id,host) or not _calm(id,observer) or not safe.call(id):
+				continue
+			_people[id]["community_lead"]=base
+
 func _learn_claims(ids: Array,observer: RefCounted,safe: Callable,maintenance: RefCounted,free_actor: Callable) -> void:
 	for base in _bases.independent_ids():
 		var host:=leader(base)
@@ -323,6 +359,7 @@ func _learn_claims(ids: Array,observer: RefCounted,safe: Callable,maintenance: R
 			var origin: int=_board.member_base(id)
 			if not _bases.is_independent(origin) or origin==base or not _alive(id) or migration_target(id)!=0 or not _contact(id,host) or not _calm(id,observer) or not safe.call(id):
 				continue
+			_people[id]["community_lead"]=base
 			_set_link(id,host,mini(100,trust(id,host)+2),mini(100,trust(host,id)+2))
 			# Invitation is only an observation of willingness at this
 			# meeting, not a permanent reservation or promise of supplies.
@@ -524,7 +561,7 @@ func checkpoint() -> Dictionary:
 	return {"tick":_last_tick,"people":people,"links":links,"leaders":leaders}
 
 # Staging only: the caller discards this fresh model on any invalid field.
-func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false) -> bool:
+func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = false,prior_membership: bool = false,prior_migration: bool = false) -> bool:
 	if data.size()!=4 or typeof(data.get("tick"))!=TYPE_INT or data["tick"]<0 or data["tick"]>_now() or typeof(data.get("people"))!=TYPE_ARRAY or typeof(data.get("links"))!=TYPE_ARRAY or typeof(data.get("leaders"))!=TYPE_ARRAY:
 		return false
 	var ids: Array = _actors.all_ids()
@@ -535,7 +572,7 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 	var households := {}
 	for i in range(ids.size()):
 		var row: Variant = data["people"][i]
-		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else 13))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
+		if typeof(row)!=TYPE_DICTIONARY or row.size()!=(4 if legacy else (7 if prior_directional else (10 if prior_membership else (13 if prior_migration else 14)))) or row.get("id")!=ids[i] or typeof(row.get("id"))!=TYPE_INT or typeof(row.get("fear"))!=TYPE_INT or typeof(row.get("stress"))!=TYPE_INT or row["fear"]<0 or row["fear"]>100 or row["stress"]<0 or row["stress"]>100 or typeof(row.get("xp"))!=TYPE_ARRAY or row["xp"].size()!=SKILLS.size():
 			return false
 		for xp in row["xp"]:
 			if typeof(xp)!=TYPE_INT or xp<0 or xp>MAX_XP:
@@ -576,6 +613,10 @@ func restore(data: Dictionary,legacy: bool = false,prior_directional: bool = fal
 				return false
 			elif _alive(ids[i]) and (not _bases.is_independent(_board.member_base(ids[i])) or _board.member_base(ids[i])==absi(target) or _bases.founding_actor(_board.member_base(ids[i]))==ids[i]):
 				return false
+		if legacy or prior_directional or prior_membership or prior_migration:
+			people[ids[i]]["community_lead"]=people[ids[i]]["known_base"]
+		elif typeof(row.get("community_lead"))!=TYPE_INT or row["community_lead"] < -2147483647 or row["community_lead"] > 2147483647 or (row["community_lead"]!=0 and not _bases.is_independent(absi(row["community_lead"]))):
+			return false
 		var household: int=people[ids[i]]["household"]
 		if household!=0:
 			var members: Array=households.get(household,[])
